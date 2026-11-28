@@ -121,6 +121,24 @@ try:
         control(control_stream, 112)
         assert control(control_stream, 64) == b'', 'Heartbeat must preserve started state'
         data = connect(10920)
+        # 音乐测试只发送标准元数据，不改变视频、音频能力或恢复按键执行。
+        for status in (1, 2, 3):
+            (root / 'command').write_text(f'music{status}')
+            for attempt in range(10):
+                command, payload = read_business(reverse)
+                if command == 0x202B0:
+                    break
+                assert command == 0x70000000
+                reverse.sendall(business(0x70000001))
+            else:
+                raise AssertionError('Missing music metadata on reverse business channel')
+            music = json.loads(payload)
+            assert music['title'] == 'DashCast 测试歌曲'
+            assert music['page'] == 14 and music['status'] == status
+            assert set(music) == {'title', 'artist', 'album', 'albumArtist', 'status', 'page'}
+            reverse.sendall(business(0x202B1))
+            assert request(forward, 0x70000000) == b''
+        print('PASS: music metadata on reverse business channel, ACK handling and heartbeat without audio/key control')
         # 按键仅采集；未支持的请求明确拒绝，但必须保留当前视频和心跳会话。
         for command, payload, expected in [
             (0x10350, b'{"code":4359,"type":2}', 0x10351),

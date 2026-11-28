@@ -449,7 +449,39 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         instrumentDiscovery?.cancel(); instrumentDiscovery = nil
         discoveredEndpoints = []; discoveringInstrument = false; discoveryFinished = false; tryingDiscoveredEndpoint = false
     }
-    @objc private func moreApplications() { showMessage("更多应用功能预留，敬请期待。") }
+    @objc private func moreApplications() {
+        let menu = UIAlertController(title: "更多功能", message: nil, preferredStyle: .actionSheet)
+        menu.addAction(UIAlertAction(title: "亿连音乐测试", style: .default) { [weak self] _ in
+            self?.dismiss(animated: true) { self?.showInstrumentMusicTest() }
+        })
+        menu.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = menu.popoverPresentationController {
+            popover.sourceView = dashboard.more; popover.sourceRect = dashboard.more.bounds
+        }
+        present(menu, animated: true)
+    }
+    /// 仅验证仪表音乐页面的元数据接收，不建立播放器或恢复媒体按键监听。
+    private func showInstrumentMusicTest() {
+        guard instrumentState == .connected else { showMessage("请先连接仪表，再进行音乐信息测试。"); return }
+        let menu = UIAlertController(title: "亿连音乐测试", message: "发送固定测试歌名与播放状态，不播放声音。请在仪表上打开音乐页面查看；发送与应答详情会写入日志。", preferredStyle: .actionSheet)
+        for (title, status) in [("发送播放状态", 1), ("发送暂停状态", 2), ("发送停止状态", 3)] {
+            menu.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.dismiss(animated: true) {
+                    self?.easyConn.sendMusicTest(status: status) { [weak self] result in
+                        switch result {
+                        case .success: self?.showMessage("测试歌曲信息已写入连接。请查看仪表音乐页面；仪表应答会记录到日志。")
+                        case .failure(let error): self?.showMessage(error.localizedDescription)
+                        }
+                    }
+                }
+            })
+        }
+        menu.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = menu.popoverPresentationController {
+            popover.sourceView = dashboard.more; popover.sourceRect = dashboard.more.bounds
+        }
+        present(menu, animated: true)
+    }
     private func log(_ message: String) {
         DiagnosticFileLog.shared.append("[应用] " + message)
         NSLog("[TDSCarKit] %@", message)

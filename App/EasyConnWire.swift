@@ -8,6 +8,15 @@ enum EasyConnWire {
         case invalid(String)
         var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
     }
+    /// 对应官方 ECP_P2C_MUSIC_INFO，仅构造测试元数据，不包含音频或媒体控制命令。
+    static func musicTestInformation(status: Int) throws -> Data {
+        guard (1...3).contains(status) else { throw Failure.invalid("音乐测试状态必须为播放、暂停或停止") }
+        // 官方本地音乐来源 page=14；length 为可选字段，测试不伪造歌曲时长。
+        return try JSONSerialization.data(withJSONObject: [
+            "title": "DashCast 测试歌曲", "artist": "仪表投屏测试",
+            "album": "亿连音乐协议测试", "albumArtist": "仪表投屏测试",
+            "status": status, "page": 14] as [String: Any])
+    }
     struct Packet { let command: UInt32; let body: Data }
     struct BusinessObservation {
         let message: String

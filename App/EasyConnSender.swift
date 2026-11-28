@@ -60,6 +60,36 @@ final class EasyConnSender {
     var onWeatherRequest: ((@escaping (Result<Data, Error>) -> Void) -> Void)?
     private var weatherPending = false
 
+    /// 手动发送固定歌名与状态；完成仅表示本机 TCP 写入，实际显示需由用户核对。
+    func sendMusicTest(status: Int, completion: @escaping (Result<Void, Error>) -> Void) {
+        queue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion(.failure(EasyConnWire.Failure.invalid("仪表连接已释放"))) }
+                return
+            }
+            do {
+                let body = try EasyConnWire.musicTestInformation(status: status)
+                guard self.connectionState == .connected,
+                      let target = self.channels.first(where: { $0.value.port == 10922 && $0.value.phase == 2 })?.key else {
+                    throw EasyConnWire.Failure.invalid("请先连接仪表，再发送音乐测试信息。")
+                }
+                self.log("[亿连音乐测试] 提交 0x000202B0 status=\(status) page=14；固定测试歌名，不发送音频、不执行按键。")
+                self.send(EasyConnWire.business(0x202B0, body), id: target) { [weak self] error in
+                    if let error {
+                        self?.log("[亿连音乐测试] 写入失败：\(error.localizedDescription)")
+                        DispatchQueue.main.async { completion(.failure(error)) }
+                    } else {
+                        self?.log("[亿连音乐测试] 本机 TCP 写入完成；等待仪表 0x000202B1 应答，协议应答不代表页面已显示。")
+                        DispatchQueue.main.async { completion(.success(())) }
+                    }
+                }
+            } catch {
+                self.log("[亿连音乐测试] 未发送：\(error.localizedDescription)")
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
+        }
+    }
+
     func start(host: String, invitationPort: UInt16 = 10930, sourceWidth: Int = InstrumentVideoProfile.width, sourceHeight: Int = InstrumentVideoProfile.height) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -254,9 +284,12 @@ final class EasyConnSender {
             }
         }
     }
-    private func send(_ data: Data, id: UUID) {
-        guard let channel = channels[id] else { return }
-        guard channel.pending + data.count <= 8 * 1024 * 1024 else { fail("仪表读取过慢，发送队列已清理，请重新连接。"); return }
+    private func send(_ data: Data, id: UUID, completion: ((Error?) -> Void)? = nil) {
+        guard let channel = channels[id] else { completion?(EasyConnWire.Failure.invalid("仪表通道已关闭")); return }
+        guard channel.pending + data.count <= 8 * 1024 * 1024 else {
+            let error = EasyConnWire.Failure.invalid("仪表读取过慢，发送队列已清理，请重新连接。")
+            fail(error.localizedDescription); completion?(error); return
+        }
         channel.pending += data.count
         if channel.port == 10921, data.count >= 8 {
             log(String(format: "控制应答排队 channel=%@ port=%d phase=%d cmd=0x%04X bytes=%u", String(id.uuidString.prefix(8)), Int(channel.port), channel.phase, EasyConnWire.integer(data, 0, 2), EasyConnWire.integer(data, 2, 2)))
@@ -268,9 +301,12 @@ final class EasyConnSender {
         }
         let run = generation
         channel.connection.send(content: data, completion: .contentProcessed { [weak self] error in
-            guard let self, self.generation == run else { return }
+            guard let self, self.generation == run else {
+                completion?(EasyConnWire.Failure.invalid("仪表会话已变化，本次测试结果已作废")); return
+            }
             channel.pending -= data.count
             if let error { self.fail("写入失败：\(error.localizedDescription)") }
+            completion?(error)
         })
     }
     private func handle(_ packet: EasyConnWire.Packet, id: UUID) throws {
@@ -299,10 +335,12 @@ final class EasyConnSender {
             } else if command == 0x10010, channel.phase == 1 {
                 _ = try JSONSerialization.jsonObject(with: packet.body)
                 log(EasyConnWire.buttonCapabilityDiagnostic(packet.body))
-                log("按键通道诊断：标准业务 0x00010350 已接入学习；0x00010600 扩展封装与 0x00010760 BLE HID 状态会记录；尚未监听系统蓝牙 HID/媒体按键。")
+                log("按键操作已禁用：仪表报文仅记录和协议应答，不学习、不映射，不监听系统蓝牙媒体键。")
                 // 使用标准端口和原始 Annex B 载荷；不声明官方 iOS RV 的 phoneOs 字段。
                 let info = try JSONSerialization.data(withJSONObject: ["phoneType": "iPhone", "phoneName": "TDS Car Kit", "packageName": "local.tds.carkit", "supportFunction": 0, "token": 0] as [String: Any])
                 send(EasyConnWire.business(0x10011, info), id: id)
+            } else if command == 0x202B1 {
+                log("[亿连音乐测试] 收到仪表音乐信息应答 0x000202B1（\(packet.body.count) 字节）；不据此判定页面显示或音频通道。")
             } else if command == 0x10630 {
                 guard packet.body.isEmpty else {
                     send(EasyConnWire.business(0x80000020, Data("{\"errCode\":-2147483647}".utf8)), id: id)

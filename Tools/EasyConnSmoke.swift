@@ -166,6 +166,8 @@ enum EasyConnSmoke {
         timer.schedule(deadline: .now() + 0.1, repeating: .milliseconds(100))
         timer.setEventHandler {
             if let command = try? String(contentsOfFile: commandPath, encoding: .utf8) {
+                // 等待 10920 的异步 accept 完成，避免把连接建立竞态误判为音乐测试失败。
+                if command.hasPrefix("music"), sender.connectionSnapshot() != .connected { return }
                 try? FileManager.default.removeItem(atPath: commandPath)
                 if command == "restart" { produceFrames = false; sender.start(host: CommandLine.arguments[1]) }
                 if command == "stop" { sender.stop() }
@@ -176,6 +178,9 @@ enum EasyConnSmoke {
                     try? "ready".write(toFile: commandPath + ".idle-ready", atomically: true, encoding: .utf8)
                 }
                 if command == "animate" { produceFrames = true }
+                if command.hasPrefix("music"), let status = Int(command.dropFirst(5)) {
+                    sender.sendMusicTest(status: status) { result in print("Music test write: \(result)") }
+                }
             }
             if produceFrames { sender.enqueue(sample, keyframe: true) }
         }
@@ -183,6 +188,18 @@ enum EasyConnSmoke {
     }
     /// 验证按键采集边界及超过旧界面条数限制的并发文件写入。
     private static func checkDiagnostics() throws {
+        for status in 1...3 {
+            let body = try EasyConnWire.musicTestInformation(status: status)
+            let json = try JSONSerialization.jsonObject(with: body) as! [String: Any]
+            precondition(Set(json.keys) == Set(["title", "artist", "album", "albumArtist", "status", "page"]))
+            precondition(json["title"] as? String == "DashCast 测试歌曲")
+            precondition(json["status"] as? Int == status && json["page"] as? Int == 14)
+            var wire = EasyConnWire.business(0x202B0, body)
+            let parsed = try EasyConnWire.next(&wire, business: true)
+            precondition(parsed?.command == 0x202B0 && parsed?.body == body && wire.isEmpty)
+        }
+        for invalid in [-1, 0, 4] { precondition((try? EasyConnWire.musicTestInformation(status: invalid)) == nil) }
+        print("PASS: official music metadata JSON, page 14, play/pause/stop states and 0x202B0 framing without audio or key control")
         let body = Data(#"{"code":4359,"type":4,"extra":"do-not-log-this"}"#.utf8)
         let button = EasyConnWire.observeBusiness(.init(command: 0x10350, body: body))
         precondition(button.reply == 0x10351 && button.message.contains("4359") && button.message.contains("长按"))
