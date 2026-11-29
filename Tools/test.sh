@@ -17,6 +17,10 @@ xcrun swiftc -swift-version 5 -parse-as-library \
   -o "$work_dir/wifi-wait-test"
 "$work_dir/wifi-wait-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
+  "$project_root/App/AirPlayCredentials.swift" "$project_root/Tools/WiFiCredentialsSmoke.swift" \
+  -o "$work_dir/wifi-credentials-test"
+"$work_dir/wifi-credentials-test"
+xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/Sources/TDSCarKitCore/Binary.swift" "$project_root/Sources/TDSCarKitCore/AccessoryIdentity.swift" \
   "$project_root/App/AccessoryIdentityStore.swift" "$project_root/Tools/AccessoryIdentityStoreSmoke.swift" \
   -o "$work_dir/identity-store-test"

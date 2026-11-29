@@ -54,7 +54,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     override func viewDidLoad() {
         super.viewDidLoad(); attachInlineVideo(); wireControls(); wireSessions(); backgroundExperiment.stop()
         do { settings = try InstrumentSettings.load() }
-        catch { settings = InstrumentSettings.preferences(); log("无法读取已保存的 Wi-Fi 密码，请在设置中重新输入。") }
+        catch { settings = InstrumentSettings.preferences(); log(WiFiCredentials.readFailureDescription(error)) }
         loadIdentityIfNeeded()
         refreshButtons()
         RuntimeDiagnostics.shared.record("应用启动 pid=\(ProcessInfo.processInfo.processIdentifier)，构建=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "未知")")
@@ -200,6 +200,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     func automationConnectInstrument() throws {
         guard instrumentState == .disconnected else { return }
+        try reloadSavedCredentialsIfNeeded(reason: "快捷指令连接仪表")
         guard settings.canConnect else { throw ConfigurationError("请先保存完整的仪表 Wi-Fi 配置及 IP，或启用仪表发现。") }
         joinAndConnect(settings)
     }
@@ -223,6 +224,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         guard !running else { return }
         loadIdentityIfNeeded()
         guard let identity else { throw ConfigurationError("认证证书缺失或校验失败，请检查应用文件夹 Identity 和日志。") }
+        try reloadSavedCredentialsIfNeeded(reason: "启动 CarPlay")
         let value = settings
         guard !value.ssid.isEmpty, value.passwordIsKnown else { throw ConfigurationError("请先在设置中保存 Wi-Fi 名称和密码。") }
         guard let address = ReceiverConfiguration.personalHotspotAddress() ?? ReceiverConfiguration.localIPv4Addresses().first else { throw ConfigurationError("请先让手机接入 Wi-Fi。") }
@@ -551,8 +553,21 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             prepareForBackground(); log("进入后台，保留 CarPlay 与仪表连接；持续运行受 iOS 限制。")
         } else { stopCarPlay(reason: "未开启后台保持连接") }
     }
+    /// 冷启动读取失败后，每次明确启动操作都重试，避免长期使用缺少密码的内存配置。
+    private func reloadSavedCredentialsIfNeeded(reason: String) throws {
+        guard !settings.passwordIsKnown else { return }
+        do {
+            settings = try InstrumentSettings.load()
+            log("Wi-Fi 凭据重试：\(reason)，已保存凭据=\(settings.passwordIsKnown)，受保护数据可用=\(UIApplication.shared.isProtectedDataAvailable)；不记录密码。")
+        } catch {
+            let message = WiFiCredentials.readFailureDescription(error)
+            log("Wi-Fi 凭据重试失败：\(reason)，受保护数据可用=\(UIApplication.shared.isProtectedDataAvailable)；" + message)
+            throw ConfigurationError(message)
+        }
+    }
     @objc private func becameActive() {
-        if !settings.passwordIsKnown, let restored = try? InstrumentSettings.load() { settings = restored }
+        do { try reloadSavedCredentialsIfNeeded(reason: "恢复前台") }
+        catch { /* 原因已写入日志，不弹出重新输入密码提示。 */ }
         loadIdentityIfNeeded()
         endBackgroundTask(); pictureInPicture.resumeInForeground()
         if running { silentKeepAlive.resumeIfNeeded(reason: "返回前台") }
