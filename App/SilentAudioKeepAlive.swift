@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import UIKit
 
 /// 可选的独立静音播放器；在 CarPlay 会话存续时播放，并与真实音频/PiP 共享会话。
 final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
@@ -10,19 +11,20 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private var requested = false
     private var interrupted = false
     private var acquired = false
+    private var backgroundActivationDenied = false
     private var lastFailure = -Double.infinity
     private var recoveries = 0
     private var playedBefore = false
     var onLog: ((String) -> Void)?
 
     var diagnosticSummary: String {
-        "静音保活=\(requested) 播放=\(player?.isPlaying == true) 中断=\(interrupted) 恢复次数=\(recoveries)"
+        "静音保活=\(requested) 播放=\(player?.isPlaying == true) 中断=\(interrupted) 等待前台激活=\(backgroundActivationDenied) 恢复次数=\(recoveries)"
     }
 
     func start() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !requested else { resumeIfNeeded(reason: "重复启动检查"); return }
-        requested = true; interrupted = false; recoveries = 0; playedBefore = false; lastFailure = -Double.infinity
+        requested = true; interrupted = false; backgroundActivationDenied = false; recoveries = 0; playedBefore = false; lastFailure = -Double.infinity
         #if os(iOS)
         observe(AVAudioSession.interruptionNotification) { [weak self] note in self?.interruption(note) }
         observe(AVAudioSession.routeChangeNotification) { [weak self] _ in self?.resumeIfNeeded(reason: "音频路由变化") }
@@ -42,7 +44,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
         let wasRequested = requested
-        requested = false; interrupted = false
+        requested = false; interrupted = false; backgroundActivationDenied = false
         timer?.invalidate(); timer = nil
         observers.forEach { NotificationCenter.default.removeObserver($0) }; observers = []
         player?.stop(); player?.delegate = nil; player = nil
@@ -57,6 +59,11 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     func resumeIfNeeded(reason: String) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard requested, !interrupted, player?.isPlaying != true else { return }
+        if backgroundActivationDenied {
+            guard UIApplication.shared.applicationState == .active else { return }
+            backgroundActivationDenied = false
+            onLog?("回到前台，重试此前被系统拒绝的静音音频激活；不重建仪表连接。")
+        }
         do {
             try PlaybackAudioSession.shared.acquire(token, owner: .silentKeepAlive)
             acquired = true
@@ -70,6 +77,13 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
             playedBefore = true
             onLog?("静音播放已启动（\(reason)）；\(diagnosticSummary)")
         } catch {
+            let failure = error as NSError
+            // !pla / !int：后台不具备开始播放或打断其它音频的资格，重复定时激活不会授予资格。
+            if UIApplication.shared.applicationState != .active,
+               failure.domain == NSOSStatusErrorDomain, [561015905, 560557684].contains(failure.code) {
+                backgroundActivationDenied = true
+                onLog?("系统拒绝后台初次音频激活（OSStatus=\(failure.code) app=\(UIApplication.shared.applicationState.rawValue)）；暂停后台定时重试，需回到 App 前台后重试。此时不能保证锁屏持续运行。")
+            }
             if acquired {
                 do { try PlaybackAudioSession.shared.release(token); acquired = false }
                 catch { reportFailure("释放失败：\(error.localizedDescription)") }
@@ -81,7 +95,9 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private func reportFailure(_ message: String) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastFailure >= 30 else { return }
-        lastFailure = now; onLog?("静音音频保活\(message)；将等待后续播放检查。")
+        lastFailure = now
+        let retry = backgroundActivationDenied ? "等待回到 App 前台后重试" : "将等待后续播放检查"
+        onLog?("静音音频保活\(message)；\(retry)。")
     }
 
     private func observe(_ name: Notification.Name, handler: @escaping (Notification) -> Void) {

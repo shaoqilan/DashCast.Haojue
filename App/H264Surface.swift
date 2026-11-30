@@ -13,7 +13,8 @@ final class H264Surface: UIView {
     private var pendingBytes = 0
     private var requesting = false
     private var awaitingKeyframe = false
-    private var renderingEnabled = true
+    // 自动化可在没有前台场景时冷启动；显示层必须显式获准后才能提交画面。
+    private var renderingEnabled = false
     // 保留完整且有界的当前 GOP，显示层重建后不必无限等待下一个 IDR。
     private var recoverySamples: [(CMSampleBuffer, Int)] = []
     private var recoveryBytes = 0
@@ -148,6 +149,7 @@ final class H264Surface: UIView {
         return true
     }
     private func drain() {
+        guard renderingEnabled else { return }
         while display.isReadyForMoreMediaData, !pending.isEmpty {
             let (sample, bytes) = pending.removeFirst(); pendingBytes -= bytes
             display.enqueue(sample)

@@ -17,6 +17,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
+    private var previewLeavingForeground = false
+    private var localPreviewAllowed: Bool?
+    private var pipPlaybackAllowed = true
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
     private var instrumentState = EasyConnSender.ConnectionState.disconnected
@@ -53,6 +56,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     override func viewDidLoad() {
         super.viewDidLoad(); attachInlineVideo(); wireControls(); wireSessions(); backgroundExperiment.stop()
+        updateLocalVideoRendering(reason: "控制台初始化")
         do { settings = try InstrumentSettings.load() }
         catch { settings = InstrumentSettings.preferences(); log(WiFiCredentials.readFailureDescription(error)) }
         loadIdentityIfNeeded()
@@ -111,6 +115,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         receiver.onVideo = { [weak self] bytes in
             guard let self, self.running else { return }
             do {
+                self.updateLocalVideoRendering(reason: "收到视频")
                 guard try self.video.enqueue(accessUnit: bytes) else { return }
                 let needsButtonRefresh = !self.displayedVideo
                 self.displayedVideo = true; self.video.isHidden = false; self.dashboard.placeholder.isHidden = true
@@ -132,7 +137,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         pictureInPicture.onStarted = { [weak self] in self?.endBackgroundTask() }
         pictureInPicture.onStateChanged = { [weak self] in self?.refreshButtons() }
         pictureInPicture.onRestore = { [weak self] in self?.leaveFullscreen() }
-        pictureInPicture.onPlaybackChanged = { [weak self] playing in if playing { self?.video.resumeRendering() } else { self?.video.suspendRendering() } }
+        pictureInPicture.onPlaybackChanged = { [weak self] playing in
+            guard let self else { return }
+            self.pipPlaybackAllowed = playing
+            self.updateLocalVideoRendering(reason: "画中画播放状态")
+        }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
         weatherService.onLog = { [weak self] in self?.log($0) }
@@ -190,6 +199,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     /// 显式快捷指令替代本次进程的启动自动连接，避免停止后被首次展示首页重新连上。
     func prepareForAutomation() {
         Self.handledAppLaunch = true
+        RuntimeDiagnostics.shared.record("[自动化执行环境] app=\(UIApplication.shared.applicationState.rawValue) 场景状态=\(UIApplication.shared.connectedScenes.map { $0.activationState.rawValue }.sorted()) 受保护数据可用=\(UIApplication.shared.isProtectedDataAvailable)")
         loadViewIfNeeded()
     }
     func automationStartCarPlay() throws {
@@ -246,8 +256,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(previous: nil)
         displayedVideo = false; lastVideoTime = 0
-        video.resumeRendering(); pictureInPicture.configure(enabled: true)
-        UIApplication.shared.isIdleTimerDisabled = true; refreshButtons()
+        pipPlaybackAllowed = true
+        pictureInPicture.configure(enabled: true)
+        updateLocalVideoRendering(reason: "启动 CarPlay")
+        UIApplication.shared.isIdleTimerDisabled = UIApplication.shared.applicationState == .active; refreshButtons()
         receiver.onListening = { [weak self] port in
             guard let self, self.running else { return }
             var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
@@ -528,7 +540,20 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         fullscreen = controller; present(controller, animated: true)
     }
     private func leaveFullscreen() { fullscreen?.returnToDashboard() }
+    /// 前台或已获准的手动画中画才向显示层提交帧；仪表转码不依赖本机预览。
+    private func updateLocalVideoRendering(reason: String, backgroundTransition: Bool = false) {
+        if backgroundTransition { previewLeavingForeground = true }
+        let appState = UIApplication.shared.applicationState
+        let pip = pictureInPicture.isActive || pictureInPicture.isStarting
+        let allowed = pipPlaybackAllowed && ((!previewLeavingForeground && appState == .active) || pip)
+        guard localPreviewAllowed != allowed else { return }
+        localPreviewAllowed = allowed
+        if allowed { video.resumeRendering() } else { video.suspendRendering() }
+        RuntimeDiagnostics.shared.record("本机预览执行策略：\(reason) app=\(appState.rawValue) PiP=\(pip) 允许渲染=\(allowed)；仪表视频独立转码，Core Image 使用软件渲染。")
+    }
     @objc private func prepareForBackground() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        updateLocalVideoRendering(reason: "离开前台", backgroundTransition: true)
         guard running && (settings.allowsBackgroundConnection || pictureInPicture.isActive || pictureInPicture.isStarting) else { return }
         silentKeepAlive.resumeIfNeeded(reason: "离开前台")
         RuntimeDiagnostics.shared.record("准备离开前台 app=\(UIApplication.shared.applicationState.rawValue)，允许后台连接=\(settings.allowsBackgroundConnection)")
@@ -566,13 +591,17 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
     }
     @objc private func becameActive() {
+        previewLeavingForeground = false
         do { try reloadSavedCredentialsIfNeeded(reason: "恢复前台") }
         catch { /* 原因已写入日志，不弹出重新输入密码提示。 */ }
         loadIdentityIfNeeded()
         endBackgroundTask(); pictureInPicture.resumeInForeground()
-        if running { silentKeepAlive.resumeIfNeeded(reason: "返回前台") }
         if running {
-            video.resumeRendering()
+            UIApplication.shared.isIdleTimerDisabled = true
+            silentKeepAlive.resumeIfNeeded(reason: "返回前台")
+        }
+        if running {
+            updateLocalVideoRendering(reason: "恢复前台")
             receiver.requestKeyframe()
         }
         refreshButtons(); recordHealth()

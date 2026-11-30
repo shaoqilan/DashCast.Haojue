@@ -22,7 +22,9 @@ final class InstrumentVideoTranscoder {
     private var lastOutputTime: CMTime?
     private var forceIDR = true
     private(set) var needsInputKeyframe = true
-    private lazy var context = CIContext(options: [.cacheIntermediates: false])
+    // 仪表转码在锁屏和后台仍会调用，不能让 Core Image 默认向 GPU 提交工作。
+    // VideoToolbox 编解码维持原协议，只有缩放/合成固定使用 CPU。
+    private lazy var context = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
 
     enum Failure: Error, LocalizedError {
         case operation(String, OSStatus), unavailable(String)
