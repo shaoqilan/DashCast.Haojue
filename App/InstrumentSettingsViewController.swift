@@ -30,7 +30,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let silentAudio = UISwitch()
     private let residentSilentAudio = UISwitch()
     // 暂时隐藏实时活动＋BLE 行，保留控件、配置和实现。
-    private let visibleBackgroundRows = [0, 2]
+    private let visibleBackgroundRows = [0, 2, 3]
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
@@ -124,7 +124,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         switch group {
         case .network: return 3
         case .instrument: return 1
-        case .automatic: return 4
+        case .automatic: return 3
         case .carPlay: return 6
         case .background: return visibleBackgroundRows.count
         case .weather: return 2
@@ -158,8 +158,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             cell.textLabel?.text = "连接仪表"; cell.textLabel?.textColor = .systemBlue
             cell.textLabel?.textAlignment = .center; cell.selectionStyle = .default
         } else if section == .automatic {
-            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay", "静音音频保活常驻"][indexPath.row]
-            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop, residentSilentAudio][indexPath.row]
+            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay"][indexPath.row]
+            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop][indexPath.row]
         } else if section == .carPlay {
             switch indexPath.row {
             case 0: cell.textLabel?.text = "声音输出"; cell.detailTextLabel?.text = "本机输出（iPhone）"
@@ -176,8 +176,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             }
         } else if section == .background {
             let row = visibleBackgroundRows[indexPath.row]
-            cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][row]
-            cell.accessoryView = [background, liveActivity, silentAudio][row]
+            cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活", "静音音频保活常驻"][row]
+            cell.accessoryView = [background, liveActivity, silentAudio, residentSilentAudio][row]
         } else if section == .weather {
             if indexPath.row == 0 {
                 cell.textLabel?.text = "天气缓存时间"; cell.detailTextLabel?.text = "\(draft.weatherCacheMinutes) 分钟"
