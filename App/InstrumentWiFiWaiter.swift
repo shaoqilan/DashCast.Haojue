@@ -9,7 +9,8 @@ final class InstrumentWiFiWaiter {
     private var monitor: NWPathMonitor?
     private var timer: DispatchSourceTimer?
     private var completion: ((Bool) -> Void)?
-    private var deadline = TimeInterval(0)
+    private let clock = ContinuousClock()
+    private var deadline: ContinuousClock.Instant?
     private var wifiReady = false
     private var startedAt = Date()
     private var lastTick = Date()
@@ -24,7 +25,7 @@ final class InstrumentWiFiWaiter {
         dispatchPrecondition(condition: .onQueue(.main))
         cancel()
         self.completion = completion; wifiReady = false
-        deadline = ProcessInfo.processInfo.systemUptime + timeout
+        deadline = clock.now.advanced(by: .milliseconds(Int64(max(0, timeout) * 1000)))
         startedAt = Date(); lastTick = startedAt
         pathSummary = "尚未收到 Wi-Fi 路径回调"
         diagnostic("开始等待，目标=\(host.isEmpty ? "待发现" : host)，期限=\(timeout)s；路径就绪不代表已接入配置中的 SSID")
@@ -60,7 +61,7 @@ final class InstrumentWiFiWaiter {
         let now = Date()
         let gap = now.timeIntervalSince(lastTick); lastTick = now
         if gap > 5 { diagnostic("回调间隔异常 gap=\(String(format: "%.1f", gap))s；可能挂起或队列阻塞，不能据此确认原因") }
-        let expired = ProcessInfo.processInfo.systemUptime >= deadline
+        let expired = deadline.map { clock.now >= $0 } ?? true
         let ready = !expired && (wifiReady || Self.hasHotspotRoute(to: host))
         guard ready || expired else { return }
         diagnostic(ready ? "网络就绪" : "等待超时，未发出邀请")
@@ -69,7 +70,7 @@ final class InstrumentWiFiWaiter {
     }
     /// 仅记录路径、局域网 IPv4 和时间，不读取 SSID、密码或设备标识。
     private func diagnostic(_ event: String) {
-        onLog?("[连接网络诊断] \(event)；wallElapsed=\(String(format: "%.1f", Date().timeIntervalSince(startedAt)))s uptimeRemaining=\(String(format: "%.1f", max(0, deadline - ProcessInfo.processInfo.systemUptime)))s；\(pathSummary)；IPv4=[\(Self.localIPv4Summary())]")
+        onLog?("[连接网络诊断] \(event)；wallElapsed=\(String(format: "%.1f", Date().timeIntervalSince(startedAt)))s continuousDeadlineReached=\(deadline.map { clock.now >= $0 } ?? true)；\(pathSummary)；IPv4=[\(Self.localIPv4Summary())]")
     }
     private static func localIPv4Summary() -> String {
         var first: UnsafeMutablePointer<ifaddrs>?

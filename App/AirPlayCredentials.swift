@@ -114,3 +114,24 @@ final class AirPlayCredentials {
         } else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 }
+
+
+/// 仅重置本应用偏好和明确归属本应用的钥匙串记录，不操作 Documents 文件。
+enum AppPreferencesReset {
+    static func perform(defaults: UserDefaults = .standard,
+                        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+                        access: WiFiCredentials.Access = .system) throws {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else {
+            throw NSError(domain: "DashCast.Reset", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "无法确定应用配置范围，未执行重置。"])
+        }
+        for service in ["local.tds.carkit.wifi", "local.tds.carkit.controllers", "local.tds.carkit.airplay"] {
+            let status = access.delete([kSecClass as String: kSecClassGenericPassword,
+                                        kSecAttrService as String: service])
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+            }
+        }
+        defaults.removePersistentDomain(forName: bundleIdentifier)
+    }
+}

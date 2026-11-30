@@ -120,6 +120,11 @@ final class InstrumentWeatherService: NSObject, CLLocationManagerDelegate {
         }
         task?.resume()
     }
+    /// 重置内存缓存并取消未完成请求，不改变系统位置权限。
+    func reset() {
+        finish(.failure(Failure.unavailable("App 已重置，天气请求已取消。")))
+        cache = nil; retryAfter = .distantPast
+    }
     private func finish(_ result: Result<Data, Error>) {
         requestID = nil; locating = false
         timeout?.cancel(); timeout = nil

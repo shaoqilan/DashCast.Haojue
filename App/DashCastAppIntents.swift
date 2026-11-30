@@ -86,14 +86,21 @@ struct GetDashCastProjectionStateIntent: AppIntent {
 
 struct ConnectDashCastInstrumentIntent: AppIntent {
     static var title: LocalizedStringResource = "连接仪表"
-    static var description = IntentDescription("使用已保存的 Wi-Fi 和仪表 IP 或发现配置发起连接；连接中或已连接时不重复操作。返回请求后的状态，握手结果由后续状态查询和日志确认。")
+    static var description = IntentDescription("使用保存的网络配置限时等待并重试连接；成功返回已连接，失败或超时抛出错误。重复触发共享当前连接，不重复建链。")
     static var openAppWhenRun: Bool = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<DashCastProjectionState> {
-        let state = try runDashCastAutomation("连接仪表") { try DashCastAutomationAccess.session.connectInstrument() }
-        return .result(value: state)
+        RuntimeDiagnostics.shared.record("[快捷指令] 开始：连接仪表，等待实际连接结果；总期限 90 秒，后台期限以系统分配为准。")
+        do {
+            let state = try await DashCastAutomationAccess.session.connectInstrumentAndWait()
+            RuntimeDiagnostics.shared.record("[快捷指令] 完成：连接仪表，状态=\(state)")
+            return .result(value: state)
+        } catch {
+            RuntimeDiagnostics.shared.record("[快捷指令] 失败或取消：连接仪表，\(error.localizedDescription)")
+            throw error
+        }
     }
 }
 

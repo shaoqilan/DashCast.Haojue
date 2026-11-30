@@ -21,6 +21,14 @@ private final class AutomationTarget: DashCastAutomationTarget {
         if rejectConnect { throw Failure.invalidConfiguration }
         connects += 1; automationProjectionState = .connecting
     }
+    func automationConnectInstrumentAndWait() async throws -> DashCastProjectionState {
+        if automationProjectionState == .connected { return .connected }
+        if automationProjectionState == .disconnected { try automationConnectInstrument() }
+        await Task.yield()
+        try Task.checkCancellation()
+        automationProjectionState = .connected
+        return .connected
+    }
     func automationDisconnectInstrument() {
         disconnects += 1; automationProjectionState = .disconnected
     }
@@ -29,7 +37,7 @@ private final class AutomationTarget: DashCastAutomationTarget {
 @main
 private enum DashCastAutomationSmoke {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         var creations = 0
         let target = AutomationTarget()
         let session = DashCastAutomation {
@@ -81,6 +89,13 @@ private enum DashCastAutomationSmoke {
         let normalLaunch = DashCastAutomation { normalTarget }
         _ = normalLaunch.controllerForDisplay()
         precondition(!normalTarget.prepared, "普通打开 App 仍应保留原启动自动连接逻辑")
+        target.rejectConnect = false
+        let connected = try await session.connectInstrumentAndWait()
+        precondition(connected == .connected && session.projectionState == .connected)
+        let count = target.connects
+        _ = try await session.connectInstrumentAndWait()
+        precondition(target.connects == count)
+        print("PASS: async automation returns actual connected state and reuses an established connection")
         print("PASS: automation cold queries, session reuse, idempotent commands, state transitions and errors")
     }
 }

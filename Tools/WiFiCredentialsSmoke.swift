@@ -68,6 +68,32 @@ enum WiFiCredentialsSmoke {
         denyUpdate = false
         let retried = try WiFiCredentials.password(for: "fixture", access: access)
         precondition(retried == fixturePassword)
+        let suite = "DashCast.ResetSmoke." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("test-network", forKey: "wifiSSID")
+        defaults.set("1024x600", forKey: "lastConnectedInstrumentResolution")
+        defaults.set(true, forKey: "autoConnectInstrument")
+        var services: [String] = []
+        let resetAccess = WiFiCredentials.Access(read: { _ in fatalError("Reset must not read secrets") },
+            update: { _, _ in fatalError("Unexpected update") }, add: { _ in fatalError("Unexpected add") },
+            delete: { query in
+                precondition(query[kSecClass as String] as? String == kSecClassGenericPassword as String)
+                precondition(query[kSecAttrAccount as String] == nil, "Reset must clear all SSIDs within the service")
+                services.append(query[kSecAttrService as String] as! String)
+                return errSecItemNotFound
+            })
+        try AppPreferencesReset.perform(defaults: defaults, bundleIdentifier: suite, access: resetAccess)
+        precondition(defaults.persistentDomain(forName: suite)?.isEmpty != false)
+        precondition(services == ["local.tds.carkit.wifi", "local.tds.carkit.controllers", "local.tds.carkit.airplay"])
+        defaults.set("retained", forKey: "wifiSSID")
+        let rejectedReset = WiFiCredentials.Access(read: resetAccess.read, update: resetAccess.update, add: resetAccess.add,
+            delete: { _ in errSecInteractionNotAllowed })
+        do {
+            try AppPreferencesReset.perform(defaults: defaults, bundleIdentifier: suite, access: rejectedReset)
+            fatalError("Keychain failure must not be reported as a completed reset")
+        } catch { precondition(defaults.string(forKey: "wifiSSID") == "retained") }
+        print("PASS: App reset scopes three generic-password services, clears preference history, and preserves preferences on Keychain failure without file operations")
         print("PASS: Wi-Fi keychain locked legacy failure, unlock migration, background reread, reboot restriction, open-network credentials and migration retry without real keychain access")
     }
 }

@@ -3,7 +3,7 @@ import AVFoundation
 import VideoToolbox
 import CoreGraphics
 
-/// 仅将一张占位图编码为独立 H.264 关键帧，真实 CarPlay 视频仍直接透传。
+/// 将一张占位图编码为独立 H.264 关键帧，再由仪表发送链路按协商尺寸转码。
 enum PlaceholderVideoFrame {
     private final class ResultBox {
         let signal = DispatchSemaphore(value: 0)

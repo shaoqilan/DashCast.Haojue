@@ -34,6 +34,15 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var instrumentRequest = UUID()
     private var wifiWaiter: InstrumentWiFiWaiter?
     private var waitingForWiFi = false
+    private var instrumentBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var instrumentBackgroundLease = UUID()
+    private lazy var instrumentOperation: InstrumentConnectionOperation = {
+        let operation = InstrumentConnectionOperation()
+        operation.onLog = { [weak self] in self?.log("[连接操作] " + $0) }
+        operation.onAttempt = { [weak self] attempt, remaining in self?.beginInstrumentRound(attempt: attempt, remaining: remaining) }
+        operation.onFinished = { [weak self] result in self?.instrumentOperationFinished(result) }
+        return operation
+    }()
     private var instrumentDiscovery: InstrumentDiscovery?
     private var discoveredEndpoints: [InstrumentEndpoint] = []
     private var discoveringInstrument = false
@@ -149,11 +158,25 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self else { completion(.failure(EasyConnWire.Failure.invalid("天气服务已释放"))); return }
             self.weatherService.fetch(cacheDuration: TimeInterval(self.settings.weatherCacheMinutes * 60), completion: completion)
         }
+        easyConn.onConnectedResolution = { [weak self] size in
+            guard let self else { return }
+            let previous = self.settings.resolution
+            self.settings.resolution = size
+            InstrumentSettings.rememberConnectedResolution(size)
+            self.log("已记录最近连接仪表的分辨率：\(size.title)。")
+            if self.running && previous != size {
+                self.log("CarPlay 会话继续运行，当前画面等比转码到新仪表尺寸；下次启动 CarPlay 使用该尺寸。")
+            }
+        }
         easyConn.onConnectionState = { [weak self] state in
             guard let self, !self.waitingForWiFi else { return }
             if state == .disconnected && self.discoveringInstrument {
                 self.tryingDiscoveredEndpoint = false
                 self.tryNextDiscoveredEndpoint(); return
+            }
+            if state == .disconnected && self.instrumentOperation.isActive {
+                self.retryInstrumentConnection("仪表邀请或握手失败，重新检查网络后重试。")
+                return
             }
             if state == .connected { self.stopInstrumentDiscovery() }
             let wasConnected = self.instrumentState == .connected
@@ -163,6 +186,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
                 self.log("仪表连接成功，按设置自动开启 CarPlay。")
                 self.startCarPlay()
             }
+            if state == .connected { self.instrumentOperation.finish(.success(())) }
         }
     }
     private func refreshButtons() {
@@ -213,6 +237,15 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         try reloadSavedCredentialsIfNeeded(reason: "快捷指令连接仪表")
         guard settings.canConnect else { throw ConfigurationError("请先保存完整的仪表 Wi-Fi 配置及 IP，或启用仪表发现。") }
         joinAndConnect(settings)
+    }
+    func automationConnectInstrumentAndWait() async throws -> DashCastProjectionState {
+        if instrumentState == .connected { return .connected }
+        try await instrumentOperation.waitForConnection { [self] in
+            try reloadSavedCredentialsIfNeeded(reason: "快捷指令连接仪表")
+            guard settings.canConnect else { throw ConfigurationError("请先保存仪表网络配置及 IP，或启用仪表发现。") }
+            joinAndConnect(settings, automationOwned: true)
+        }
+        return .connected
     }
     func automationDisconnectInstrument() {
         cancelInstrumentConnection()
@@ -376,49 +409,88 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         present(CarPlayNavigationController(rootViewController: scanner), animated: true)
     }
-    private func joinAndConnect(_ value: InstrumentSettings) {
-        guard instrumentState == .disconnected else { return }
-        log("[连接网络诊断] 发起连接 app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)；等待阶段不代表握手成功。")
+    private func joinAndConnect(_ value: InstrumentSettings, automationOwned: Bool = false) {
+        guard instrumentState == .disconnected, !instrumentOperation.isActive else { return }
+        settings = value
+        log("[连接网络诊断] 发起连接 app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)；总期限 90 秒，最多三轮。")
+        beginInstrumentBackgroundTask()
+        instrumentOperation.start(automationOwned: automationOwned)
+        // 不等待系统配置回调才开始网络监控，避免回调迟到阻塞整个流程。
+        // 锁屏后台不反复申请加入 Wi-Fi，依靠真实网络就绪；前台只申请一次。
+        if !running, UIApplication.shared.applicationState == .active {
+            let lease = instrumentBackgroundLease
+            InstrumentWiFiAccess.request(value) { [weak self] requested in
+                guard let self, self.instrumentOperation.isActive, self.instrumentBackgroundLease == lease else { return }
+                self.log(requested ? "系统已接受 Wi-Fi 配置；仍需等待实际网络及握手。" : "系统未接受 Wi-Fi 配置；继续检查真实网络，不重复弹出加入请求。")
+            }
+        } else { log("后台或 CarPlay 已运行：不请求系统加入 Wi-Fi，等待现有或系统自动接入的网络。") }
+    }
+    /// 每轮使用新的请求标记，迟到的发现、占位编码或系统回调不能启动旧连接。
+    private func beginInstrumentRound(attempt: Int, remaining: TimeInterval) {
         let request = UUID(); instrumentRequest = request
-        wifiWaiter?.cancel(); wifiWaiter = nil
-        stopInstrumentDiscovery()
-        waitingForWiFi = true; instrumentState = .connecting; refreshButtons()
-        easyConn.stop()
-        let waitForNetwork = { [weak self] in
-            guard let self, self.instrumentRequest == request else { return }
-            let waiter = InstrumentWiFiWaiter(host: value.host)
-            waiter.onLog = { [weak self] message in
-                guard let self else { return }
-                self.log("\(message)；app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)")
-            }
-            self.wifiWaiter = waiter
-            self.log("等待 Wi-Fi / IPv4 网络就绪，最多 30 秒；可点击连接按钮取消。")
-            waiter.start { [weak self] ready in
-                guard let self, self.instrumentRequest == request else { return }
-                self.wifiWaiter = nil; self.waitingForWiFi = false
-                if ready {
-                    if value.host.isEmpty && value.discoverInstrument {
-                        self.beginInstrumentDiscovery(value, request: request)
-                    } else {
-                        self.log("Wi-Fi / IPv4 网络已就绪，使用配置中的仪表 IP 发起标准邀请与握手。")
-                        self.connectInstrument(value)
-                    }
-                } else {
-                    self.instrumentState = .disconnected; self.refreshButtons()
-                    self.log("等待 Wi-Fi 网络就绪超时；未发送仪表连接邀请，请确认网络后重试。")
+        wifiWaiter?.cancel(); wifiWaiter = nil; stopInstrumentDiscovery()
+        waitingForWiFi = true; instrumentState = .connecting; refreshButtons(); easyConn.stop()
+        let value = settings
+        let wait = min(20, remaining)
+        let waiter = InstrumentWiFiWaiter(host: value.host, timeout: wait)
+        waiter.onLog = { [weak self] message in
+            guard let self else { return }
+            self.log("\(message)；app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)")
+        }
+        wifiWaiter = waiter
+        log("第 \(attempt) 轮等待 Wi-Fi / IPv4，最多 \(Int(wait.rounded(.up))) 秒；可点击连接按钮取消。")
+        waiter.start { [weak self] ready in
+            guard let self, self.instrumentRequest == request, self.instrumentOperation.isActive else { return }
+            self.wifiWaiter = nil; self.waitingForWiFi = false
+            if ready {
+                if value.host.isEmpty && value.discoverInstrument { self.beginInstrumentDiscovery(value, request: request) }
+                else {
+                    self.log("Wi-Fi / IPv4 路径已就绪，按配置 IP 进行真实仪表邀请与握手。")
+                    self.connectInstrument(value)
                 }
-            }
+            } else { self.retryInstrumentConnection("本轮 Wi-Fi 等待超时，尚未发送仪表邀请。") }
         }
-        if running { waitForNetwork(); return }
-        InstrumentWiFiAccess.request(value) { [weak self] requested in
-            guard let self, self.instrumentRequest == request else { return }
-            if !requested { self.log("系统未接受自动配置 Wi-Fi 请求；继续等待实际网络就绪，不据此判断手机未连接。") }
-            waitForNetwork()
+    }
+    private func retryInstrumentConnection(_ reason: String) {
+        guard instrumentOperation.isActive else { return }
+        instrumentRequest = UUID(); wifiWaiter?.cancel(); wifiWaiter = nil; stopInstrumentDiscovery()
+        waitingForWiFi = true; instrumentState = .connecting; refreshButtons(); easyConn.stop()
+        instrumentOperation.retry(after: InstrumentConnectionOperation.Failure.stopped(reason))
+    }
+    private func instrumentOperationFinished(_ result: Result<Void, Error>) {
+        endInstrumentBackgroundTask()
+        wifiWaiter?.cancel(); wifiWaiter = nil; stopInstrumentDiscovery(); waitingForWiFi = false
+        switch result {
+        case .success:
+            log("[连接操作] 仪表视频通道已连接，连接等待结束。")
+        case .failure(let error):
+            instrumentRequest = UUID(); instrumentState = .disconnected; easyConn.stop()
+            log("[连接操作] 结束：\(error.localizedDescription)")
         }
+        refreshButtons()
+    }
+    /// 同一连接操作只申请一次有限后台额度，重试不会续租。
+    private func beginInstrumentBackgroundTask() {
+        endInstrumentBackgroundTask()
+        let lease = UUID(); instrumentBackgroundLease = lease
+        instrumentBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "InstrumentConnection") { [weak self] in
+            guard let self, self.instrumentBackgroundLease == lease else { return }
+            self.log("[连接操作] 系统后台时间到期，停止等待、发现和握手。")
+            self.instrumentOperation.finish(.failure(InstrumentConnectionOperation.Failure.backgroundExpired))
+            self.endInstrumentBackgroundTask()
+        }
+        log("[连接操作] 有限后台保护申请=\(instrumentBackgroundTask != .invalid)，系统剩余=\(UIApplication.shared.backgroundTimeRemaining)；不保证可运行满 90 秒。")
+    }
+    private func endInstrumentBackgroundTask() {
+        instrumentBackgroundLease = UUID()
+        guard instrumentBackgroundTask != .invalid else { return }
+        let task = instrumentBackgroundTask; instrumentBackgroundTask = .invalid
+        UIApplication.shared.endBackgroundTask(task)
     }
     /// 同时取消网络等待与后续编码/连接回调，避免取消后被旧请求再次连上。
     private func cancelInstrumentConnection() {
         let wasConnected = instrumentState == .connected
+        instrumentOperation.finish(.failure(InstrumentConnectionOperation.Failure.stopped("连接已取消或仪表已手动断开。")))
         instrumentRequest = UUID(); wifiWaiter?.cancel(); wifiWaiter = nil
         stopInstrumentDiscovery()
         waitingForWiFi = false; instrumentState = .disconnected
@@ -453,8 +525,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             log("尝试 \(endpoint.source)：\(endpoint.host):\(endpoint.port)；未通过握手前不保存为仪表地址。")
             connectInstrument(value, invitationPort: endpoint.port)
         } else if discoveryFinished {
-            stopInstrumentDiscovery(); instrumentState = .disconnected; refreshButtons()
-            log("仪表发现结束：候选地址均未连接成功，请确认手机已接入仪表 Wi-Fi、本地网络权限已允许，或手动填写仪表 IP。")
+            retryInstrumentConnection("本轮仪表发现结束，尚未找到可完成握手的候选地址。")
         } else {
             instrumentState = .connecting; refreshButtons()
         }
@@ -462,7 +533,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private func instrumentAttemptFailed() {
         if discoveringInstrument {
             tryingDiscoveredEndpoint = false; tryNextDiscoveredEndpoint()
-        } else { instrumentState = .disconnected; refreshButtons() }
+        } else { retryInstrumentConnection("本轮仪表连接准备失败。") }
     }
     private func stopInstrumentDiscovery() {
         instrumentDiscovery?.cancel(); instrumentDiscovery = nil
@@ -473,11 +544,43 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         menu.addAction(UIAlertAction(title: "亿连音乐测试", style: .default) { [weak self] _ in
             self?.dismiss(animated: true) { self?.showInstrumentMusicTest() }
         })
+        menu.addAction(UIAlertAction(title: "重置 App", style: .destructive) { [weak self] _ in
+            self?.dismiss(animated: true) { self?.confirmAppReset() }
+        })
         menu.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = menu.popoverPresentationController {
             popover.sourceView = dashboard.more; popover.sourceRect = dashboard.more.bounds
         }
         present(menu, animated: true)
+    }
+    /// 用户确认后恢复默认配置，保留 Identity 证书、日志及系统授权。
+    private func confirmAppReset() {
+        let alert = UIAlertController(title: "重置 App？",
+            message: "将停止 CarPlay、断开仪表，并清除全部设置、Wi-Fi 密码、配对及最近连接记录。文件目录中的证书和日志会保留，系统权限不变。",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "重置", style: .destructive) { [weak self] _ in self?.resetAppPreferences() })
+        present(alert, animated: true)
+    }
+    private func resetAppPreferences() {
+        Self.handledAppLaunch = true
+        cancelInstrumentConnection()
+        stopCarPlay(reason: "重置 App")
+        weatherService.reset()
+        placeholderFrame = nil; placeholderResolution = nil
+        do {
+            try AppPreferencesReset.perform()
+            settings = InstrumentSettings.preferences()
+            NotificationCenter.default.post(name: InstrumentSettings.resolutionChanged, object: nil)
+            refreshButtons()
+            log("App 设置已重置；未修改文件目录中的证书和日志。")
+            showMessage("已恢复默认设置，证书文件已保留。")
+        } catch {
+            settings = InstrumentSettings.preferences()
+            refreshButtons()
+            log("App 重置未完成：\(error.localizedDescription)；连接已停止，请解锁后重试。")
+            showMessage("重置未完成，请解锁后重试。证书文件未修改。")
+        }
     }
     /// 仅验证仪表音乐页面的元数据接收，不建立播放器或恢复媒体按键监听。
     private func showInstrumentMusicTest() {

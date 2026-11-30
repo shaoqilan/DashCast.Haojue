@@ -11,8 +11,10 @@ enum EasyConnSmoke {
     static var timer: DispatchSourceTimer?
     static let sender = EasyConnSender()
     static func main() throws {
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--decode" {
-            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])), expectedWidth: InstrumentVideoProfile.width, expectedHeight: InstrumentVideoProfile.height, checkCenter: true)
+        if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--decode" {
+            let width = CommandLine.arguments.count >= 5 ? Int(CommandLine.arguments[3])! : InstrumentVideoProfile.width
+            let height = CommandLine.arguments.count >= 5 ? Int(CommandLine.arguments[4])! : InstrumentVideoProfile.height
+            try decodeTransportedFrame(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])), expectedWidth: width, expectedHeight: height, checkCenter: true)
             return
         }
         try checkDiagnostics()
@@ -118,7 +120,14 @@ enum EasyConnSmoke {
         precondition(outputs.count * 8 <= Int(Double(InstrumentVideoProfile.bitrate) * (elapsed + 1)))
         precondition(outputs.count > 5 && outputs[4] & 31 == 7 && outputs[5] == 66, "Output must be H264 Baseline")
         try decodeTransportedFrame(outputs, expectedWidth: 800, expectedHeight: 384, checkCenter: true)
+        for (width, height) in [(1024, 600), (1280, 720), (800, 384)] {
+            try transcode.configure(size: InstrumentVideoProfile.Size(width: width, height: height)!)
+            let result = try transcode.process(sample, keyframe: true, forceOutput: true)!
+            precondition(result.keyframe, "Changing output size must emit an IDR")
+            try decodeTransportedFrame(EasyConnSender.annexB(result.sample, keyframe: true), expectedWidth: width, expectedHeight: height, checkCenter: true)
+        }
         transcode.reset()
+        print("PASS: dynamic 1024x600 -> 1280x720 -> 800x384 Baseline output recreates encoder and decodes")
         print("PASS: real decode/resize/Baseline encode to 800x384, output frame limit and encoded rate budget")
         print("PASS: VideoToolbox compressed H264 sample converted to Annex B with SPS/PPS")
         let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64 * 4,
@@ -129,7 +138,7 @@ enum EasyConnSmoke {
         let placeholderBytes = try EasyConnSender.annexB(placeholder, keyframe: true)
         precondition(placeholderBytes != annex)
         try decodeTransportedFrame(placeholderBytes)
-        for (width, height) in [(800,384)] {
+        for (width, height) in [(800,384), (1024,600), (1280,720)] {
             let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.setFillColor(CGColor(gray: 0.9, alpha: 1))
@@ -145,6 +154,9 @@ enum EasyConnSmoke {
         let commandPath = CommandLine.arguments[2]
         try DiagnosticFileLog.shared.fileURL.path.write(toFile: commandPath + ".logpath", atomically: true, encoding: .utf8)
         sender.onLog = { print($0) }
+        sender.onConnectedResolution = { size in
+            try? size.rawValue.write(toFile: commandPath + ".size", atomically: true, encoding: .utf8)
+        }
         // 使用合成天气注入网络协议测试，不定位、不访问真实天气接口。
         sender.onWeatherRequest = { completion in
             let now = Date()

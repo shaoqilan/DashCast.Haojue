@@ -20,6 +20,7 @@ final class InstrumentVideoTranscoder {
     private var inputFormat: CMFormatDescription?
     private var epoch: CMTime?
     private var lastOutputTime: CMTime?
+    private(set) var outputSize: InstrumentVideoProfile.Size = .haojueInstrument
     private var forceIDR = true
     private(set) var needsInputKeyframe = true
     // 仪表转码在锁屏和后台仍会调用，不能让 Core Image 默认向 GPU 提交工作。
@@ -41,6 +42,11 @@ final class InstrumentVideoTranscoder {
         if let encoder { VTCompressionSessionInvalidate(encoder) }
         decoder = nil; encoder = nil; inputFormat = nil
         epoch = nil; lastOutputTime = nil; forceIDR = true; needsInputKeyframe = true
+    }
+    /// 在握手应答之前验证编码器能否使用仪表请求的尺寸。
+    func configure(size: InstrumentVideoProfile.Size) throws {
+        if size != outputSize { reset(); outputSize = size }
+        if encoder == nil { try createEncoder() }
     }
     func requestKeyframe() { forceIDR = true }
 
@@ -80,7 +86,7 @@ final class InstrumentVideoTranscoder {
         var pixels: CVPixelBuffer?
         let allocation = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixels)
         guard allocation == kCVReturnSuccess, let pixels else { throw Failure.operation("分配编码画面", allocation) }
-        let width = InstrumentVideoProfile.width, height = InstrumentVideoProfile.height
+        let width = outputSize.width, height = outputSize.height
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
         let source = CIImage(cvPixelBuffer: image)
         let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
@@ -113,20 +119,24 @@ final class InstrumentVideoTranscoder {
 
     private func createEncoder() throws {
         let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey: InstrumentVideoProfile.width, kCVPixelBufferHeightKey: InstrumentVideoProfile.height,
+            kCVPixelBufferWidthKey: outputSize.width, kCVPixelBufferHeightKey: outputSize.height,
             kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
-        let status = VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(InstrumentVideoProfile.width),
-            height: Int32(InstrumentVideoProfile.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+        let status = VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(outputSize.width),
+            height: Int32(outputSize.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
             imageBufferAttributes: attributes as CFDictionary, compressedDataAllocator: nil, outputCallback: nil,
             refcon: nil, compressionSessionOut: &encoder)
         guard status == noErr, let encoder else { throw Failure.operation("创建编码器", status) }
         // 预留少量码率给 Annex B 参数集和帧边界；网络协议自身仍有额外开销。
         let byteLimit = max(1, InstrumentVideoProfile.bitrate * 99 / 100 / 8)
         let limits = [NSNumber(value: byteLimit), NSNumber(value: 1)] as CFArray
+        // 800×384 保留已验证的 Level 3.0；更大尺寸让编码器选择合规等级。
+        let macroblocks = ((outputSize.width + 15) / 16) * ((outputSize.height + 15) / 16)
+        let profile = macroblocks <= 1620 && macroblocks * InstrumentVideoProfile.maximumFPS <= 40500
+            ? kVTProfileLevel_H264_Baseline_3_0 : kVTProfileLevel_H264_Baseline_AutoLevel
         let properties: [(CFString, CFTypeRef)] = [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
-            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_3_0),
+            (kVTCompressionPropertyKey_ProfileLevel, profile),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
             (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: InstrumentVideoProfile.bitrate)),

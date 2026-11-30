@@ -68,6 +68,7 @@ def close_all():
     connections.clear()
 try:
     for run in range(3):
+        width, height = [(800, 384), (1024, 600), (1280, 720)][run]
         if run:
             time.sleep(.5)
             (root / 'command').write_text('restart')
@@ -103,18 +104,18 @@ try:
         # control packet, with no preceding 0x0030 version query.
 
         config = bytearray(32)
-        struct.pack_into('<HHI', config, 0, 800, 384, 0)
+        struct.pack_into('<HHI', config, 0, width, height, 0)
         struct.pack_into('<I', config, 8, 2)
         struct.pack_into('<HHI', config, 16, 40, 60000, 4_194_304)
         if run == 2:
             struct.pack_into('<I', config, 12, 2)
             config[24:32] = bytes([9, 1, 1, 0, 0, 1, 7, 0])
         actual = control(control_stream, 16, config)
-        assert struct.unpack('<IHH', actual[:8]) == (2, 800, 384)
+        assert struct.unpack('<IHH', actual[:8]) == (2, width, height)
         assert actual[8:] == (b'\x00' if run == 2 else b''), 'Only base protocol support may be advertised'
         assert control(control_stream, 64) == b'', 'Heartbeat must preserve configured phase'
         if run == 2:
-            print('PASS: 800x384 H264 request with nonzero capabilities and explicit base-protocol reply')
+            print(f'PASS: {width}x{height} H264 request with nonzero capabilities and explicit base-protocol reply')
         print(f'PASS: cycle {run + 1}: capture quality accepted; reply preserves actual source dimensions, standard ports and raw payload')
         if run == 2:
             print('PASS: direct 0x0010 capture negotiation without optional version query')
@@ -162,8 +163,9 @@ try:
         assert startup, 'Static CarPlay source did not supply its first frame to a late receiver'
         startup_path = root / f'startup-{run}.h264'
         startup_path.write_bytes(startup)
-        subprocess.run([sys.argv[1], '--decode', str(startup_path)], check=True, timeout=20)
-        print(f'PASS: cycle {run + 1}: cached placeholder first pull decoded without a CarPlay source')
+        subprocess.run([sys.argv[1], '--decode', str(startup_path), str(width), str(height)], check=True, timeout=20)
+        assert (root / 'command.size').read_text() == f'{width}x{height}'
+        print(f'PASS: cycle {run + 1}: cached placeholder rescaled to {width}x{height}, connected-size callback matched')
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Placeholder must only be sent once'
 
@@ -198,7 +200,7 @@ try:
         assert idle, 'Stopping the source must supply a newly encoded placeholder'
         idle_path = root / f'idle-{run}.h264'
         idle_path.write_bytes(idle)
-        subprocess.run([sys.argv[1], '--decode', str(idle_path)], check=True, timeout=20)
+        subprocess.run([sys.argv[1], '--decode', str(idle_path), str(width), str(height)], check=True, timeout=20)
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Idle frame was repeated'
         print(f'PASS: cycle {run + 1}: placeholder -> live keyframes -> single placeholder on the same connection')
@@ -235,7 +237,7 @@ try:
     close_all()
     print('PASS: out-of-order control rejection retains command/phase snapshot without logging payload')
 
-    subprocess.run([sys.argv[1], '--decode', str(root / 'received.h264')], check=True, timeout=20)
+    subprocess.run([sys.argv[1], '--decode', str(root / 'received.h264'), str(width), str(height)], check=True, timeout=20)
 finally:
     close_all()
     listener.close()

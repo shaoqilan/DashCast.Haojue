@@ -34,6 +34,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
+    private var resolutionObserver: NSObjectProtocol?
     var onSaved: ((InstrumentSettings) -> Void)?
     var onConnect: ((InstrumentSettings) -> Void)?
 
@@ -88,7 +89,23 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             self.tableView.reloadRows(at: [IndexPath(row: 1, section: Section.carPlay.rawValue)], with: .none)
         }
     }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateResolutionDisplay()
+        if resolutionObserver == nil {
+            resolutionObserver = NotificationCenter.default.addObserver(forName: InstrumentSettings.resolutionChanged, object: nil, queue: .main) { [weak self] _ in
+                self?.updateResolutionDisplay()
+            }
+        }
+    }
+    private func updateResolutionDisplay() {
+        draft.resolution = InstrumentSettings.lastConnectedResolution ?? .haojueInstrument
+        if purpose == .settings {
+            tableView.reloadRows(at: [IndexPath(row: 3, section: Section.carPlay.rawValue)], with: .none)
+        }
+    }
     deinit {
+        if let resolutionObserver { NotificationCenter.default.removeObserver(resolutionObserver) }
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
     }
     // 两个入口共用网络分组；连接页另外显示仪表 IP 和连接操作。
@@ -143,7 +160,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.textLabel?.text = "当前实际输出"; cell.detailTextLabel?.text = currentAudioOutput()
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
-            case 3: cell.textLabel?.text = "CarPlay 分辨率"; cell.detailTextLabel?.text = draft.resolution.title
+            case 3:
+                cell.textLabel?.text = "仪表分辨率"
+                cell.detailTextLabel?.text = InstrumentSettings.lastConnectedResolution?.title ?? "未连接（默认 800 × 384）"
+                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             case 4: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
             default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }

@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -65,9 +65,11 @@ enum InstrumentSettingsSmoke {
         precondition(!InstrumentSettings.preferences().silentAudioKeepAlive, "explicit opt-out must survive reload")
         defaults.set(true, forKey: "silentAudioKeepAlive")
         precondition(InstrumentSettings.preferences().silentAudioKeepAlive)
+        defaults.removeObject(forKey: "lastConnectedInstrumentResolution")
         precondition(InstrumentSettings.preferences().resolution == .haojueInstrument)
+        precondition(InstrumentSettings.lastConnectedResolution == nil)
         defaults.set("1280x720", forKey: "carPlayResolution")
-        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument, "legacy resolution must migrate to fixed cluster geometry")
+        precondition(InstrumentSettings.preferences().resolution == .haojueInstrument, "legacy manual preset must not be mistaken for a connected instrument")
         defaults.set("invalid", forKey: "carPlayResolution")
         precondition(InstrumentSettings.preferences().resolution == .haojueInstrument)
         let invitation = try EasyConnInvitation(payload: "http://192.168.70.72/connect?action=wifi&ssid=Test&pwd=&ip=192.168.70.72")
@@ -190,7 +192,10 @@ enum InstrumentSettingsSmoke {
         precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.width == 800)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.height == 384)
-        for resolution in InstrumentSettings.Resolution.allCases {
+        for resolution in [InstrumentSettings.Resolution.haojueInstrument,
+                           InstrumentSettings.Resolution(width: 1024, height: 600)!,
+                           InstrumentSettings.Resolution(width: 1280, height: 720)!] {
+            InstrumentSettings.rememberConnectedResolution(resolution)
             var settings = InstrumentSettings.empty
             settings.resolution = resolution
             _ = try settings.save()
@@ -224,6 +229,13 @@ enum InstrumentSettingsSmoke {
             let area = (display["viewAreas"] as! [[String: Any]])[0]
             precondition(area["widthPixels"] as? Int == config.width && area["heightPixels"] as? Int == config.height)
         }
-        print("PASS: keep-alive defaults/persistence/QR preservation, video-only audio capability and all resolution presets")
+        let latest = InstrumentSettings.Resolution(width: 1024, height: 600)!
+        let staleDraft = InstrumentSettings.empty
+        InstrumentSettings.rememberConnectedResolution(latest)
+        _ = try staleDraft.save()
+        precondition(InstrumentSettings.preferences().resolution == latest, "saving a stale settings form must not overwrite the latest negotiation")
+        defaults.set("801x384", forKey: "lastConnectedInstrumentResolution")
+        precondition(InstrumentSettings.lastConnectedResolution == nil && InstrumentSettings.preferences().resolution == .haojueInstrument)
+        print("PASS: keep-alive defaults/persistence/QR preservation, video-only audio capability and connected instrument size history")
     }
 }

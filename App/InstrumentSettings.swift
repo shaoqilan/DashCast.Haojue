@@ -2,10 +2,15 @@ import Foundation
 
 /// 手动连接、设置和扫码共用的配置；密码单独保存到钥匙串。
 struct InstrumentSettings: Equatable {
-    enum Resolution: String, CaseIterable {
-        case haojueInstrument = "800x384"
-        var dimensions: (width: Int, height: Int) { (InstrumentVideoProfile.width, InstrumentVideoProfile.height) }
-        var title: String { "800 × 384" }
+    typealias Resolution = InstrumentVideoProfile.Size
+    static let resolutionChanged = Notification.Name("DashCastInstrumentResolutionChanged")
+    /// 只有已完成视频通道连接的尺寸写入历史；旧手动预设不冒充实机协商结果。
+    static var lastConnectedResolution: Resolution? {
+        UserDefaults.standard.string(forKey: "lastConnectedInstrumentResolution").flatMap(Resolution.init(rawValue:))
+    }
+    static func rememberConnectedResolution(_ size: Resolution) {
+        UserDefaults.standard.set(size.rawValue, forKey: "lastConnectedInstrumentResolution")
+        NotificationCenter.default.post(name: resolutionChanged, object: nil)
     }
     var ssid: String
     var password: String
@@ -37,9 +42,7 @@ struct InstrumentSettings: Equatable {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "mediaButtonTest")
         defaults.removeObject(forKey: "instrumentButtonBindings")
-        if defaults.string(forKey: "carPlayResolution") != Resolution.haojueInstrument.rawValue {
-            defaults.set(Resolution.haojueInstrument.rawValue, forKey: "carPlayResolution")
-        }
+        defaults.removeObject(forKey: "carPlayResolution")
         let ssid = defaults.string(forKey: "wifiSSID") ?? ""
         return InstrumentSettings(ssid: ssid, password: "", host: defaults.string(forKey: "easyConnHost") ?? "",
             keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
@@ -53,7 +56,7 @@ struct InstrumentSettings: Equatable {
             discoverInstrument: defaults.bool(forKey: "discoverInstrument"),
             instrumentName: defaults.string(forKey: "instrumentName") ?? "",
             rightHandDrive: defaults.object(forKey: "rightHandDrive") as? Bool ?? false,
-            resolution: Resolution(rawValue: defaults.string(forKey: "carPlayResolution") ?? "") ?? .haojueInstrument,
+            resolution: lastConnectedResolution ?? .haojueInstrument,
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
             carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
             passwordIsKnown: false)
@@ -105,7 +108,6 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.discoverInstrument, forKey: "discoverInstrument")
         defaults.set(value.instrumentName, forKey: "instrumentName")
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
-        defaults.set(value.resolution.rawValue, forKey: "carPlayResolution")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
         defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
         return value
