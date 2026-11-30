@@ -28,6 +28,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
+    private let residentSilentAudio = UISwitch()
+    // 暂时隐藏实时活动＋BLE 行，保留控件、配置和实现。
+    private let visibleBackgroundRows = [0, 2]
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
@@ -74,6 +77,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
+        residentSilentAudio.isOn = draft.silentAudioKeepAlive && draft.residentSilentAudioKeepAlive
+        residentSilentAudio.isEnabled = silentAudio.isOn
+        residentSilentAudio.accessibilityLabel = "静音音频保活常驻"
+        silentAudio.addTarget(self, action: #selector(silentAudioChanged), for: .valueChanged)
         autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
@@ -117,9 +124,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         switch group {
         case .network: return 3
         case .instrument: return 1
-        case .automatic: return 3
+        case .automatic: return 4
         case .carPlay: return 6
-        case .background: return 3
+        case .background: return visibleBackgroundRows.count
         case .weather: return 2
         case .about: return 1
         }
@@ -151,8 +158,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             cell.textLabel?.text = "连接仪表"; cell.textLabel?.textColor = .systemBlue
             cell.textLabel?.textAlignment = .center; cell.selectionStyle = .default
         } else if section == .automatic {
-            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay"][indexPath.row]
-            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop][indexPath.row]
+            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay", "静音音频保活常驻"][indexPath.row]
+            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop, residentSilentAudio][indexPath.row]
         } else if section == .carPlay {
             switch indexPath.row {
             case 0: cell.textLabel?.text = "声音输出"; cell.detailTextLabel?.text = "本机输出（iPhone）"
@@ -168,8 +175,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }
         } else if section == .background {
-            cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][indexPath.row]
-            cell.accessoryView = [background, liveActivity, silentAudio][indexPath.row]
+            let row = visibleBackgroundRows[indexPath.row]
+            cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活"][row]
+            cell.accessoryView = [background, liveActivity, silentAudio][row]
         } else if section == .weather {
             if indexPath.row == 0 {
                 cell.textLabel?.text = "天气缓存时间"; cell.detailTextLabel?.text = "\(draft.weatherCacheMinutes) 分钟"
@@ -228,6 +236,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         else { textField.resignFirstResponder() }
         return true
     }
+    @objc private func silentAudioChanged() {
+        residentSilentAudio.isEnabled = silentAudio.isOn
+        if !silentAudio.isOn { residentSilentAudio.isOn = false }
+    }
     @objc private func passwordEdited() { draft.password = password.text ?? "" }
     @objc private func networkEditingEnded() {
         let name = ssid.text ?? ""
@@ -249,6 +261,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.carPlayPort = portNumber
         value.keepBackground = background.isOn; value.passwordIsKnown = true
         value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
+        value.residentSilentAudioKeepAlive = silentAudio.isOn && residentSilentAudio.isOn
         value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn
         value.autoStopCarPlayOnDisconnect = autoStop.isOn
         value.squareCarPlay = squareCarPlay.isOn

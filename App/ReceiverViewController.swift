@@ -56,6 +56,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); navigationController?.setNavigationBarHidden(true, animated: false) }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        updateSilentAudioKeepAlive(reason: "首页显示")
         guard !Self.handledAppLaunch else { return }
         Self.handledAppLaunch = true
         guard settings.autoConnectInstrument, instrumentState == .disconnected else { return }
@@ -68,6 +69,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         updateLocalVideoRendering(reason: "控制台初始化")
         do { settings = try InstrumentSettings.load() }
         catch { settings = InstrumentSettings.preferences(); log(WiFiCredentials.readFailureDescription(error)) }
+        updateSilentAudioKeepAlive(reason: "加载应用配置")
         loadIdentityIfNeeded()
         refreshButtons()
         RuntimeDiagnostics.shared.record("应用启动 pid=\(ProcessInfo.processInfo.processIdentifier)，构建=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "未知")")
@@ -304,7 +306,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
         backgroundExperiment.stop()
-        silentKeepAlive.stop()
+        updateSilentAudioKeepAlive(reason: "CarPlay 停止")
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
         displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isHidden = true
         leaveFullscreen(); UIApplication.shared.isIdleTimerDisabled = false
@@ -385,15 +387,26 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     /// 保存设置后即时切换已开启会话的保活方案；关闭状态不会创建活动或蓝牙管理器。
     private func updateKeepAlive(previous: InstrumentSettings?) {
+        updateSilentAudioKeepAlive(reason: "保活设置或会话更新")
         guard running else { return }
         if settings.liveActivityKeepAlive {
             if previous?.liveActivityKeepAlive != true { backgroundExperiment.start() }
         } else if previous == nil || previous?.liveActivityKeepAlive == true { backgroundExperiment.stop() }
-        if settings.silentAudioKeepAlive {
-            if previous?.silentAudioKeepAlive != true { silentKeepAlive.start() }
-        } else if previous == nil || previous?.silentAudioKeepAlive == true { silentKeepAlive.stop() }
-        RuntimeDiagnostics.shared.record("后台配置：允许连接=\(settings.allowsBackgroundConnection) 实时活动BLE=\(settings.liveActivityKeepAlive) 静音音频=\(settings.silentAudioKeepAlive)")
+        RuntimeDiagnostics.shared.record("后台配置：允许连接=\(settings.allowsBackgroundConnection) 实时活动BLE=\(settings.liveActivityKeepAlive) 静音音频=\(settings.silentAudioKeepAlive) 常驻静音=\(settings.residentSilentAudioKeepAlive)")
         refreshButtons()
+    }
+    /// 前台可预启动常驻静音；后台只保留已启动播放器，常驻模式不自动开启 CarPlay。
+    private func updateSilentAudioKeepAlive(reason: String) {
+        guard settings.shouldRunSilentAudio(carPlayRunning: running) else {
+            silentKeepAlive.stop()
+            return
+        }
+        if running || UIApplication.shared.applicationState == .active {
+            silentKeepAlive.start()
+        } else {
+            silentKeepAlive.resumeIfNeeded(reason: "常驻静音状态检查")
+        }
+        log("静音生命周期：\(reason)，CarPlay=\(running) 常驻=\(settings.residentSilentAudioKeepAlive)；\(silentKeepAlive.diagnosticSummary)")
     }
     @objc private func scanInstrument() {
         guard instrumentState == .disconnected else { return }
@@ -567,6 +580,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         cancelInstrumentConnection()
         stopCarPlay(reason: "重置 App")
         weatherService.reset()
+        silentKeepAlive.stop()
         placeholderFrame = nil; placeholderResolution = nil
         do {
             try AppPreferencesReset.perform()
@@ -700,6 +714,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     @objc private func becameActive() {
         previewLeavingForeground = false
+        updateSilentAudioKeepAlive(reason: "进入前台")
         do { try reloadSavedCredentialsIfNeeded(reason: "恢复前台") }
         catch { /* 原因已写入日志，不弹出重新输入密码提示。 */ }
         loadIdentityIfNeeded()

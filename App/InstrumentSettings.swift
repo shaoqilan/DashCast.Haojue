@@ -18,6 +18,7 @@ struct InstrumentSettings: Equatable {
     var keepBackground: Bool
     var liveActivityKeepAlive: Bool = false
     var silentAudioKeepAlive: Bool = true
+    var residentSilentAudioKeepAlive: Bool = false
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
     var autoStopCarPlayOnDisconnect: Bool = false
@@ -48,6 +49,7 @@ struct InstrumentSettings: Equatable {
             keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
+            residentSilentAudioKeepAlive: defaults.bool(forKey: "residentSilentAudioKeepAlive") && (defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true),
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
             autoStopCarPlayOnDisconnect: defaults.bool(forKey: "autoStopCarPlayOnDisconnect"),
@@ -73,6 +75,7 @@ struct InstrumentSettings: Equatable {
     }
     func validated(requireInstrument: Bool) throws -> InstrumentSettings {
         var value = self
+        if !value.silentAudioKeepAlive { value.residentSilentAudioKeepAlive = false }
         value.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if !value.host.isEmpty { value.host = try EasyConnInvitation.ipv4(value.host) }
         if !ssid.isEmpty {
@@ -100,6 +103,7 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.keepBackground, forKey: "keepLocalConnectionInBackground")
         defaults.set(value.liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
         defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
+        defaults.set(value.residentSilentAudioKeepAlive, forKey: "residentSilentAudioKeepAlive")
         defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
         defaults.set(value.autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
@@ -119,6 +123,10 @@ struct InstrumentSettings: Equatable {
         value.host = invitation.host; value.passwordIsKnown = true
         value.discoverInstrument = invitation.host.isEmpty; value.instrumentName = invitation.name
         return value
+    }
+    /// 常驻只是延长静音播放器生命周期，不改变系统后台权限。
+    func shouldRunSilentAudio(carPlayRunning: Bool) -> Bool {
+        silentAudioKeepAlive && (carPlayRunning || residentSilentAudioKeepAlive)
     }
     /// 选择任一保活方案即表示允许保留后台连接；并不保证系统持续调度。
     var allowsBackgroundConnection: Bool { keepBackground || liveActivityKeepAlive || silentAudioKeepAlive }

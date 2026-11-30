@@ -4,7 +4,7 @@ import Foundation
 enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
@@ -18,6 +18,9 @@ enum InstrumentSettingsSmoke {
         precondition(defaults.object(forKey: "mediaButtonTest") == nil)
         precondition(defaults.object(forKey: "instrumentButtonBindings") == nil)
         print("PASS: obsolete media experiment and button bindings are cleared without restoring input handlers")
+        defaults.removeObject(forKey: "residentSilentAudioKeepAlive")
+        precondition(!InstrumentSettings.preferences().residentSilentAudioKeepAlive)
+        precondition(!InstrumentSettings.empty.residentSilentAudioKeepAlive)
         defaults.removeObject(forKey: "carPlayPort")
         precondition(InstrumentSettings.preferences().carPlayPort == 7000)
         precondition(InstrumentSettings.empty.carPlayPort == 7000)
@@ -188,6 +191,33 @@ enum InstrumentSettingsSmoke {
                 precondition(scanned.liveActivityKeepAlive == live && scanned.silentAudioKeepAlive == silent)
             }
         }
+        for enabled in [false, true] {
+            for resident in [false, true] {
+                var value = InstrumentSettings.empty
+                value.silentAudioKeepAlive = enabled
+                value.residentSilentAudioKeepAlive = resident
+                for running in [false, true] {
+                    precondition(value.shouldRunSilentAudio(carPlayRunning: running) == (enabled && (running || resident)))
+                }
+                let saved = try value.save()
+                let restored = InstrumentSettings.preferences()
+                precondition(saved.residentSilentAudioKeepAlive == (enabled && resident))
+                precondition(restored.residentSilentAudioKeepAlive == (enabled && resident))
+                let scanned = restored.applying(invitation)
+                precondition(scanned.residentSilentAudioKeepAlive == restored.residentSilentAudioKeepAlive)
+                precondition(scanned.silentAudioKeepAlive == enabled)
+            }
+        }
+        var disabled = InstrumentSettings.preferences()
+        disabled.silentAudioKeepAlive = false
+        _ = try disabled.save()
+        var reenabled = InstrumentSettings.preferences()
+        precondition(!reenabled.residentSilentAudioKeepAlive && !reenabled.shouldRunSilentAudio(carPlayRunning: true))
+        reenabled.silentAudioKeepAlive = true
+        _ = try reenabled.save()
+        precondition(!InstrumentSettings.preferences().residentSilentAudioKeepAlive, "Parent re-enable must not silently restore resident playback")
+        precondition(!reenabled.shouldRunSilentAudio(carPlayRunning: false) && reenabled.shouldRunSilentAudio(carPlayRunning: true))
+        print("PASS: resident silent audio defaults off, parent dependency, persistence/QR preservation, stop-CarPlay retention and disable/re-enable lifecycle policy")
         let iconsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/CarPlayIcons")
         precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.width == 800)

@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import UIKit
 
-/// 可选的独立静音播放器；在 CarPlay 会话存续时播放，并与真实音频/PiP 共享会话。
+/// 可选的独立静音播放器；生命周期由 CarPlay 或常驻设置决定，与真实音频/PiP 共享会话。
 final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private let token = UUID()
     private var player: AVAudioPlayer?
