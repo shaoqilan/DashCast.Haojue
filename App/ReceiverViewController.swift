@@ -378,6 +378,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func joinAndConnect(_ value: InstrumentSettings) {
         guard instrumentState == .disconnected else { return }
+        log("[连接网络诊断] 发起连接 app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)；等待阶段不代表握手成功。")
         let request = UUID(); instrumentRequest = request
         wifiWaiter?.cancel(); wifiWaiter = nil
         stopInstrumentDiscovery()
@@ -386,6 +387,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let waitForNetwork = { [weak self] in
             guard let self, self.instrumentRequest == request else { return }
             let waiter = InstrumentWiFiWaiter(host: value.host)
+            waiter.onLog = { [weak self] message in
+                guard let self else { return }
+                self.log("\(message)；app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)")
+            }
             self.wifiWaiter = waiter
             self.log("等待 Wi-Fi / IPv4 网络就绪，最多 30 秒；可点击连接按钮取消。")
             waiter.start { [weak self] ready in

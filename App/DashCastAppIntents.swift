@@ -20,7 +20,11 @@ private func runDashCastAutomation<Value>(_ title: String, operation: () throws 
     RuntimeDiagnostics.shared.record("[快捷指令] 开始：" + title)
     do {
         let value = try operation()
-        RuntimeDiagnostics.shared.record("[快捷指令] 完成：\(title)，状态=\(value)")
+        if title == "连接仪表", let state = value as? DashCastProjectionState, state == .connecting {
+            RuntimeDiagnostics.shared.record("[快捷指令] 连接请求已派发，状态=connecting；本操作已返回，尚未完成网络等待或仪表握手。")
+        } else {
+            RuntimeDiagnostics.shared.record("[快捷指令] 完成：\(title)，状态=\(value)")
+        }
         return value
     } catch {
         RuntimeDiagnostics.shared.record("[快捷指令] 失败：\(title)，\(error.localizedDescription)")

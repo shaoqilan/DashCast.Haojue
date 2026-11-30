@@ -10,3 +10,16 @@
 
 参考：https://developer.apple.com/documentation/metal/preparing-your-metal-app-to-run-in-the-background
 参考：https://developer.apple.com/documentation/coreaudiotypes/avaudiosession/errorcode/cannotstartplaying
+
+
+## 网络等待诊断补充（2026-11-30，build54）
+
+新日志仅补充观测，不改变快捷指令的异步派发行为或 Wi-Fi 就绪判定：
+
+- 发起连接时记录 app 状态、受保护数据状态和系统剩余后台时间。
+- 等待开始、路径变化、就绪、取消、超时时记录 Wi-Fi NWPath 状态/IPv4 能力、接口及网关；额外记录 en0/bridge 的 IPv4 和 UP 标记。
+- 同时输出墙钟经过时间和 uptime 剩余时间；回调间隔超过五秒单独记录，提示可能挂起或队列阻塞，不据此认定原因。
+- 路径就绪不代表 SSID 匹配；不读取 SSID、密码或设备标识。系统 Hotspot 错误仍只记录 domain/code。
+- 连接快捷指令返回 connecting 时明确记录“连接请求已派发”，不再用“完成”暗示握手成功。
+
+2026-11-30 05:40:36Z 的 build53 日志没有仪表邀请或握手，只在 Wi-Fi 等待中；两次 30 秒等待分别延迟约十分钟和一小时十四分钟才超时。用户无法确认当时实际 Wi-Fi，因此仍需手动确认网络后的锁屏对照测试。

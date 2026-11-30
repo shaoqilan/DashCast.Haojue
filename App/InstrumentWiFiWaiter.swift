@@ -11,6 +11,10 @@ final class InstrumentWiFiWaiter {
     private var completion: ((Bool) -> Void)?
     private var deadline = TimeInterval(0)
     private var wifiReady = false
+    private var startedAt = Date()
+    private var lastTick = Date()
+    private var pathSummary = "尚未收到 Wi-Fi 路径回调"
+    var onLog: ((String) -> Void)?
 
     init(host: String, timeout: TimeInterval = 30) {
         self.host = host; self.timeout = timeout
@@ -21,11 +25,19 @@ final class InstrumentWiFiWaiter {
         cancel()
         self.completion = completion; wifiReady = false
         deadline = ProcessInfo.processInfo.systemUptime + timeout
+        startedAt = Date(); lastTick = startedAt
+        pathSummary = "尚未收到 Wi-Fi 路径回调"
+        diagnostic("开始等待，目标=\(host.isEmpty ? "待发现" : host)，期限=\(timeout)s；路径就绪不代表已接入配置中的 SSID")
         let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
         self.monitor = monitor
         monitor.pathUpdateHandler = { [weak self, weak monitor] path in
             guard let self, let monitor, self.monitor === monitor else { return }
             self.wifiReady = path.status == .satisfied && path.supportsIPv4
+            let summary = "status=\(path.status) IPv4=\(path.supportsIPv4) interfaces=[\(path.availableInterfaces.map { $0.name }.sorted().joined(separator: ","))] gateways=[\(path.gateways.map { String(describing: $0) }.joined(separator: ","))]"
+            if self.pathSummary != summary {
+                self.pathSummary = summary
+                self.diagnostic("路径变化")
+            }
             self.check()
         }
         monitor.start(queue: .main)
@@ -38,16 +50,45 @@ final class InstrumentWiFiWaiter {
         self.timer = timer; timer.resume()
     }
     func cancel() {
+        if completion != nil { diagnostic("取消等待") }
         completion = nil
         monitor?.cancel(); monitor = nil
         timer?.cancel(); timer = nil
     }
     private func check() {
         guard let callback = completion else { return }
+        let now = Date()
+        let gap = now.timeIntervalSince(lastTick); lastTick = now
+        if gap > 5 { diagnostic("回调间隔异常 gap=\(String(format: "%.1f", gap))s；可能挂起或队列阻塞，不能据此确认原因") }
         let expired = ProcessInfo.processInfo.systemUptime >= deadline
         let ready = !expired && (wifiReady || Self.hasHotspotRoute(to: host))
         guard ready || expired else { return }
+        diagnostic(ready ? "网络就绪" : "等待超时，未发出邀请")
+        self.completion = nil
         cancel(); callback(ready)
+    }
+    /// 仅记录路径、局域网 IPv4 和时间，不读取 SSID、密码或设备标识。
+    private func diagnostic(_ event: String) {
+        onLog?("[连接网络诊断] \(event)；wallElapsed=\(String(format: "%.1f", Date().timeIntervalSince(startedAt)))s uptimeRemaining=\(String(format: "%.1f", max(0, deadline - ProcessInfo.processInfo.systemUptime)))s；\(pathSummary)；IPv4=[\(Self.localIPv4Summary())]")
+    }
+    private static func localIPv4Summary() -> String {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return "读取失败" }
+        defer { freeifaddrs(first) }
+        var current = first
+        var result: [String] = []
+        while let entry = current {
+            defer { current = entry.pointee.ifa_next }
+            let name = String(cString: entry.pointee.ifa_name)
+            guard name == "en0" || name.hasPrefix("bridge"),
+                  let address = entry.pointee.ifa_addr,
+                  address.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var bytes = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
+            var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET, &bytes, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
+            result.append("\(name)=\(String(cString: buffer)) up=\(entry.pointee.ifa_flags & UInt32(IFF_UP) != 0)")
+        }
+        return result.sorted().joined(separator: ",")
     }
     /// 保留手机热点场景，仅接受与目标地址同子网的真实活动桥接接口。
     private static func hasHotspotRoute(to host: String) -> Bool {
