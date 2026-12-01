@@ -186,18 +186,6 @@ enum EasyConnSmoke {
         sender.onConnectedResolution = { size in
             try? size.rawValue.write(toFile: commandPath + ".size", atomically: true, encoding: .utf8)
         }
-        // 使用合成天气注入网络协议测试，不定位、不访问真实天气接口。
-        sender.onWeatherRequest = { completion in
-            let now = Date()
-            let fixture: [String: Any] = ["utc_offset_seconds": 28800, "current": ["time": now.timeIntervalSince1970,
-                "temperature_2m": 21.6, "relative_humidity_2m": 65, "weather_code": 2,
-                "wind_speed_10m": 3.4, "wind_direction_10m": 90]]
-            do {
-                let input = try JSONSerialization.data(withJSONObject: fixture)
-                let payload = try InstrumentWeather.payload(from: input, city: "测试城市", province: "测试省", now: now)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { completion(.success(payload)) }
-            } catch { completion(.failure(error)) }
-        }
         var produceFrames = false
         // 先产生一张真实压缩帧，再保持静止；协商请求本身不产生新帧。
         sender.onNeedsKeyframe = { if produceFrames { sender.enqueue(sample, keyframe: true) } }

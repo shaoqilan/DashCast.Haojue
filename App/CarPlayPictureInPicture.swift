@@ -15,6 +15,7 @@ final class CarPlayPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
     private var inlineCompletion: (() -> Void)?
     private let audioSessionToken = UUID()
     private var suspendedObservation: NSKeyValueObservation?
+    private var audioObservers: [AudioSessionNotificationObserver] = []
     private weak var sourceLayer: AVSampleBufferDisplayLayer?
     var onStarted: (() -> Void)?
     var onStateChanged: (() -> Void)?
@@ -51,8 +52,11 @@ final class CarPlayPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let controller = AVPictureInPictureController(contentSource: source)
         self.controller = controller
-        NotificationCenter.default.addObserver(self, selector: #selector(audioInterrupted), name: AVAudioSession.interruptionNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(mediaReset), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        audioObservers.forEach { $0.cancel() }
+        audioObservers = [
+            AudioSessionNotificationObserver(AVAudioSession.interruptionNotification) { [weak self] in self?.audioInterrupted($0) },
+            AudioSessionNotificationObserver(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in self?.mediaReset() }
+        ]
         suspendedObservation = controller.observe(\.isPictureInPictureSuspended, options: [.new]) { _, change in
             RuntimeDiagnostics.shared.record("PiP 系统挂起状态：\(change.newValue == true)")
         }
@@ -200,7 +204,8 @@ final class CarPlayPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
         skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) { completionHandler() }
-    @objc private func audioInterrupted(_ note: Notification) {
+    private func audioInterrupted(_ note: Notification) {
+        dispatchPrecondition(condition: .onQueue(.main))
         let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue ?? 0
         let suspended = (note.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? NSNumber)?.boolValue ?? false
         RuntimeDiagnostics.shared.record("媒体中断 type=\(type)，系统暂停=\(suspended)，PiP=\(isActive)")
@@ -214,7 +219,8 @@ final class CarPlayPictureInPicture: NSObject, AVPictureInPictureControllerDeleg
             } catch { onLog?("媒体中断后恢复失败：\(error.localizedDescription)") }
         }
     }
-    @objc private func mediaReset() {
+    private func mediaReset() {
+        dispatchPrecondition(condition: .onQueue(.main))
         PlaybackAudioSession.shared.invalidate()
         RuntimeDiagnostics.shared.record("系统媒体服务已重置")
         if enabled { onBackgroundPlaybackStopped?() }

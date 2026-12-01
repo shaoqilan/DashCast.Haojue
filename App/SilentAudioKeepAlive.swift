@@ -7,7 +7,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private let token = UUID()
     private var player: AVAudioPlayer?
     private var timer: Timer?
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [AudioSessionNotificationObserver] = []
     private var requested = false
     private var interrupted = false
     private var acquired = false
@@ -55,7 +55,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         let wasRequested = requested
         requested = false; interrupted = false; backgroundActivationDenied = false
         timer?.invalidate(); timer = nil
-        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers = []
+        observers.forEach { $0.cancel() }; observers = []
         player?.stop(); player?.delegate = nil; player = nil
         if acquired {
             do { try PlaybackAudioSession.shared.release(token); acquired = false }
@@ -119,7 +119,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     }
 
     private func observe(_ name: Notification.Name, handler: @escaping (Notification) -> Void) {
-        observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: handler))
+        observers.append(AudioSessionNotificationObserver(name, handler: handler))
     }
 
     #if os(iOS)
@@ -152,7 +152,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     deinit {
         timer?.invalidate()
-        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.forEach { $0.cancel() }
         player?.stop()
         if acquired { try? PlaybackAudioSession.shared.release(token) }
     }

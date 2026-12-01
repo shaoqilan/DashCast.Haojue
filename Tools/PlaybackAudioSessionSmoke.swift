@@ -61,5 +61,46 @@ enum PlaybackAudioSessionSmoke {
         try retryRelease.release(audio)
         precondition(!retryRelease.diagnosticSummary().contains("playback"))
         print("PASS: PiP/silent keep-alive/audio ownership, microphone transitions, final release and activation/release retry")
+        try checkNotificationHandoff()
+    }
+
+    /// 模拟主线程申请音频期间系统线程发通知，验证通知不等待主线程且不会重入会话锁。
+    private static func checkNotificationHandoff() throws {
+        precondition(Thread.isMainThread)
+        let center = NotificationCenter()
+        let name = Notification.Name("AudioRouteDeadlockRegression")
+        let notificationThread = DispatchQueue(label: "audio-notification-regression")
+        var applying = false
+        var delivered: [Int] = []
+        let session = PlaybackAudioSession(apply: { _ in
+            applying = true
+            defer { applying = false }
+            let returned = DispatchSemaphore(value: 0)
+            notificationThread.async {
+                center.post(name: name, object: nil, userInfo: ["sequence": 1])
+                returned.signal()
+            }
+            precondition(returned.wait(timeout: .now() + 2) == .success,
+                "Audio notification waited for the main thread during session activation")
+            center.post(name: name, object: nil, userInfo: ["sequence": 2])
+        })
+        let observer = AudioSessionNotificationObserver(name, center: center) { note in
+            precondition(Thread.isMainThread && !applying, "Audio notification reentered session configuration")
+            // 原来的同步回调会在这里再次等待 acquire 持有的锁。
+            precondition(session.diagnosticSummary().contains("silentKeepAlive"))
+            delivered.append(note.userInfo?["sequence"] as! Int)
+        }
+        try session.acquire(UUID(), owner: .silentKeepAlive)
+        precondition(delivered.isEmpty, "Main-thread notifications must also be deferred")
+        let deadline = Date().addingTimeInterval(2)
+        while delivered.count < 2 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(delivered == [1, 2], "Deferred notifications were lost or reordered")
+        center.post(name: name, object: nil, userInfo: ["sequence": 3])
+        observer.cancel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(delivered == [1, 2], "Cancelled observer delivered an already queued callback")
+        print("PASS: audio notification thread returns while main waits, no session-lock reentry, ordered main delivery and cancellation")
     }
 }

@@ -21,8 +21,37 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = CarPlayNavigationController(rootViewController: DashCastAutomationAccess.session.controllerForDisplay())
+        window.rootViewController = DashCastTabBarController()
         window.makeKeyAndVisible(); self.window = window
     }
 
+}
+
+/// 使用系统标签栏承载三个固定页面，切换页面时保留投屏会话和视频显示层。
+final class DashCastTabBarController: UITabBarController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if let presentedViewController { return presentedViewController.supportedInterfaceOrientations }
+        return selectedViewController?.supportedInterfaceOrientations ?? .portrait
+    }
+    override var shouldAutorotate: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .light
+        view.backgroundColor = .systemGroupedBackground
+        let receiver = DashCastAutomationAccess.session.controllerForDisplay()
+        let casting = CarPlayNavigationController(rootViewController: receiver)
+        casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
+
+        let experiment = UIViewController()
+        experiment.view.backgroundColor = .systemGroupedBackground
+        experiment.tabBarItem = UITabBarItem(title: "试验", image: UIImage(systemName: "flask"), tag: 1)
+
+        let settings = CarPlayNavigationController(rootViewController: receiver.makeSettingsController())
+        settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
+
+        // 保留系统标签栏外观与动画，新系统可直接采用 Liquid Glass。
+        setViewControllers([casting, experiment, settings], animated: false)
+        selectedIndex = 0
+    }
 }

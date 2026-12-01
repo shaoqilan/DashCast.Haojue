@@ -13,7 +13,7 @@
 
 参数仅修改本次运行的工作区，主应用与实时活动扩展使用同一版本，生成的 Xcode 项目随之更新；不会提交回仓库。
 
-构建使用 `macos-15-intel`、Xcode 16.4、Release 和 arm64 真机目标。构建及测试无第三方包下载依赖；所需 Swift 源码已包含在仓库。工作流令牌只读取仓库，不需要配置签名、证书、私钥或个人 Wi-Fi secrets。
+构建使用 `macos-15-intel`、Xcode 26.2、Release 和 arm64 真机目标，以采用 iOS 26 原生标签栏的 Liquid Glass 外观；最低系统版本仍为 iOS 16.4。构建及测试无第三方包下载依赖；所需 Swift 源码已包含在仓库。工作流令牌只读取仓库，不需要配置签名、证书、私钥或个人 Wi-Fi secrets。
 
 工作流包含项目与公开文件检查、协议测试、音频/视频测试和未签名 IPA 构建。模拟器截图为辅助检查，失败不会替代真机验证。
 
@@ -41,7 +41,7 @@ Identity/
 
 ## 本地开发
 
-在有 Xcode 16.4 的 macOS 环境中，可运行：
+在有 Xcode 26.2 的 macOS 环境中，可运行：
 
 ```sh
 python3 Tools/configure_ci_build.py

@@ -81,21 +81,13 @@ try:
         assert device.get('phoneOs') != 'iOS', 'TDS uses standard ports, not official RV ports'
         reverse = connect(10922)
         request(reverse, 0x20000)
-        # 天气请求立即确认；慢速查询合并，期间心跳仍可处理。
-        forward.sendall(business(0x10630, b'invalid'))
-        assert read_business(forward)[0] == 0x80000020
-        assert request(forward, 0x10630) == b''
-        assert request(forward, 0x10630) == b''
-        assert request(forward, 0x70000000) == b''
-        weather_command, weather_body = read_business(reverse)
-        assert weather_command == 0x20340
-        weather = json.loads(weather_body)
-        assert set(weather) == {'city', 'province', 'adCode', 'temperature', 'humidity', 'weather', 'weatherIcon', 'reportTime', 'windDirection', 'windPower'}
-        assert weather['temperature'] == '22' and weather['humidity'] == '65'
-        assert weather['weatherIcon'] == 2 and weather['windDirection'] == '东'
+        # 已停用的天气请求（含异常载荷、重复请求和旧结果确认）均不回包；心跳继续正常响应。
+        for body in [b'invalid', b'', b'']:
+            forward.sendall(business(0x10630, body))
+        assert request(forward, 0x70000000) == b'', 'Ignored weather requests must not emit ACK/error replies'
         reverse.sendall(business(0x20341))
-        assert request(reverse, 0x70000000) == b'', 'No duplicate result may precede the heartbeat reply'
-        print('PASS: weather ACK/result commands, duplicate query coalescing and heartbeat during async weather lookup')
+        assert request(reverse, 0x70000000) == b'', 'Disabled weather must not emit result messages'
+        print('PASS: weather requests ignored without ACK/results; both business channels remain responsive')
         control_stream = connect(10921)
         assert control(control_stream, 64) == b'', 'Control heartbeat must not advance the capture phase'
         if run != 2:

@@ -3,6 +3,43 @@ import Foundation
 import AVFoundation
 #endif
 
+/// 系统音频通知只异步投递到主队列，避免通知线程与音频调用、主线程相互等待。
+final class AudioSessionNotificationObserver {
+    private let center: NotificationCenter
+    private let lock = NSLock()
+    private var active = true
+    private var registration: NSObjectProtocol?
+
+    init(_ name: Notification.Name, center: NotificationCenter = .default, handler: @escaping (Notification) -> Void) {
+        self.center = center
+        // queue: .main 会同步等待主队列，音频系统持锁通知时可能与主线程上的音频调用死锁。
+        // 即使通知来自主线程，也必须等当前 setCategory/setActive/play 等调用返回后再处理。
+        registration = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isActive else { return }
+                handler(note)
+            }
+        }
+    }
+
+    /// 取消后丢弃已排队但尚未执行的回调，防止停止或关闭界面后恢复旧状态。
+    func cancel() {
+        lock.lock()
+        active = false
+        let token = registration
+        registration = nil
+        lock.unlock()
+        if let token { center.removeObserver(token) }
+    }
+
+    private var isActive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return active
+    }
+
+    deinit { cancel() }
+}
+
 /// 音频流和真实 PiP 共享媒体会话，任何一方结束都不能停用其他使用者。
 final class PlaybackAudioSession {
     enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive }

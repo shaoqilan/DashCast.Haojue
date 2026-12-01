@@ -6,21 +6,22 @@ import AVKit
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, weather, experiments, about
+        case network, instrument, automatic, carPlay, background, experiments, about
         var title: String {
             switch self {
             case .network: return "网络设置"
-            case .instrument: return "仪表连接"
+            case .instrument: return "仪表设置"
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
             case .background: return "后台保活"
-            case .weather: return "天气"
             case .experiments: return "仪表画质实验"
             case .about: return "关于"
             }
         }
     }
     private let purpose: Purpose
+    private let embedded: Bool
+    private var lastLoadedSettings: InstrumentSettings
     private var draft: InstrumentSettings
     private let ssid = UITextField()
     private let password = UITextField()
@@ -41,13 +42,16 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let videoDither = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
-    private var routeObserver: NSObjectProtocol?
+    private var routeObserver: AudioSessionNotificationObserver?
     private var resolutionObserver: NSObjectProtocol?
     var onSaved: ((InstrumentSettings) -> Void)?
+    /// 嵌入标签栏后读取会话最新配置，避免扫码或连接表单保存后显示旧值。
+    var settingsProvider: (() -> InstrumentSettings?)?
     var onConnect: ((InstrumentSettings) -> Void)?
 
-    init(settings: InstrumentSettings, purpose: Purpose) {
-        draft = settings; self.purpose = purpose
+    init(settings: InstrumentSettings, purpose: Purpose, embedded: Bool = false) {
+        draft = settings; self.purpose = purpose; self.embedded = embedded
+        lastLoadedSettings = settings
         super.init(style: .insetGrouped)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -56,9 +60,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         super.viewDidLoad()
         title = purpose == .settings ? "设置" : "连接仪表"
         view.backgroundColor = .systemGroupedBackground
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", style: .plain, target: self, action: #selector(cancel))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: purpose == .settings ? "完成" : "连接", style: .done, target: self, action: #selector(save))
-        ssid.text = draft.ssid; password.text = draft.password; host.text = draft.host; channel.text = String(draft.wifiChannel)
+        if !embedded {
+            navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", style: .plain, target: self, action: #selector(cancel))
+        }
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: purpose == .settings ? (embedded ? "保存" : "完成") : "连接", style: .done, target: self, action: #selector(save))
         ssid.placeholder = "输入 Wi-Fi 名称"; password.placeholder = "开放网络可留空"
         host.placeholder = "留空自动发现仪表"
         for field in [ssid, password, host, channel] {
@@ -69,7 +74,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         }
         password.isSecureTextEntry = true; host.keyboardType = .decimalPad; channel.keyboardType = .numberPad
         channel.placeholder = "36"
-        carPlayPort.text = String(draft.carPlayPort); carPlayPort.placeholder = "7000"
+        carPlayPort.placeholder = "7000"
         carPlayPort.keyboardType = .numberPad; carPlayPort.textAlignment = .right
         carPlayPort.font = .preferredFont(forTextStyle: .body)
         carPlayPort.accessibilityLabel = "CarPlay 控制端口"
@@ -78,40 +83,39 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         ssid.returnKeyType = .next; password.returnKeyType = .next
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
         password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
-        diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
-        videoDither.isOn = draft.videoExperiment.dither
         videoDither.accessibilityLabel = "轻微抖动（改善渐变色阶）"
         diagnosticLogging.accessibilityLabel = "诊断日志"
         diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
-        background.isOn = draft.keepBackground
-        liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
-        residentSilentAudio.isOn = draft.silentAudioKeepAlive && draft.residentSilentAudioKeepAlive
-        residentSilentAudio.isEnabled = silentAudio.isOn
         residentSilentAudio.accessibilityLabel = "静音音频保活常驻"
         silentAudio.addTarget(self, action: #selector(silentAudioChanged), for: .valueChanged)
-        autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
-        autoStop.isOn = draft.autoStopCarPlayOnDisconnect
         autoStop.accessibilityLabel = "仪表断开后自动停止 CarPlay"
-        squareCarPlay.isOn = draft.squareCarPlay; squareCarPlay.accessibilityLabel = "CarPlay 方角画面"
-        drivingSide.selectedSegmentIndex = draft.rightHandDrive ? 1 : 0
+        squareCarPlay.accessibilityLabel = "CarPlay 方角画面"
         drivingSide.accessibilityLabel = "CarPlay 驾驶位置"
         audioRoutePicker.prioritizesVideoDevices = false
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
+        loadDraftIntoControls()
         tableView.keyboardDismissMode = .interactive
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
-        routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        routeObserver = AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
             guard let self, self.purpose == .settings else { return }
             self.tableView.reloadRows(at: [IndexPath(row: 1, section: Section.carPlay.rawValue)], with: .none)
         }
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if embedded, let latest = settingsProvider?(), latest != lastLoadedSettings {
+            draft = latest
+            lastLoadedSettings = latest
+            loadDraftIntoControls()
+            tableView.reloadData()
+        }
+        diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
         updateResolutionDisplay()
         if resolutionObserver == nil {
             resolutionObserver = NotificationCenter.default.addObserver(forName: InstrumentSettings.resolutionChanged, object: nil, queue: .main) { [weak self] _ in
@@ -119,29 +123,43 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             }
         }
     }
+    /// 初次加载或外部配置发生变化时同步表单；普通标签切换保留尚未保存的编辑。
+    private func loadDraftIntoControls() {
+        ssid.text = draft.ssid; password.text = draft.password; host.text = draft.host
+        channel.text = String(draft.wifiChannel); carPlayPort.text = String(draft.carPlayPort)
+        diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
+        videoDither.isOn = draft.videoExperiment.dither
+        background.isOn = draft.keepBackground
+        liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
+        residentSilentAudio.isOn = draft.silentAudioKeepAlive && draft.residentSilentAudioKeepAlive
+        residentSilentAudio.isEnabled = silentAudio.isOn
+        autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
+        autoStop.isOn = draft.autoStopCarPlayOnDisconnect
+        squareCarPlay.isOn = draft.squareCarPlay
+        drivingSide.selectedSegmentIndex = draft.rightHandDrive ? 1 : 0
+    }
     private func updateResolutionDisplay() {
         draft.resolution = InstrumentSettings.lastConnectedResolution ?? .haojueInstrument
         if purpose == .settings {
-            tableView.reloadRows(at: [IndexPath(row: 3, section: Section.carPlay.rawValue)], with: .none)
+            tableView.reloadRows(at: [IndexPath(row: 1, section: Section.instrument.rawValue)], with: .none)
         }
     }
     deinit {
         if let resolutionObserver { NotificationCenter.default.removeObserver(resolutionObserver) }
-        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver?.cancel()
     }
     // 两个入口共用网络分组；连接页另外显示仪表 IP 和连接操作。
     override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? Section.allCases.count : 3 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if section == Section.network.rawValue { return 3 }
-        if section == Section.instrument.rawValue { return 1 }
+        if section == Section.instrument.rawValue { return purpose == .settings ? 2 : 1 }
         guard purpose == .settings, let group = Section(rawValue: section) else { return 1 }
         switch group {
         case .network: return 3
-        case .instrument: return 1
+        case .instrument: return 2
         case .automatic: return 3
-        case .carPlay: return 6
+        case .carPlay: return 5
         case .background: return visibleBackgroundRows.count
-        case .weather: return 2
         case .experiments: return 5
         case .about: return 2
         }
@@ -156,10 +174,14 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .weather || section == .about || section == .experiments)
+        let detail = purpose == .settings && ((section == .instrument && indexPath.row == 1) || (section == .carPlay && [0,1].contains(indexPath.row)) || section == .about || section == .experiments)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
-        if section == .network || section == .instrument {
+        if purpose == .settings && section == .instrument && indexPath.row == 1 {
+            cell.textLabel?.text = "仪表分辨率"
+            cell.detailTextLabel?.text = InstrumentSettings.lastConnectedResolution?.title ?? "未连接（默认 800 × 384）"
+            cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
+        } else if section == .network || section == .instrument {
             let fields = section == .network ? [ssid, password, channel] : [host]
             let titles = section == .network ? ["Wi-Fi 名称", "密码", "Wi-Fi 信道"] : ["仪表 IP 地址"]
             let title = UILabel(); title.font = .preferredFont(forTextStyle: .body)
@@ -191,25 +213,13 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.detailTextLabel?.accessibilityTraits = .button
                 cell.detailTextLabel?.accessibilityLabel = "选择音频输出，当前" + currentAudioOutput()
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
-            case 3:
-                cell.textLabel?.text = "仪表分辨率"
-                cell.detailTextLabel?.text = InstrumentSettings.lastConnectedResolution?.title ?? "未连接（默认 800 × 384）"
-                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
-            case 4: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
+            case 3: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
             default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
             }
         } else if section == .background {
             let row = visibleBackgroundRows[indexPath.row]
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活", "静音音频保活常驻"][row]
             cell.accessoryView = [background, liveActivity, silentAudio, residentSilentAudio][row]
-        } else if section == .weather {
-            if indexPath.row == 0 {
-                cell.textLabel?.text = "天气缓存时间"; cell.detailTextLabel?.text = "\(draft.weatherCacheMinutes) 分钟"
-            } else {
-                cell.textLabel?.text = "天气数据来源"; cell.detailTextLabel?.text = "Open-Meteo · CC BY 4.0"
-                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
-            }
-            cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         } else if section == .experiments {
             cell.textLabel?.text = ["输出码率", "色彩转换", "亮度范围", "轻微抖动", "恢复默认画质配置"][indexPath.row]
             switch indexPath.row {
@@ -240,10 +250,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             chooseVideoExperiment(row: indexPath.row)
             return
         }
-        if indexPath.section == Section.weather.rawValue {
-            if indexPath.row == 0 { chooseWeatherCache() }
-            else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
-        }
+
     }
     /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
     @objc private func showAudioOutputPicker() {
@@ -256,22 +263,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             RuntimeDiagnostics.shared.record("系统音频路由按钮未就绪，请点击当前实际输出右侧的系统选择按钮。")
         }
     }
-    private func chooseWeatherCache() {
-        let alert = UIAlertController(title: "天气缓存时间", message: nil, preferredStyle: .actionSheet)
-        for minutes in InstrumentSettings.weatherCacheOptions {
-            alert.addAction(UIAlertAction(title: "\(minutes) 分钟", style: .default) { [weak self] _ in
-                self?.draft.weatherCacheMinutes = minutes
-                self?.tableView.reloadSections(IndexSet(integer: Section.weather.rawValue), with: .none)
-            })
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = tableView.cellForRow(at: IndexPath(row: 0, section: Section.weather.rawValue)) ?? view
-            popover.sourceRect = popover.sourceView?.bounds ?? .zero
-        }
-        present(alert, animated: true)
-    }
-
     /// 实验选项只修改当前表单，完成时保存；恢复默认不重置网络或保活设置。
     private func chooseVideoExperiment(row: Int) {
         if row == 4 {
@@ -363,7 +354,13 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         view.endEditing(true)
         do {
             let value = try current().save(requireInstrument: purpose == .connect)
+            draft = value; lastLoadedSettings = value
             onSaved?(value)
+            if embedded {
+                tableView.reloadData()
+                showMessage("设置已保存")
+                return
+            }
             let callback = onConnect, shouldConnect = purpose == .connect
             dismiss(animated: true) { if shouldConnect { callback?(value) } }
         } catch { showMessage(error.localizedDescription) }

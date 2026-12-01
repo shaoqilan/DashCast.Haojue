@@ -66,8 +66,6 @@ final class EasyConnSender {
     private var outputPreviewAwaitingKeyframe = true
     var onStatus: ((String, Bool) -> Void)?
     var onNeedsKeyframe: (() -> Void)?
-    var onWeatherRequest: ((@escaping (Result<Data, Error>) -> Void) -> Void)?
-    private var weatherPending = false
 
     /// 手动发送固定歌名与状态；完成仅表示本机 TCP 写入，实际显示需由用户核对。
     func sendMusicTest(status: Int, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -143,7 +141,7 @@ final class EasyConnSender {
         if !listeners.isEmpty || !channels.isEmpty {
             log("发起连接清理：监听端口=\(listeners.keys.sorted())，反向通道=\(channels.count)，邀请连接=\(invitation != nil)")
         }
-        generation = UUID(); configurationID = UUID(); weatherPending = false
+        generation = UUID(); configurationID = UUID()
         setConnectionState(.disconnected)
         heartbeat?.cancel(); heartbeat = nil
         invitation?.cancel(); invitation = nil; invitationBuffer = Data()
@@ -357,39 +355,9 @@ final class EasyConnSender {
                 send(EasyConnWire.business(0x10011, info), id: id)
             } else if command == 0x202B1 {
                 log("[亿连音乐测试] 收到仪表音乐信息应答 0x000202B1（\(packet.body.count) 字节）；不据此判定页面显示或音频通道。")
-            } else if command == 0x10630 {
-                guard packet.body.isEmpty else {
-                    send(EasyConnWire.business(0x80000020, Data("{\"errCode\":-2147483647}".utf8)), id: id)
-                    log("天气请求载荷不是标准空请求，未查询。"); return
-                }
-                send(EasyConnWire.business(0x10631), id: id)
-                guard !weatherPending else { log("天气请求已应答，合并正在进行的查询。"); return }
-                weatherPending = true
-                let run = generation
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.queue.sync(execute: { self.generation == run }) else { return }
-                    let complete: (Result<Data, Error>) -> Void = { [weak self] result in
-                        self?.queue.async { [weak self] in
-                            guard let self, self.generation == run else { return }
-                            self.weatherPending = false
-                            switch result {
-                            case .success(let body):
-                                guard body.count <= 65536, (try? JSONSerialization.jsonObject(with: body)) is [String: Any] else {
-                                    self.log("天气结果格式异常，未发送。"); return
-                                }
-                                // 官方 SDK 将 P2C 主动消息放入 0x00020000 反向业务连接的发送队列。
-                                guard let target = self.channels.first(where: { $0.value.port == 10922 && $0.value.phase == 2 })?.key else {
-                                    self.log("天气已取得，但反向业务通道未就绪；等待下次仪表请求。"); return
-                                }
-                                self.send(EasyConnWire.business(0x20340, body), id: target)
-                                self.log("天气结果已提交反向业务通道 cmd=0x00020340 bytes=\(body.count)；仪表是否显示以实机为准。")
-                            case .failure(let error): self.log("天气查询失败：" + error.localizedDescription)
-                            }
-                        }
-                    }
-                    if let provider = self.onWeatherRequest { provider(complete) }
-                    else { complete(.failure(EasyConnWire.Failure.invalid("天气服务尚未初始化"))) }
-                }
+            } else if command == 0x10630 || command == 0x20341 {
+                // 天气功能已停用：不解析载荷、不确认、不定位查询，也不返回天气结果。
+                log(String(format: "天气功能已停用，忽略仪表命令 0x%08X。", command))
             } else if command == 0x70000000 { send(EasyConnWire.business(0x70000001), id: id) }
             else if command != 0x70000001 {
                 let observation = EasyConnWire.observeBusiness(packet)

@@ -9,7 +9,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let receiver = NativeReceiver()
     private let sameDevice = SameDeviceProbe()
     private let easyConn = EasyConnSender()
-    private let weatherService = InstrumentWeatherService()
     private let pictureInPicture = CarPlayPictureInPicture()
     private let video = H264Surface()
     private let dashboard = CarPlayDashboardView()
@@ -21,7 +20,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var identity: AccessoryIdentity?
     private var previewLeavingForeground = false
     private var localPreviewAllowed: Bool?
-    private var instrumentOutputPreviewAllowed = false
     private var pipPlaybackAllowed = true
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
@@ -101,47 +99,22 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         } catch { log("认证错误：\(error.localizedDescription)") }
     }
     private func wireControls() {
-        dashboard.instrumentOutputExpand.addTarget(self, action: #selector(showInstrumentOutputFullscreen), for: .touchUpInside)
-        let outputTap = UITapGestureRecognizer(target: self, action: #selector(showInstrumentOutputFullscreen))
-        dashboard.instrumentOutputContainer.addGestureRecognizer(outputTap)
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
         dashboard.instrument.addTarget(self, action: #selector(toggleInstrument), for: .touchUpInside)
         dashboard.scan.addTarget(self, action: #selector(scanInstrument), for: .touchUpInside)
-        dashboard.settings.addTarget(self, action: #selector(openSettings), for: .touchUpInside)
-        dashboard.more.addTarget(self, action: #selector(moreApplications), for: .touchUpInside)
         dashboard.expand.addTarget(self, action: #selector(showFullscreen), for: .touchUpInside)
         dashboard.pictureInPicture.addTarget(self, action: #selector(togglePictureInPicture), for: .touchUpInside)
         let tap = UITapGestureRecognizer(target: self, action: #selector(showFullscreen))
         tap.cancelsTouchesInView = true; tap.delaysTouchesBegan = true; video.addGestureRecognizer(tap)
     }
     private func wireSessions() {
-        easyConn.onOutputPreview = { [weak self] bytes in
-            guard let self else { return }
-            guard let bytes else {
-                self.dashboard.instrumentOutputPreview.reset()
-                self.dashboard.setInstrumentOutputPreviewSize(nil)
-                return
-            }
-            guard self.instrumentOutputPreviewAllowed else { return }
-            do {
-                if try self.dashboard.instrumentOutputPreview.enqueue(accessUnit: bytes) {
-                    self.dashboard.setInstrumentOutputPreviewSize(self.dashboard.instrumentOutputPreview.videoSize)
-                }
-            } catch {
-                self.dashboard.instrumentOutputPreview.reset()
-                self.dashboard.setInstrumentOutputPreviewSize(nil)
-                self.log("仪表输出预览解码失败：\(error.localizedDescription)；仪表发送继续。")
-                self.easyConn.requestOutputPreviewKeyframe()
-            }
-        }
-        dashboard.instrumentOutputPreview.onLog = { [weak self] in self?.log("[仪表输出预览] " + $0) }
-        dashboard.instrumentOutputPreview.onNeedsKeyframe = { [weak self] in self?.easyConn.requestOutputPreviewKeyframe() }
         receiver.onLog = { [weak self] in self?.log($0) }
         receiver.onFailure = { [weak self] in self?.sessionFailed($0) }
         receiver.onControlConnected = { [weak self] in
             guard let self, self.running else { return }
             self.carPlayControlConnected = true
             self.sameDevice.didConnectControl()
+            self.refreshButtons()
         }
         backgroundExperiment.onLog = { RuntimeDiagnostics.shared.record("[后台实验] " + $0) }
         silentKeepAlive.onRunningChanged = { [weak self] running in
@@ -194,11 +167,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
-        weatherService.onLog = { [weak self] in self?.log($0) }
-        easyConn.onWeatherRequest = { [weak self] completion in
-            guard let self else { completion(.failure(EasyConnWire.Failure.invalid("天气服务已释放"))); return }
-            self.weatherService.fetch(cacheDuration: TimeInterval(self.settings.weatherCacheMinutes * 60), completion: completion)
-        }
+
         easyConn.onConnectedResolution = { [weak self] size in
             guard let self else { return }
             let previous = self.settings.resolution
@@ -232,7 +201,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func refreshButtons() {
         dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
-        dashboard.start.configuration?.title = running ? "停止CarPlay" : "开启CarPlay"
+        dashboard.start.configuration?.title = !running ? "开启CarPlay" : displayedVideo ? "停止CarPlay"
+            : carPlayControlConnected ? "等待画面·取消" : "连接中·取消"
+        dashboard.placeholder.setConnectionStatus(starting: running, controlConnected: carPlayControlConnected)
         let normalColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1)
         dashboard.start.configuration?.baseForegroundColor = running ? .systemRed : normalColor
         dashboard.start.isEnabled = running || identity != nil
@@ -293,7 +264,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         cancelInstrumentConnection()
     }
     @objc private func toggleCarPlay() {
-        if running { stopCarPlay(reason: "用户停止 CarPlay") } else { startCarPlay() }
+        if running { stopCarPlay(reason: displayedVideo ? "用户停止 CarPlay" : "用户取消 CarPlay 连接") } else { startCarPlay() }
     }
     private func startCarPlay() {
         loadIdentityIfNeeded()
@@ -378,7 +349,23 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             }
         } catch { log("仪表连接失败：\(error.localizedDescription)"); instrumentAttemptFailed() }
     }
-    @objc private func openSettings() { presentForm(.settings) }
+    /// 配置不完整时切换到设置标签；独立展示时仍可打开原设置表单。
+    private func openSettings() {
+        if let tabBarController {
+            tabBarController.selectedIndex = 2
+        } else {
+            presentForm(.settings)
+        }
+    }
+
+    /// 设置标签复用当前会话配置，保存后即时应用保活等可动态更新的选项。
+    func makeSettingsController() -> InstrumentSettingsViewController {
+        loadViewIfNeeded()
+        let form = InstrumentSettingsViewController(settings: settings, purpose: .settings, embedded: true)
+        form.settingsProvider = { [weak self] in self?.settings }
+        form.onSaved = { [weak self] in self?.applySettings($0) }
+        return form
+    }
     /// 缓存单张压缩关键帧；绘图在主线程完成，H.264 编码不阻塞界面。
     private func preparePlaceholder(completion: @escaping (Result<CMSampleBuffer, Error>) -> Void) {
         let resolution = settings.resolution
@@ -595,72 +582,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         instrumentDiscovery?.cancel(); instrumentDiscovery = nil
         discoveredEndpoints = []; discoveringInstrument = false; discoveryFinished = false; tryingDiscoveredEndpoint = false
     }
-    @objc private func moreApplications() {
-        let menu = UIAlertController(title: "更多功能", message: nil, preferredStyle: .actionSheet)
-        menu.addAction(UIAlertAction(title: "亿连音乐测试", style: .default) { [weak self] _ in
-            self?.dismiss(animated: true) { self?.showInstrumentMusicTest() }
-        })
-        menu.addAction(UIAlertAction(title: "重置 App", style: .destructive) { [weak self] _ in
-            self?.dismiss(animated: true) { self?.confirmAppReset() }
-        })
-        menu.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = menu.popoverPresentationController {
-            popover.sourceView = dashboard.more; popover.sourceRect = dashboard.more.bounds
-        }
-        present(menu, animated: true)
-    }
-    /// 用户确认后恢复默认配置，保留 Identity 证书、日志及系统授权。
-    private func confirmAppReset() {
-        let alert = UIAlertController(title: "重置 App？",
-            message: "将停止 CarPlay、断开仪表，并清除全部设置、Wi-Fi 密码、配对及最近连接记录。文件目录中的证书和日志会保留，系统权限不变。",
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "重置", style: .destructive) { [weak self] _ in self?.resetAppPreferences() })
-        present(alert, animated: true)
-    }
-    private func resetAppPreferences() {
-        Self.handledAppLaunch = true
-        cancelInstrumentConnection()
-        stopCarPlay(reason: "重置 App")
-        weatherService.reset()
-        silentKeepAlive.stop()
-        placeholderFrame = nil; placeholderResolution = nil
-        do {
-            try AppPreferencesReset.perform()
-            settings = InstrumentSettings.preferences()
-            NotificationCenter.default.post(name: InstrumentSettings.resolutionChanged, object: nil)
-            refreshButtons()
-            log("App 设置已重置；未修改文件目录中的证书和日志。")
-            showMessage("已恢复默认设置，证书文件已保留。")
-        } catch {
-            settings = InstrumentSettings.preferences()
-            refreshButtons()
-            log("App 重置未完成：\(error.localizedDescription)；连接已停止，请解锁后重试。")
-            showMessage("重置未完成，请解锁后重试。证书文件未修改。")
-        }
-    }
-    /// 仅验证仪表音乐页面的元数据接收，不建立播放器。
-    private func showInstrumentMusicTest() {
-        guard instrumentState == .connected else { showMessage("请先连接仪表，再进行音乐信息测试。"); return }
-        let menu = UIAlertController(title: "亿连音乐测试", message: "发送固定测试歌名与播放状态，不播放声音。请在仪表上打开音乐页面查看；发送与应答详情会写入日志。", preferredStyle: .actionSheet)
-        for (title, status) in [("发送播放状态", 1), ("发送暂停状态", 2), ("发送停止状态", 3)] {
-            menu.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
-                self?.dismiss(animated: true) {
-                    self?.easyConn.sendMusicTest(status: status) { [weak self] result in
-                        switch result {
-                        case .success: self?.showMessage("测试歌曲信息已写入连接。请查看仪表音乐页面；仪表应答会记录到日志。")
-                        case .failure(let error): self?.showMessage(error.localizedDescription)
-                        }
-                    }
-                }
-            })
-        }
-        menu.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = menu.popoverPresentationController {
-            popover.sourceView = dashboard.more; popover.sourceRect = dashboard.more.bounds
-        }
-        present(menu, animated: true)
-    }
     private func log(_ message: String) {
         DiagnosticFileLog.shared.append("[应用] " + message)
     }
@@ -703,38 +624,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         fullscreen = controller; present(controller, animated: true)
     }
-    /// 复用仪表输出显示层横屏查看；该预览不向 CarPlay 转发触摸。
-    @objc private func showInstrumentOutputFullscreen() {
-        guard dashboard.instrumentOutputPreview.videoSize != nil, fullscreen == nil, presentedViewController == nil else { return }
-        dashboard.detachInstrumentOutputPreview()
-        let controller = CarPlayFullscreenViewController(surface: dashboard.instrumentOutputPreview)
-        controller.onReturn = { [weak self] in
-            guard let self else { return }
-            self.fullscreen = nil
-            self.dashboard.attachInstrumentOutputPreview()
-            self.setNeedsUpdateOfSupportedInterfaceOrientations()
-            #if !targetEnvironment(macCatalyst)
-            self.view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { [weak self] in
-                self?.log("退出仪表输出全屏后暂未切回竖屏：\($0.localizedDescription)")
-            }
-            #endif
-        }
-        fullscreen = controller
-        present(controller, animated: true)
-    }
-
     private func leaveFullscreen() { fullscreen?.returnToDashboard() }
     /// 前台或已获准的手动画中画才向显示层提交帧；仪表转码不依赖本机预览。
     private func updateLocalVideoRendering(reason: String, backgroundTransition: Bool = false) {
         if backgroundTransition { previewLeavingForeground = true }
         let appState = UIApplication.shared.applicationState
-        let outputAllowed = !previewLeavingForeground && appState == .active
-        if instrumentOutputPreviewAllowed != outputAllowed {
-            instrumentOutputPreviewAllowed = outputAllowed
-            if outputAllowed { dashboard.instrumentOutputPreview.resumeRendering() }
-            else { dashboard.instrumentOutputPreview.suspendRendering() }
-            easyConn.setOutputPreviewEnabled(outputAllowed)
-        }
         let pip = pictureInPicture.isActive || pictureInPicture.isStarting
         let allowed = pipPlaybackAllowed && ((!previewLeavingForeground && appState == .active) || pip)
         guard localPreviewAllowed != allowed else { return }
@@ -814,8 +708,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0
         let previous = (note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription)?.outputs.map { $0.portType.rawValue }.joined(separator: ",") ?? "未知"
         let observed = ProcessInfo.processInfo.systemUptime
-        let current = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
-        DispatchQueue.main.async { [weak self] in self?.logAudioRoute("路由变化 源uptime=\(observed) reason=\(reason)，之前=\(previous) 回调输出=\(current)") }
+        // 通知线程只读取通知载荷；currentRoute 等系统查询推迟到音频通知返回以后。
+        DispatchQueue.main.async { [weak self] in self?.logAudioRoute("路由变化（异步处理） 源uptime=\(observed) reason=\(reason)，之前=\(previous)") }
     }
     @objc private func audioInterruption(_ note: Notification) {
         let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue ?? 0
