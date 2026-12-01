@@ -620,7 +620,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func log(_ message: String) {
         DiagnosticFileLog.shared.append("[应用] " + message)
-        NSLog("[TDSCarKit] %@", message)
     }
     private func showMessage(_ message: String) {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)

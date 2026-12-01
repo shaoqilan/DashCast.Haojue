@@ -9,13 +9,26 @@ final class RuntimeDiagnostics {
     }
 }
 
-/// 按启动会话追加完整 UTF-8 日志；文件保留在 Documents/Logs，由用户导出或删除。
+/// 仅在开启诊断时追加 UTF-8 会话日志；已有文件保留在 Documents/Logs。
 final class DiagnosticFileLog {
     static let shared = DiagnosticFileLog()
     let fileURL: URL
     private let lock = NSLock()
     private let formatter: ISO8601DateFormatter
     private var reportedFailure = false
+    private static let enabledKey = "diagnosticLoggingEnabled"
+
+    /// 默认关闭；切换与写入共用锁，关闭返回后不再追加文件。
+    var isEnabled: Bool {
+        get {
+            lock.lock(); defer { lock.unlock() }
+            return UserDefaults.standard.bool(forKey: Self.enabledKey)
+        }
+        set {
+            lock.lock(); defer { lock.unlock() }
+            UserDefaults.standard.set(newValue, forKey: Self.enabledKey)
+        }
+    }
 
     init(directory: URL? = nil) {
         formatter = ISO8601DateFormatter()
@@ -28,6 +41,7 @@ final class DiagnosticFileLog {
     /// 同步写入并关闭文件，减少锁屏挂起或异常退出时尚未落盘的记录。
     func append(_ message: String) {
         lock.lock(); defer { lock.unlock() }
+        guard UserDefaults.standard.bool(forKey: Self.enabledKey) else { return }
         do {
             let manager = FileManager.default
             var attributes: [FileAttributeKey: Any] = [:]

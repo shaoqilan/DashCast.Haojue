@@ -36,6 +36,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
+    private let diagnosticLogging = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
@@ -75,6 +76,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         ssid.returnKeyType = .next; password.returnKeyType = .next
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
         password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
+        diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
+        diagnosticLogging.accessibilityLabel = "诊断日志"
+        diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
         background.isOn = draft.keepBackground
         liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
@@ -134,7 +138,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .carPlay: return 6
         case .background: return visibleBackgroundRows.count
         case .weather: return 2
-        case .about: return 1
+        case .about: return 2
         }
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -198,6 +202,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             }
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+        } else if section == .about && indexPath.row == 0 {
+            cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
         } else {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
             let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
@@ -258,6 +264,11 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         else if textField === password { channel.becomeFirstResponder() }
         else { textField.resignFirstResponder() }
         return true
+    }
+    /// 诊断开关即时保存，不依赖网络配置校验或“完成”操作。
+    @objc private func diagnosticLoggingChanged() {
+        DiagnosticFileLog.shared.isEnabled = diagnosticLogging.isOn
+        if diagnosticLogging.isOn { RuntimeDiagnostics.shared.record("诊断日志已开启。") }
     }
     @objc private func silentAudioChanged() {
         residentSilentAudio.isEnabled = silentAudio.isOn
