@@ -19,6 +19,15 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             }
         }
     }
+    /// 仅记录需要点击保存的表单值；分辨率和即时生效的系统状态不参与比较。
+    private struct FormState: Equatable {
+        let textValues: [String]
+        let switches: [Bool]
+        let drivingSide: Int
+        let videoExperiment: InstrumentVideoExperiment
+    }
+    private var savedFormState: FormState?
+    private let saveButton = UIButton(type: .system)
     private let purpose: Purpose
     private let embedded: Bool
     private var lastLoadedSettings: InstrumentSettings
@@ -63,7 +72,11 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if !embedded {
             navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", style: .plain, target: self, action: #selector(cancel))
         }
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: purpose == .settings ? (embedded ? "保存" : "完成") : "连接", style: .done, target: self, action: #selector(save))
+        if embedded {
+            configurePageHeader()
+        } else if purpose == .connect {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "连接", style: .done, target: self, action: #selector(save))
+        }
         ssid.placeholder = "输入 Wi-Fi 名称"; password.placeholder = "开放网络可留空"
         host.placeholder = "留空自动发现仪表"
         for field in [ssid, password, host, channel] {
@@ -99,7 +112,16 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
+        for field in [ssid, password, host, channel, carPlayPort] {
+            field.addTarget(self, action: #selector(formEdited), for: .editingChanged)
+        }
+        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay, videoDither] {
+            control.addTarget(self, action: #selector(formEdited), for: .valueChanged)
+        }
+        drivingSide.addTarget(self, action: #selector(formEdited), for: .valueChanged)
         loadDraftIntoControls()
+        savedFormState = currentFormState()
+        updateSaveButton()
         tableView.keyboardDismissMode = .interactive
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
         routeObserver = AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
@@ -109,20 +131,70 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if embedded { navigationController?.setNavigationBarHidden(true, animated: false) }
         if embedded, let latest = settingsProvider?(), latest != lastLoadedSettings {
             draft = latest
             lastLoadedSettings = latest
             loadDraftIntoControls()
+            savedFormState = currentFormState()
             tableView.reloadData()
         }
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
         updateResolutionDisplay()
+        updateSaveButton()
         if resolutionObserver == nil {
             resolutionObserver = NotificationCenter.default.addObserver(forName: InstrumentSettings.resolutionChanged, object: nil, queue: .main) { [weak self] _ in
                 self?.updateResolutionDisplay()
             }
         }
     }
+    /// 设置页采用首页的内容标题位置，右侧仅在有未保存配置时显示保存操作。
+    private func configurePageHeader() {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = "保存"
+        saveButton.configuration = configuration
+        saveButton.accessibilityLabel = "保存设置"
+        saveButton.addTarget(self, action: #selector(save), for: .touchUpInside)
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 88))
+        container.autoresizingMask = .flexibleWidth
+        let header = DashCastPageHeader(title: "设置", trailingView: saveButton)
+        header.translatesAutoresizingMaskIntoConstraints = false; container.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: container.topAnchor, constant: 20),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20)
+        ])
+        tableView.tableHeaderView = container
+    }
+
+    /// 使用原始输入值比较编辑状态，输入暂时不合法时仍显示保存入口并由保存操作校验。
+    private func currentFormState() -> FormState {
+        var experiment = draft.videoExperiment
+        experiment.dither = videoDither.isOn
+        return FormState(
+            textValues: [ssid, password, host, channel, carPlayPort].map { $0.text ?? "" },
+            switches: [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay].map { $0.isOn },
+            drivingSide: drivingSide.selectedSegmentIndex,
+            videoExperiment: experiment)
+    }
+
+    /// 保存成功或配置恢复原值后隐藏按钮；连接表单始终保留连接操作。
+    private func updateSaveButton() {
+        guard purpose == .settings else { return }
+        let changed = savedFormState.map { currentFormState() != $0 } ?? false
+        if embedded {
+            saveButton.isHidden = !changed
+        } else {
+            navigationItem.rightBarButtonItem = changed
+                ? UIBarButtonItem(title: "完成", style: .done, target: self, action: #selector(save)) : nil
+        }
+    }
+
+    /// 文本、开关或分段选项改变时重新比较完整表单。
+    @objc private func formEdited() {
+        updateSaveButton()
+    }
+
     /// 初次加载或外部配置发生变化时同步表单；普通标签切换保留尚未保存的编辑。
     private func loadDraftIntoControls() {
         ssid.text = draft.ssid; password.text = draft.password; host.text = draft.host
@@ -140,6 +212,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     private func updateResolutionDisplay() {
         draft.resolution = InstrumentSettings.lastConnectedResolution ?? .haojueInstrument
+        // 实机协商尺寸属于只读状态，更新比较基准，避免切换标签时误清空尚未保存的编辑。
+        lastLoadedSettings.resolution = draft.resolution
         if purpose == .settings {
             tableView.reloadRows(at: [IndexPath(row: 1, section: Section.instrument.rawValue)], with: .none)
         }
@@ -170,7 +244,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard purpose == .settings, section == Section.experiments.rawValue else { return nil }
-        return "点完成保存，重新连接仪表后生效。每次只调整一项，用同一画面对比。自动矩阵配合指定范围时使用 BT.709；指定矩阵配合自动范围时使用视频范围。6 Mbps 可能超出仪表承受能力；轻微抖动可能增加颗粒感。"
+        return "修改后点击保存，重新连接仪表后生效。每次只调整一项，用同一画面对比。自动矩阵配合指定范围时使用 BT.709；指定矩阵配合自动范围时使用视频范围。6 Mbps 可能超出仪表承受能力；轻微抖动可能增加颗粒感。"
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
@@ -267,6 +341,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func chooseVideoExperiment(row: Int) {
         if row == 4 {
             draft.videoExperiment = .defaults; videoDither.isOn = false
+            updateSaveButton()
             tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
             return
         }
@@ -277,6 +352,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self else { return }
                 change(&self.draft.videoExperiment)
+                self.updateSaveButton()
                 self.tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
             })
         }
@@ -320,6 +396,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     @objc private func silentAudioChanged() {
         residentSilentAudio.isEnabled = silentAudio.isOn
         if !silentAudio.isOn { residentSilentAudio.isOn = false }
+        updateSaveButton()
     }
     @objc private func passwordEdited() { draft.password = password.text ?? "" }
     @objc private func networkEditingEnded() {
@@ -328,6 +405,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         draft.ssid = name
         do { password.text = try WiFiCredentials.password(for: name) ?? "" }
         catch { password.text = ""; showMessage("无法读取已保存的密码，请重新输入。") }
+        updateSaveButton()
     }
     private func current() throws -> InstrumentSettings {
         var value = draft
@@ -355,10 +433,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         do {
             let value = try current().save(requireInstrument: purpose == .connect)
             draft = value; lastLoadedSettings = value
+            loadDraftIntoControls()
+            savedFormState = currentFormState()
+            updateSaveButton()
             onSaved?(value)
             if embedded {
                 tableView.reloadData()
-                showMessage("设置已保存")
                 return
             }
             let callback = onConnect, shouldConnect = purpose == .connect

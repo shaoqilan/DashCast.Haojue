@@ -19,8 +19,6 @@ final class CarPlayDashboardView: UIView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -30),
             stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)])
-        let title = UILabel(); title.text = "仪表投屏"; title.font = .systemFont(ofSize: 30, weight: .semibold)
-        title.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
         silentKeepAliveDot.backgroundColor = .systemGreen
         silentKeepAliveDot.layer.cornerRadius = 5
         silentKeepAliveDot.isHidden = true
@@ -31,14 +29,11 @@ final class CarPlayDashboardView: UIView {
         dotWidth.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([dotWidth,
             silentKeepAliveDot.heightAnchor.constraint(equalToConstant: 10)])
-        let titleGroup = UIStackView(arrangedSubviews: [title, silentKeepAliveDot])
-        titleGroup.alignment = .center; titleGroup.spacing = 10
-        titleGroup.setContentHuggingPriority(.required, for: .horizontal)
-        title.setContentHuggingPriority(.required, for: .horizontal)
         scan.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
-        scan.tintColor = title.textColor; scan.accessibilityLabel = "扫码连接仪表"
+        scan.tintColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1); scan.accessibilityLabel = "扫码连接仪表"
         scan.widthAnchor.constraint(equalToConstant: 48).isActive = true; scan.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        let header = UIStackView(arrangedSubviews: [titleGroup, UIView(), scan]); header.alignment = .center; stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
+        let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveDot, trailingView: scan)
+        stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
         for (button, text) in [(start, "开启CarPlay"), (instrument, "连接仪表")] {
             var style = UIButton.Configuration.filled(); style.title = text; style.cornerStyle = .capsule
             style.baseForegroundColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1); style.baseBackgroundColor = .white.withAlphaComponent(0.87)
@@ -97,4 +92,25 @@ final class CarPlayDashboardView: UIView {
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         silentKeepAliveDot.layer.add(pulse, forKey: key)
     }
+}
+
+/// 各页面沿用投屏首页的标题样式；标题内容、右侧操作及正文仍由各页面提供。
+final class DashCastPageHeader: UIStackView {
+    init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil) {
+        super.init(frame: .zero)
+        axis = .horizontal; alignment = .center; spacing = 10
+        let label = UILabel()
+        label.text = title; label.font = .systemFont(ofSize: 30, weight: .semibold)
+        label.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
+        label.accessibilityTraits.insert(.header)
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        let titleGroup = UIStackView(arrangedSubviews: [label])
+        titleGroup.alignment = .center; titleGroup.spacing = 10
+        if let titleAccessory { titleGroup.addArrangedSubview(titleAccessory) }
+        titleGroup.setContentHuggingPriority(.required, for: .horizontal)
+        addArrangedSubview(titleGroup); addArrangedSubview(UIView())
+        if let trailingView { addArrangedSubview(trailingView) }
+        heightAnchor.constraint(equalToConstant: 48).isActive = true
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
