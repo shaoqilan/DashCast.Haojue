@@ -104,7 +104,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         dashboard.mediaTest.playPause.addTarget(self, action: #selector(toggleMediaTest), for: .touchUpInside)
         dashboard.mediaTest.stop.addTarget(self, action: #selector(stopMediaTest), for: .touchUpInside)
         dashboard.mediaTest.previous.addTarget(self, action: #selector(changeMediaTestTrack), for: .touchUpInside)
-        dashboard.mediaTest.next.addTarget(self, action: #selector(changeMediaTestTrack), for: .touchUpInside)
+        dashboard.mediaTest.nextTrackButton.addTarget(self, action: #selector(changeMediaTestTrack), for: .touchUpInside)
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
         dashboard.instrument.addTarget(self, action: #selector(toggleInstrument), for: .touchUpInside)
         dashboard.scan.addTarget(self, action: #selector(scanInstrument), for: .touchUpInside)

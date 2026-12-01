@@ -207,7 +207,7 @@ final class BluetoothMediaTestPlayer: NSObject, AVAudioPlayerDelegate {
 /// 首页设置卡片下方的独立测试播放器，按钮操作与系统命令计数分开。
 final class BluetoothMediaTestView: UIView {
     let previous = UIButton(type: .system), playPause = UIButton(type: .system)
-    let stop = UIButton(type: .system), next = UIButton(type: .system)
+    let stop = UIButton(type: .system), nextTrackButton = UIButton(type: .system)
     private let trackLabel = UILabel(), statusLabel = UILabel()
 
     override init(frame: CGRect) {
@@ -218,12 +218,12 @@ final class BluetoothMediaTestView: UIView {
         statusLabel.font = .systemFont(ofSize: 13); statusLabel.textColor = .secondaryLabel; statusLabel.numberOfLines = 0
         let explanation = UILabel(); explanation.text = "播放可听旋律，使用混音；蓝牙命令仅控制此播放器，静音保活保持独立。"; explanation.numberOfLines = 0
         explanation.font = .systemFont(ofSize: 13); explanation.textColor = .secondaryLabel
-        for (button, title) in [(previous, "上一首"), (playPause, "播放"), (stop, "停止"), (next, "下一首")] {
+        for (button, title) in [(previous, "上一首"), (playPause, "播放"), (stop, "停止"), (nextTrackButton, "下一首")] {
             var config = UIButton.Configuration.tinted(); config.title = title; config.cornerStyle = .capsule
             config.contentInsets = .init(top: 12, leading: 4, bottom: 12, trailing: 4)
             button.configuration = config
         }
-        let controls = UIStackView(arrangedSubviews: [previous, playPause, stop, next]); controls.spacing = 6; controls.distribution = .fillEqually
+        let controls = UIStackView(arrangedSubviews: [previous, playPause, stop, nextTrackButton]); controls.spacing = 6; controls.distribution = .fillEqually
         let stack = UIStackView(arrangedSubviews: [heading, explanation, trackLabel, controls, statusLabel])
         stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
         NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: topAnchor, constant: 18),
