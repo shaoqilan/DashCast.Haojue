@@ -9,6 +9,7 @@ final class CarPlayDashboardView: UIView {
     let placeholder = CarPlayPlaceholderView()
     let expand = UIButton(type: .system)
     let pictureInPicture = UIButton(type: .system)
+    let mediaTest = BluetoothMediaTestView()
     private let gradient = CAGradientLayer()
     private let silentKeepAliveDot = UIView()
     private var silentKeepAliveRunning = false
@@ -73,6 +74,7 @@ final class CarPlayDashboardView: UIView {
             pictureInPicture.trailingAnchor.constraint(equalTo: expand.trailingAnchor),
             pictureInPicture.widthAnchor.constraint(equalToConstant: 44), pictureInPicture.heightAnchor.constraint(equalToConstant: 44)])
         let tiles = UIStackView(arrangedSubviews: [more, settings]); tiles.spacing = 14; tiles.distribution = .fillEqually; stack.addArrangedSubview(tiles)
+        stack.addArrangedSubview(mediaTest)
 
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
