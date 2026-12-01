@@ -29,9 +29,8 @@ final class CarPlayDashboardView: UIView {
         dotWidth.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([dotWidth,
             silentKeepAliveDot.heightAnchor.constraint(equalToConstant: 10)])
-        scan.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
-        scan.tintColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1); scan.accessibilityLabel = "扫码连接仪表"
-        scan.widthAnchor.constraint(equalToConstant: 48).isActive = true; scan.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        DashCastPageHeader.configureActionButton(scan, systemName: "qrcode.viewfinder", prominent: false)
+        scan.accessibilityLabel = "扫码连接仪表"
         let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveDot, trailingView: scan)
         stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
         for (button, text) in [(start, "开启CarPlay"), (instrument, "连接仪表")] {
@@ -111,6 +110,42 @@ final class DashCastPageHeader: UIStackView {
         addArrangedSubview(titleGroup); addArrangedSubview(UIView())
         if let trailingView { addArrangedSubview(trailingView) }
         heightAnchor.constraint(equalToConstant: 48).isActive = true
+    }
+    /// 标题操作统一使用圆形图标按钮，尺寸与阴影只在初始化时设置。
+    static func configureActionButton(_ button: UIButton, systemName: String, prominent: Bool) {
+        button.tintColor = prominent ? .systemBlue : .label
+        button.configuration = actionButtonConfiguration(systemName: systemName, prominent: prominent)
+        if #available(iOS 26.0, macCatalyst 26.0, *) {
+            // 新系统由原生玻璃样式提供边缘与阴影。
+        } else {
+            button.layer.shadowColor = UIColor.black.cgColor
+            button.layer.shadowOpacity = 0.06
+            button.layer.shadowRadius = 6
+            button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        }
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 48),
+            button.heightAnchor.constraint(equalToConstant: 48)
+        ])
+    }
+
+    /// 生成可随保存状态切换的圆形外观，不重复添加布局约束。
+    static func actionButtonConfiguration(systemName: String, prominent: Bool) -> UIButton.Configuration {
+        var configuration: UIButton.Configuration
+        if #available(iOS 26.0, macCatalyst 26.0, *) {
+            configuration = prominent ? .prominentGlass() : .glass()
+        } else {
+            configuration = .filled()
+            configuration.baseBackgroundColor = prominent ? .systemBlue : .secondarySystemGroupedBackground
+            configuration.background.strokeColor = UIColor.separator.withAlphaComponent(0.2)
+            configuration.background.strokeWidth = 0.5
+        }
+        configuration.image = UIImage(systemName: systemName)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: systemName == "checkmark" ? 24 : 22, weight: .medium)
+        configuration.baseForegroundColor = prominent ? .white : .label
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = .zero
+        return configuration
     }
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }

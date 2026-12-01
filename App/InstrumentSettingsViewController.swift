@@ -72,6 +72,11 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if !embedded {
             navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", style: .plain, target: self, action: #selector(cancel))
         }
+        if purpose == .settings {
+            DashCastPageHeader.configureActionButton(saveButton, systemName: "checkmark", prominent: true)
+            saveButton.accessibilityLabel = "保存设置"
+            saveButton.addTarget(self, action: #selector(save), for: .touchUpInside)
+        }
         if embedded {
             configurePageHeader()
         } else if purpose == .connect {
@@ -148,13 +153,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             }
         }
     }
-    /// 设置页采用首页的内容标题位置，右侧仅在有未保存配置时显示保存操作。
+    /// 设置页采用首页的内容标题位置，右侧始终保留保存勾按钮。
     private func configurePageHeader() {
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = "保存"
-        saveButton.configuration = configuration
-        saveButton.accessibilityLabel = "保存设置"
-        saveButton.addTarget(self, action: #selector(save), for: .touchUpInside)
         let container = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 88))
         container.autoresizingMask = .flexibleWidth
         let header = DashCastPageHeader(title: "设置", trailingView: saveButton)
@@ -178,15 +178,18 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             videoExperiment: experiment)
     }
 
-    /// 保存成功或配置恢复原值后隐藏按钮；连接表单始终保留连接操作。
+    /// 有未保存改动时显示蓝色勾按钮；保存或恢复原值后使用无强调色的禁用状态。
     private func updateSaveButton() {
         guard purpose == .settings else { return }
         let changed = savedFormState.map { currentFormState() != $0 } ?? false
-        if embedded {
-            saveButton.isHidden = !changed
-        } else {
-            navigationItem.rightBarButtonItem = changed
-                ? UIBarButtonItem(title: "完成", style: .done, target: self, action: #selector(save)) : nil
+        var configuration = DashCastPageHeader.actionButtonConfiguration(systemName: "checkmark", prominent: changed)
+        if !changed { configuration.baseForegroundColor = .tertiaryLabel }
+        saveButton.tintColor = changed ? .systemBlue : .tertiaryLabel
+        saveButton.isEnabled = changed
+        saveButton.configuration = configuration
+        saveButton.accessibilityValue = changed ? "有未保存的修改" : "没有未保存的修改"
+        if !embedded, navigationItem.rightBarButtonItem == nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(customView: saveButton)
         }
     }
 
