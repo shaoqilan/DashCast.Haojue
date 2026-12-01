@@ -15,13 +15,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let dashboard = CarPlayDashboardView()
     private let backgroundExperiment = CarPlayBackgroundExperiment()
     private let silentKeepAlive = SilentAudioKeepAlive()
-    private let mediaTestPlayer = BluetoothMediaTestPlayer()
     private let mediaCommandMonitor = MediaCommandLogMonitor()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
     private var previewLeavingForeground = false
     private var localPreviewAllowed: Bool?
+    private var instrumentOutputPreviewAllowed = false
     private var pipPlaybackAllowed = true
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
@@ -101,10 +101,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         } catch { log("认证错误：\(error.localizedDescription)") }
     }
     private func wireControls() {
-        dashboard.mediaTest.playPause.addTarget(self, action: #selector(toggleMediaTest), for: .touchUpInside)
-        dashboard.mediaTest.stop.addTarget(self, action: #selector(stopMediaTest), for: .touchUpInside)
-        dashboard.mediaTest.previous.addTarget(self, action: #selector(changeMediaTestTrack), for: .touchUpInside)
-        dashboard.mediaTest.nextTrackButton.addTarget(self, action: #selector(changeMediaTestTrack), for: .touchUpInside)
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
         dashboard.instrument.addTarget(self, action: #selector(toggleInstrument), for: .touchUpInside)
         dashboard.scan.addTarget(self, action: #selector(scanInstrument), for: .touchUpInside)
@@ -116,14 +112,27 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         tap.cancelsTouchesInView = true; tap.delaysTouchesBegan = true; video.addGestureRecognizer(tap)
     }
     private func wireSessions() {
-        mediaTestPlayer.onChange = { [weak self] in
+        easyConn.onOutputPreview = { [weak self] bytes in
             guard let self else { return }
-            self.dashboard.mediaTest.update(title: self.mediaTestPlayer.title, status: self.mediaTestPlayer.status,
-                playing: self.mediaTestPlayer.isPlaying)
+            guard let bytes else {
+                self.dashboard.instrumentOutputPreview.reset()
+                self.dashboard.setInstrumentOutputPreviewSize(nil)
+                return
+            }
+            guard self.instrumentOutputPreviewAllowed else { return }
+            do {
+                if try self.dashboard.instrumentOutputPreview.enqueue(accessUnit: bytes) {
+                    self.dashboard.setInstrumentOutputPreviewSize(self.dashboard.instrumentOutputPreview.videoSize)
+                }
+            } catch {
+                self.dashboard.instrumentOutputPreview.reset()
+                self.dashboard.setInstrumentOutputPreviewSize(nil)
+                self.log("仪表输出预览解码失败：\(error.localizedDescription)；仪表发送继续。")
+                self.easyConn.requestOutputPreviewKeyframe()
+            }
         }
-        mediaCommandMonitor.onCommand = { [weak self] name in
-            return self?.mediaTestPlayer.handleCommand(name) ?? .commandFailed
-        }
+        dashboard.instrumentOutputPreview.onLog = { [weak self] in self?.log("[仪表输出预览] " + $0) }
+        dashboard.instrumentOutputPreview.onNeedsKeyframe = { [weak self] in self?.easyConn.requestOutputPreviewKeyframe() }
         receiver.onLog = { [weak self] in self?.log($0) }
         receiver.onFailure = { [weak self] in self?.sessionFailed($0) }
         receiver.onControlConnected = { [weak self] in
@@ -137,7 +146,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         mediaCommandMonitor.context = { [weak self] in
             guard let self else { return "控制台已释放" }
-            return "CarPlay=\(self.running) 音乐状态=\(self.musicPlayback?.title ?? "未知") \(self.silentKeepAlive.diagnosticSummary) 测试播放器播放=\(self.mediaTestPlayer.isPlaying)"
+            return "CarPlay=\(self.running) 音乐状态=\(self.musicPlayback?.title ?? "未知") \(self.silentKeepAlive.diagnosticSummary)"
         }
         silentKeepAlive.onLog = { [weak self] message in
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
@@ -218,21 +227,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             if state == .connected { self.instrumentOperation.finish(.success(())) }
         }
     }
-    /// 首页播放按钮只控制独立测试音频，不触碰静音保活。
-    @objc private func toggleMediaTest() {
-        mediaTestPlayer.toggle()
-    }
-
-    /// 停止测试并保留静音保活的音频占用。
-    @objc private func stopMediaTest() {
-        mediaTestPlayer.stop()
-    }
-
-    /// 两首测试旋律循环切换，用于验证上一首和下一首命令。
-    @objc private func changeMediaTestTrack() {
-        mediaTestPlayer.changeTrack()
-    }
-
     private func refreshButtons() {
         dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
         dashboard.start.configuration?.title = running ? "停止CarPlay" : "开启CarPlay"
@@ -623,7 +617,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         cancelInstrumentConnection()
         stopCarPlay(reason: "重置 App")
         weatherService.reset()
-        mediaTestPlayer.stop()
         silentKeepAlive.stop()
         placeholderFrame = nil; placeholderResolution = nil
         do {
@@ -709,6 +702,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private func updateLocalVideoRendering(reason: String, backgroundTransition: Bool = false) {
         if backgroundTransition { previewLeavingForeground = true }
         let appState = UIApplication.shared.applicationState
+        let outputAllowed = !previewLeavingForeground && appState == .active
+        if instrumentOutputPreviewAllowed != outputAllowed {
+            instrumentOutputPreviewAllowed = outputAllowed
+            if outputAllowed { dashboard.instrumentOutputPreview.resumeRendering() }
+            else { dashboard.instrumentOutputPreview.suspendRendering() }
+            easyConn.setOutputPreviewEnabled(outputAllowed)
+        }
         let pip = pictureInPicture.isActive || pictureInPicture.isStarting
         let allowed = pipPlaybackAllowed && ((!previewLeavingForeground && appState == .active) || pip)
         guard localPreviewAllowed != allowed else { return }
@@ -803,14 +803,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
 }
 
-/// 记录系统交给本应用的媒体命令；仅向已开启的测试播放器转交操作。
+/// 记录系统交给本应用的媒体命令，不建立播放器或执行播放操作。
 private final class MediaCommandLogMonitor {
     private var registrations: [(command: MPRemoteCommand, token: Any, wasEnabled: Bool)] = []
     private var receivedCommands = 0
     /// 由控制台提供静音播放和 CarPlay 状态，只在主队列读取。
     var context: (() -> String)?
-    /// 在主队列处理独立测试音频，未开启测试时仅记录并返回失败。
-    var onCommand: ((String) -> MPRemoteCommandHandlerStatus)?
 
     /// 注册一次媒体命令处理器；注册成功不代表本应用获得系统媒体事件路由。
     func start() {
@@ -838,22 +836,18 @@ private final class MediaCommandLogMonitor {
                 } else if let rate = event as? MPChangePlaybackRateCommandEvent {
                     detail = " 速度=\(rate.playbackRate)"
                 }
-                DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 收到：\(name)\(detail) 系统时间戳=\(event.timestamp)；仅测试播放器可处理，静音保活不执行媒体操作。")
-                let handle = { [weak self] () -> MPRemoteCommandHandlerStatus in
-                    guard let self else { return .commandFailed }
+                DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 收到：\(name)\(detail) 系统时间戳=\(event.timestamp)；仅记录，未执行。")
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
                     self.receivedCommands += 1
-                    let result = self.onCommand?(name) ?? .commandFailed
-                    DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 处理结果：\(name) status=\(result.rawValue)；静音保活不执行媒体操作。")
                     self.recordContext(reason: "收到\(name)后采样")
-                    return result
                 }
-                if Thread.isMainThread { return handle() }
-                return DispatchQueue.main.sync(execute: handle)
+                return .commandFailed
             }
             registrations.append((command, token, wasEnabled))
             command.isEnabled = true
         }
-        DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 已注册；仅接收系统路由至本应用的命令，测试播放器开启后处理支持的命令，其他情况仅记录并返回失败；不操作静音保活。")
+        DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 已注册；仅接收系统路由至本应用的命令，不代表可监听其他音乐 App 或所有物理按键；未执行的命令返回失败。")
         recordContext(reason: "混音静音与媒体命令实验就绪")
     }
 

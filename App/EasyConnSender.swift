@@ -57,6 +57,12 @@ final class EasyConnSender {
     private var statusText = "等待开始 H.264 投屏"
     private let slots = DispatchSemaphore(value: 6)
     var onLog: ((String) -> Void)?
+    /// 在主队列交付仪表拉取的同一 Annex B 帧；nil 表示清空对照预览。
+    var onOutputPreview: ((Data?) -> Void)?
+    private var outputPreviewEnabled = false
+    private var outputPreviewPending = 0
+    private var outputPreviewEpoch = UUID()
+    private var outputPreviewAwaitingKeyframe = true
     var onStatus: ((String, Bool) -> Void)?
     var onNeedsKeyframe: (() -> Void)?
     var onWeatherRequest: ((@escaping (Result<Data, Error>) -> Void) -> Void)?
@@ -131,6 +137,7 @@ final class EasyConnSender {
     }
     func stop() { queue.async { [weak self] in self?.stopOnQueue(); self?.status("仪表已断开", running: false) } }
     private func stopOnQueue() {
+        resetOutputPreview()
         if !listeners.isEmpty || !channels.isEmpty {
             log("发起连接清理：监听端口=\(listeners.keys.sorted())，反向通道=\(channels.count)，邀请连接=\(invitation != nil)")
         }
@@ -442,7 +449,10 @@ final class EasyConnSender {
             guard frame.count <= EasyConnWire.maxPayload else { throw EasyConnWire.Failure.invalid("视频帧超过 4MB") }
             send(EasyConnWire.little(UInt32(frame.count)) + frame, id: id)
             guard channels[id] != nil else { return }
-            if !frame.isEmpty { sent += 1; sentBytes += frame.count }
+            if !frame.isEmpty {
+                sent += 1; sentBytes += frame.count
+                publishOutputPreview(frame)
+            }
             reportStatistics()
         }
     }
@@ -527,6 +537,56 @@ final class EasyConnSender {
     func resetVideo() {
         queue.async { [weak self] in self?.resetVideoOnQueue() }
     }
+
+    /// 对照预览只在前台启用；开关不停止仪表编码或发送。
+    func setOutputPreviewEnabled(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.outputPreviewEnabled != enabled else { return }
+            self.outputPreviewEnabled = enabled
+            self.resetOutputPreview()
+            if enabled { self.needKeyframe() }
+        }
+    }
+
+    /// 本机预览解码恢复时请求新的关键帧，不复用缺失参考帧的 P 帧。
+    func requestOutputPreviewKeyframe() {
+        queue.async { [weak self] in
+            guard let self, self.outputPreviewEnabled else { return }
+            self.needKeyframe()
+        }
+    }
+
+    /// 清空预览代次，丢弃尚未交付的旧尺寸帧；待处理数量仍由原回调归还。
+    private func resetOutputPreview() {
+        outputPreviewEpoch = UUID()
+        outputPreviewAwaitingKeyframe = true
+        let epoch = outputPreviewEpoch
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.queue.sync(execute: { self.outputPreviewEpoch == epoch }) else { return }
+            self.onOutputPreview?(nil)
+        }
+    }
+
+    /// 仅旁路复制已提交仪表发送的帧；主队列积压时只丢弃预览并等待下一关键帧。
+    private func publishOutputPreview(_ frame: Data) {
+        guard outputPreviewEnabled, onOutputPreview != nil else { return }
+        guard outputPreviewPending < 6 else {
+            if !outputPreviewAwaitingKeyframe { resetOutputPreview() }
+            return
+        }
+        guard let units = try? AnnexB.units(in: frame) else { return }
+        let keyframe = units.contains { $0.first.map { $0 & 0x1f == 5 } == true }
+        guard !outputPreviewAwaitingKeyframe || keyframe else { return }
+        outputPreviewAwaitingKeyframe = false
+        outputPreviewPending += 1
+        let epoch = outputPreviewEpoch
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.queue.async { self.outputPreviewPending -= 1 } }
+            guard self.queue.sync(execute: { self.outputPreviewEnabled && self.outputPreviewEpoch == epoch }) else { return }
+            self.onOutputPreview?(frame)
+        }
+    }
     /// 切换目标尺寸时清空旧尺寸 GOP，并用缓存输入关键帧重新起播。
     private func configureOutput(_ size: InstrumentVideoProfile.Size) throws {
         let changed = configuredDimensions.width != Int32(size.width) || configuredDimensions.height != Int32(size.height)
@@ -544,6 +604,7 @@ final class EasyConnSender {
         } else { try transcoder.configure(size: size) }
     }
     private func resetVideoOnQueue(clearInput: Bool = true) {
+        resetOutputPreview()
         if clearInput { lastInputKeyframe = nil }
         h264 = []; h264Bytes = 0; awaitingKeyframe = true
         dimensions = CMVideoDimensions(width: 0, height: 0); sourceFormat = nil

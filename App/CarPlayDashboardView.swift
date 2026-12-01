@@ -9,7 +9,8 @@ final class CarPlayDashboardView: UIView {
     let placeholder = CarPlayPlaceholderView()
     let expand = UIButton(type: .system)
     let pictureInPicture = UIButton(type: .system)
-    let mediaTest = BluetoothMediaTestView()
+    let instrumentOutputPreview = H264Surface()
+    private let instrumentOutputStatus = UILabel()
     private let gradient = CAGradientLayer()
     private let silentKeepAliveDot = UIView()
     private var silentKeepAliveRunning = false
@@ -74,11 +75,32 @@ final class CarPlayDashboardView: UIView {
             pictureInPicture.trailingAnchor.constraint(equalTo: expand.trailingAnchor),
             pictureInPicture.widthAnchor.constraint(equalToConstant: 44), pictureInPicture.heightAnchor.constraint(equalToConstant: 44)])
         let tiles = UIStackView(arrangedSubviews: [more, settings]); tiles.spacing = 14; tiles.distribution = .fillEqually; stack.addArrangedSubview(tiles)
-        stack.addArrangedSubview(mediaTest)
+        let outputCard = UIView(); outputCard.backgroundColor = .white.withAlphaComponent(0.8); outputCard.layer.cornerRadius = 24
+        let outputTitle = UILabel(); outputTitle.text = "仪表输出预览"; outputTitle.font = .systemFont(ofSize: 20, weight: .semibold)
+        let outputHint = UILabel(); outputHint.text = "显示发往仪表的同一压缩画面，非仪表屏幕回传。"; outputHint.font = .systemFont(ofSize: 13)
+        outputHint.textColor = .secondaryLabel; outputHint.numberOfLines = 0
+        instrumentOutputPreview.isUserInteractionEnabled = false
+        instrumentOutputPreview.layer.cornerRadius = 12; instrumentOutputPreview.clipsToBounds = true
+        instrumentOutputPreview.heightAnchor.constraint(equalTo: instrumentOutputPreview.widthAnchor,
+            multiplier: CGFloat(InstrumentVideoProfile.height) / CGFloat(InstrumentVideoProfile.width)).isActive = true
+        instrumentOutputStatus.font = .systemFont(ofSize: 13); instrumentOutputStatus.textColor = .secondaryLabel
+        instrumentOutputStatus.numberOfLines = 0; setInstrumentOutputPreviewSize(nil)
+        let outputStack = UIStackView(arrangedSubviews: [outputTitle, outputHint, instrumentOutputPreview, instrumentOutputStatus])
+        outputStack.axis = .vertical; outputStack.spacing = 12; outputStack.translatesAutoresizingMaskIntoConstraints = false; outputCard.addSubview(outputStack)
+        NSLayoutConstraint.activate([outputStack.topAnchor.constraint(equalTo: outputCard.topAnchor, constant: 18),
+            outputStack.bottomAnchor.constraint(equalTo: outputCard.bottomAnchor, constant: -18),
+            outputStack.leadingAnchor.constraint(equalTo: outputCard.leadingAnchor, constant: 16),
+            outputStack.trailingAnchor.constraint(equalTo: outputCard.trailingAnchor, constant: -16)])
+        stack.addArrangedSubview(outputCard)
 
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() { super.layoutSubviews(); gradient.frame = bounds }
+
+    /// 显示当前输出尺寸，未收到仪表拉取帧时明确标记为等待。
+    func setInstrumentOutputPreviewSize(_ size: InstrumentVideoProfile.Size?) {
+        instrumentOutputStatus.text = size.map { "仪表输出：\($0.title) · 仅画面对比" } ?? "等待仪表拉取视频画面…"
+    }
 
     /// 由静音播放器实际状态驱动标题后的绿色指示灯；停止或中断时隐藏。
     func setSilentKeepAliveRunning(_ running: Bool) {

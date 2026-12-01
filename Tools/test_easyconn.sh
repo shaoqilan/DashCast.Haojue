@@ -7,6 +7,7 @@ xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/App/EasyConnWire.swift" "$project_root/App/EasyConnSender.swift" "$project_root/App/RuntimeDiagnostics.swift" \
   "$project_root/App/InstrumentVideoTranscoder.swift" "$project_root/Sources/TDSCarKitCore/InstrumentVideoProfile.swift" \
   "$project_root/Sources/TDSCarKitCore/InstrumentWeather.swift" \
+  "$project_root/Sources/TDSCarKitCore/AnnexB.swift" "$project_root/Sources/TDSCarKitCore/Binary.swift" \
   "$project_root/App/PlaceholderVideoFrame.swift" \
   "$project_root/Tools/EasyConnSmoke.swift" -o "$work_dir/easyconn-probe"
 python3 "$project_root/Tools/test_easyconn.py" "$work_dir/easyconn-probe" "$work_dir"

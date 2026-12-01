@@ -7,6 +7,12 @@ final class H264Surface: UIView {
     private var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
     var sampleBufferLayer: AVSampleBufferDisplayLayer { display }
     private var format: CMVideoFormatDescription?
+    /// 当前压缩码流的真实画面尺寸，不以视图宽高推断。
+    var videoSize: InstrumentVideoProfile.Size? {
+        guard let format else { return nil }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+        return InstrumentVideoProfile.Size(width: Int(dimensions.width), height: Int(dimensions.height))
+    }
     private var sps: Data?
     private var pps: Data?
     private var pending: [(CMSampleBuffer, Int)] = []

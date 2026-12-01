@@ -158,6 +158,14 @@ enum EasyConnSmoke {
         let commandPath = CommandLine.arguments[2]
         try DiagnosticFileLog.shared.fileURL.path.write(toFile: commandPath + ".logpath", atomically: true, encoding: .utf8)
         sender.onLog = { print($0) }
+        sender.onOutputPreview = { bytes in
+            dispatchPrecondition(condition: .onQueue(.main))
+            if let bytes {
+                try? bytes.write(to: URL(fileURLWithPath: commandPath + ".preview"), options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(atPath: commandPath + ".preview")
+            }
+        }
         sender.onConnectedResolution = { size in
             try? size.rawValue.write(toFile: commandPath + ".size", atomically: true, encoding: .utf8)
         }
@@ -176,6 +184,7 @@ enum EasyConnSmoke {
         var produceFrames = false
         // 先产生一张真实压缩帧，再保持静止；协商请求本身不产生新帧。
         sender.onNeedsKeyframe = { if produceFrames { sender.enqueue(sample, keyframe: true) } }
+        sender.setOutputPreviewEnabled(true)
         sender.enqueuePlaceholder(placeholder)
         sender.start(host: CommandLine.arguments[1])
         let timer = DispatchSource.makeTimerSource(queue: .main)

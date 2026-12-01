@@ -161,6 +161,13 @@ try:
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         startup = exact(data, struct.unpack('<I', exact(data, 4))[0])
         assert startup, 'Static CarPlay source did not supply its first frame to a late receiver'
+        preview_path = root / 'command.preview'
+        preview_deadline = time.monotonic() + 3
+        while not preview_path.exists() and time.monotonic() < preview_deadline:
+            time.sleep(.02)
+        assert preview_path.exists(), 'Instrument output preview did not receive the transmitted frame'
+        assert preview_path.read_bytes() == startup, 'Preview differs from the exact H264 payload sent to the instrument'
+        print(f'PASS: cycle {run + 1}: output preview exactly matches transmitted H264 frame')
         startup_path = root / f'startup-{run}.h264'
         startup_path.write_bytes(startup)
         subprocess.run([sys.argv[1], '--decode', str(startup_path), str(width), str(height)], check=True, timeout=20)
