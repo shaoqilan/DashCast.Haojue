@@ -364,13 +364,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             let value = try value.validated(requireInstrument: true)
             instrumentState = .connecting; refreshButtons()
             let request = instrumentRequest
-            if running { easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height); return }
+            if running { easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height, experiment: value.videoExperiment); return }
             preparePlaceholder { [weak self] result in
                 guard let self, self.instrumentRequest == request else { return }
                 switch result {
                 case .success(let frame):
                     if !self.running { self.easyConn.enqueuePlaceholder(frame) }
-                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height)
+                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height, experiment: value.videoExperiment)
                 case .failure(let error):
                     self.log("未开启占位画面准备失败：\(error.localizedDescription)")
                     self.instrumentAttemptFailed()
@@ -417,6 +417,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func applySettings(_ value: InstrumentSettings) {
         let previous = settings; settings = value
+        if previous.videoExperiment != value.videoExperiment {
+            log("画质实验已保存，重新连接仪表后生效：\(value.videoExperiment.summary)")
+        }
         if (waitingForWiFi || discoveringInstrument) && (previous.host != value.host || previous.ssid != value.ssid || previous.password != value.password || previous.discoverInstrument != value.discoverInstrument) {
             cancelInstrumentConnection()
         }

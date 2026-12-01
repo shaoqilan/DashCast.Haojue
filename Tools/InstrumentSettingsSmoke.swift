@@ -5,7 +5,7 @@ enum InstrumentSettingsSmoke {
     static func run() throws {
         let defaults = UserDefaults.standard
         let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
-        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        let previous = (keys + InstrumentVideoExperiment.preferenceKeys).map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
                 if let value { defaults.set(value, forKey: key) }
@@ -13,6 +13,12 @@ enum InstrumentSettingsSmoke {
             }
         }
         defaults.set(true, forKey: "mediaButtonTest")
+        var experimental = InstrumentSettings.empty
+        experimental.videoExperiment = InstrumentVideoExperiment(bitrate: .low, matrix: .bt601, range: .full, dither: true)
+        _ = try experimental.save()
+        precondition(InstrumentSettings.preferences().videoExperiment == experimental.videoExperiment)
+        _ = try InstrumentSettings.empty.save()
+        precondition(InstrumentSettings.preferences().videoExperiment == .defaults)
         defaults.set(Data([1,2,3]), forKey: "instrumentButtonBindings")
         _ = InstrumentSettings.preferences()
         precondition(defaults.object(forKey: "mediaButtonTest") == nil)

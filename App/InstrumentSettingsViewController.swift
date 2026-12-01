@@ -6,7 +6,7 @@ import AVKit
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, weather, about
+        case network, instrument, automatic, carPlay, background, weather, experiments, about
         var title: String {
             switch self {
             case .network: return "网络设置"
@@ -15,6 +15,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case .carPlay: return "CarPlay"
             case .background: return "后台保活"
             case .weather: return "天气"
+            case .experiments: return "仪表画质实验"
             case .about: return "关于"
             }
         }
@@ -37,6 +38,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
     private let diagnosticLogging = UISwitch()
+    private let videoDither = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: NSObjectProtocol?
@@ -77,6 +79,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
         password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
+        videoDither.isOn = draft.videoExperiment.dither
+        videoDither.accessibilityLabel = "轻微抖动（改善渐变色阶）"
         diagnosticLogging.accessibilityLabel = "诊断日志"
         diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
         background.isOn = draft.keepBackground
@@ -138,6 +142,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .carPlay: return 6
         case .background: return visibleBackgroundRows.count
         case .weather: return 2
+        case .experiments: return 5
         case .about: return 2
         }
     }
@@ -145,10 +150,13 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if purpose == .connect && section == 2 { return nil }
         return Section(rawValue: section)?.title
     }
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { nil }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard purpose == .settings, section == Section.experiments.rawValue else { return nil }
+        return "点完成保存，重新连接仪表后生效。每次只调整一项，用同一画面对比。自动矩阵配合指定范围时使用 BT.709；指定矩阵配合自动范围时使用视频范围。6 Mbps 可能超出仪表承受能力；轻微抖动可能增加颗粒感。"
+    }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .weather || section == .about)
+        let detail = purpose == .settings && ((section == .carPlay && [0,1,3].contains(indexPath.row)) || section == .weather || section == .about || section == .experiments)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if section == .network || section == .instrument {
@@ -202,6 +210,20 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             }
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+        } else if section == .experiments {
+            cell.textLabel?.text = ["输出码率", "色彩转换", "亮度范围", "轻微抖动", "恢复默认画质配置"][indexPath.row]
+            switch indexPath.row {
+            case 0: cell.detailTextLabel?.text = draft.videoExperiment.bitrate.title
+            case 1: cell.detailTextLabel?.text = draft.videoExperiment.matrix.title
+            case 2: cell.detailTextLabel?.text = draft.videoExperiment.range.title
+            case 3: cell.accessoryView = videoDither
+            default: cell.textLabel?.textColor = .systemBlue
+            }
+            if indexPath.row != 3 {
+                cell.selectionStyle = .default
+                if indexPath.row < 3 { cell.accessoryType = .disclosureIndicator }
+            }
+            cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
         } else {
@@ -214,6 +236,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 2 { save() }; return }
+        if indexPath.section == Section.experiments.rawValue {
+            chooseVideoExperiment(row: indexPath.row)
+            return
+        }
         if indexPath.section == Section.weather.rawValue {
             if indexPath.row == 0 { chooseWeatherCache() }
             else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
@@ -241,6 +267,36 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = alert.popoverPresentationController {
             popover.sourceView = tableView.cellForRow(at: IndexPath(row: 0, section: Section.weather.rawValue)) ?? view
+            popover.sourceRect = popover.sourceView?.bounds ?? .zero
+        }
+        present(alert, animated: true)
+    }
+
+    /// 实验选项只修改当前表单，完成时保存；恢复默认不重置网络或保活设置。
+    private func chooseVideoExperiment(row: Int) {
+        if row == 4 {
+            draft.videoExperiment = .defaults; videoDither.isOn = false
+            tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
+            return
+        }
+        guard row < 3 else { return }
+        let title = ["输出码率", "色彩转换", "亮度范围"][row]
+        let alert = UIAlertController(title: title, message: "保存后重新连接仪表生效", preferredStyle: .actionSheet)
+        func add(_ title: String, change: @escaping (inout InstrumentVideoExperiment) -> Void) {
+            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self else { return }
+                change(&self.draft.videoExperiment)
+                self.tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
+            })
+        }
+        switch row {
+        case 0: for value in InstrumentVideoExperiment.Bitrate.allCases { add(value.title) { $0.bitrate = value } }
+        case 1: for value in InstrumentVideoExperiment.Matrix.allCases { add(value.title) { $0.matrix = value } }
+        default: for value in InstrumentVideoExperiment.Range.allCases { add(value.title) { $0.range = value } }
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = tableView.cellForRow(at: IndexPath(row: row, section: Section.experiments.rawValue)) ?? view
             popover.sourceRect = popover.sourceView?.bounds ?? .zero
         }
         present(alert, animated: true)
@@ -300,6 +356,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.autoStopCarPlayOnDisconnect = autoStop.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
+        value.videoExperiment.dither = videoDither.isOn
         return value
     }
     @objc private func save() {
