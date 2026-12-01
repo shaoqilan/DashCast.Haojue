@@ -83,7 +83,8 @@ struct InstrumentSettings: Equatable {
         } else if !password.isEmpty || requireInstrument {
             throw ConfigurationError("请输入 Wi-Fi 名称。")
         }
-        if requireInstrument && value.host.isEmpty && !discoverInstrument { throw ConfigurationError("请输入仪表的 IPv4 地址。") }
+        // 手动填写与扫码使用相同规则：空 IP 自动发现，显式 IP 直接握手。
+        value.discoverInstrument = value.host.isEmpty
         guard carPlayPort > 0 else { throw ConfigurationError("CarPlay 控制端口必须在 1～65535 之间。") }
         guard Self.weatherCacheOptions.contains(weatherCacheMinutes) else { throw ConfigurationError("天气缓存时间必须是 5、10、30 或 60 分钟。") }
         guard (1...196).contains(wifiChannel) else { throw ConfigurationError("Wi-Fi 信道必须在 1～196 之间。") }

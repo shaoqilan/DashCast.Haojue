@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import AVKit
 
 /// 与 iPhone 设置一致的系统分组表单；连接页和设置页写入同一份配置。
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
@@ -25,6 +26,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let host = UITextField()
     private let channel = UITextField()
     private let carPlayPort = UITextField()
+    private let audioRoutePicker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
@@ -55,7 +57,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: purpose == .settings ? "完成" : "连接", style: .done, target: self, action: #selector(save))
         ssid.text = draft.ssid; password.text = draft.password; host.text = draft.host; channel.text = String(draft.wifiChannel)
         ssid.placeholder = "输入 Wi-Fi 名称"; password.placeholder = "开放网络可留空"
-        host.placeholder = draft.discoverInstrument ? "留空自动发现仪表" : "例如 192.168.137.1"
+        host.placeholder = "留空自动发现仪表"
         for field in [ssid, password, host, channel] {
             field.font = .preferredFont(forTextStyle: .body); field.textAlignment = .right
             field.autocorrectionType = .no; field.autocapitalizationType = .none
@@ -89,6 +91,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         squareCarPlay.isOn = draft.squareCarPlay; squareCarPlay.accessibilityLabel = "CarPlay 方角画面"
         drivingSide.selectedSegmentIndex = draft.rightHandDrive ? 1 : 0
         drivingSide.accessibilityLabel = "CarPlay 驾驶位置"
+        audioRoutePicker.prioritizesVideoDevices = false
+        audioRoutePicker.tintColor = .systemBlue
+        audioRoutePicker.activeTintColor = .systemBlue
+        audioRoutePicker.accessibilityLabel = "选择音频输出设备"
         tableView.keyboardDismissMode = .interactive
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
         routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -166,6 +172,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case 1:
                 cell.textLabel?.text = "当前实际输出"; cell.detailTextLabel?.text = currentAudioOutput()
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
+                cell.accessoryView = audioRoutePicker
+                cell.detailTextLabel?.textColor = .systemBlue
+                cell.detailTextLabel?.isUserInteractionEnabled = true
+                cell.detailTextLabel?.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(showAudioOutputPicker)))
+                cell.detailTextLabel?.accessibilityTraits = .button
+                cell.detailTextLabel?.accessibilityLabel = "选择音频输出，当前" + currentAudioOutput()
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
             case 3:
                 cell.textLabel?.text = "仪表分辨率"
@@ -199,6 +211,17 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if indexPath.section == Section.weather.rawValue {
             if indexPath.row == 0 { chooseWeatherCache() }
             else if let url = URL(string: "https://open-meteo.com/") { UIApplication.shared.open(url) }
+        }
+    }
+    /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
+    @objc private func showAudioOutputPicker() {
+        view.endEditing(true)
+        audioRoutePicker.layoutIfNeeded()
+        if let button = audioRoutePicker.subviews.compactMap({ $0 as? UIButton }).first,
+           button.isEnabled {
+            button.sendActions(for: .touchUpInside)
+        } else {
+            RuntimeDiagnostics.shared.record("系统音频路由按钮未就绪，请点击当前实际输出右侧的系统选择按钮。")
         }
     }
     private func chooseWeatherCache() {

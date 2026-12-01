@@ -456,7 +456,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self, self.instrumentRequest == request, self.instrumentOperation.isActive else { return }
             self.wifiWaiter = nil; self.waitingForWiFi = false
             if ready {
-                if value.host.isEmpty && value.discoverInstrument { self.beginInstrumentDiscovery(value, request: request) }
+                if value.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.beginInstrumentDiscovery(value, request: request) }
                 else {
                     self.log("Wi-Fi / IPv4 路径已就绪，按配置 IP 进行真实仪表邀请与握手。")
                     self.connectInstrument(value)
@@ -520,7 +520,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         discoveredEndpoints = []
         let discovery = InstrumentDiscovery(); instrumentDiscovery = discovery
         discovery.onLog = { [weak self] in self?.log($0) }
-        refreshButtons(); log("二维码未携带 IP，开始发现 _EasyConn._tcp 服务与系统 Wi-Fi 网关候选。")
+        refreshButtons(); log("未配置仪表 IP，开始发现 _EasyConn._tcp 服务与系统 Wi-Fi 网关候选。")
         discovery.start(name: value.instrumentName, found: { [weak self] endpoint in
             guard let self, self.instrumentRequest == request, self.discoveringInstrument else { return }
             self.discoveredEndpoints.append(endpoint); self.tryNextDiscoveredEndpoint()

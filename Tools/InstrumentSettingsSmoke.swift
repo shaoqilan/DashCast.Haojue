@@ -152,7 +152,18 @@ enum InstrumentSettingsSmoke {
         complete.passwordIsKnown = false
         precondition(!complete.canConnect, "unknown credentials must not auto-connect")
         complete.passwordIsKnown = true; complete.host = ""
-        precondition(!complete.canConnect, "missing IPv4 must not auto-connect")
+        precondition(complete.canConnect, "saved Wi-Fi with empty IP must support discovery without a QR scan")
+        let manual = try complete.validated(requireInstrument: true)
+        precondition(manual.host.isEmpty && manual.discoverInstrument)
+        var padded = complete; padded.host = "  \n "
+        let trimmed = try padded.validated(requireInstrument: true)
+        precondition(trimmed.host.isEmpty && trimmed.discoverInstrument)
+        var explicit = manual; explicit.host = "192.168.13.1"
+        let explicitValidated = try explicit.validated(requireInstrument: true)
+        precondition(!explicitValidated.discoverInstrument)
+        explicit.host = "invalid"
+        precondition((try? explicit.validated(requireInstrument: true)) == nil)
+        print("PASS: first manual connection accepts empty/whitespace IP for discovery, preserves explicit-IP priority and rejects malformed IP")
         complete.host = "invalid"
         precondition(!complete.canConnect, "invalid IPv4 must not auto-connect")
         complete.host = invitation.host; complete.ssid = ""
