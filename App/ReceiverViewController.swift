@@ -101,6 +101,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         } catch { log("认证错误：\(error.localizedDescription)") }
     }
     private func wireControls() {
+        dashboard.instrumentOutputExpand.addTarget(self, action: #selector(showInstrumentOutputFullscreen), for: .touchUpInside)
+        let outputTap = UITapGestureRecognizer(target: self, action: #selector(showInstrumentOutputFullscreen))
+        dashboard.instrumentOutputContainer.addGestureRecognizer(outputTap)
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
         dashboard.instrument.addTarget(self, action: #selector(toggleInstrument), for: .touchUpInside)
         dashboard.scan.addTarget(self, action: #selector(scanInstrument), for: .touchUpInside)
@@ -697,6 +700,26 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         fullscreen = controller; present(controller, animated: true)
     }
+    /// 复用仪表输出显示层横屏查看；该预览不向 CarPlay 转发触摸。
+    @objc private func showInstrumentOutputFullscreen() {
+        guard dashboard.instrumentOutputPreview.videoSize != nil, fullscreen == nil, presentedViewController == nil else { return }
+        dashboard.detachInstrumentOutputPreview()
+        let controller = CarPlayFullscreenViewController(surface: dashboard.instrumentOutputPreview)
+        controller.onReturn = { [weak self] in
+            guard let self else { return }
+            self.fullscreen = nil
+            self.dashboard.attachInstrumentOutputPreview()
+            self.setNeedsUpdateOfSupportedInterfaceOrientations()
+            #if !targetEnvironment(macCatalyst)
+            self.view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { [weak self] in
+                self?.log("退出仪表输出全屏后暂未切回竖屏：\($0.localizedDescription)")
+            }
+            #endif
+        }
+        fullscreen = controller
+        present(controller, animated: true)
+    }
+
     private func leaveFullscreen() { fullscreen?.returnToDashboard() }
     /// 前台或已获准的手动画中画才向显示层提交帧；仪表转码不依赖本机预览。
     private func updateLocalVideoRendering(reason: String, backgroundTransition: Bool = false) {

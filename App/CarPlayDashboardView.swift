@@ -10,6 +10,9 @@ final class CarPlayDashboardView: UIView {
     let expand = UIButton(type: .system)
     let pictureInPicture = UIButton(type: .system)
     let instrumentOutputPreview = H264Surface()
+    let instrumentOutputContainer = UIView()
+    let instrumentOutputExpand = UIButton(type: .system)
+    private var instrumentOutputConstraints: [NSLayoutConstraint] = []
     private let instrumentOutputStatus = UILabel()
     private let gradient = CAGradientLayer()
     private let silentKeepAliveDot = UIView()
@@ -77,15 +80,22 @@ final class CarPlayDashboardView: UIView {
         let tiles = UIStackView(arrangedSubviews: [more, settings]); tiles.spacing = 14; tiles.distribution = .fillEqually; stack.addArrangedSubview(tiles)
         let outputCard = UIView(); outputCard.backgroundColor = .white.withAlphaComponent(0.8); outputCard.layer.cornerRadius = 24
         let outputTitle = UILabel(); outputTitle.text = "仪表输出预览"; outputTitle.font = .systemFont(ofSize: 20, weight: .semibold)
-        let outputHint = UILabel(); outputHint.text = "显示发往仪表的同一压缩画面，非仪表屏幕回传。"; outputHint.font = .systemFont(ofSize: 13)
+        instrumentOutputExpand.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
+        instrumentOutputExpand.accessibilityLabel = "全屏查看仪表输出"
+        NSLayoutConstraint.activate([instrumentOutputExpand.widthAnchor.constraint(equalToConstant: 44),
+            instrumentOutputExpand.heightAnchor.constraint(equalToConstant: 44)])
+        let outputHeader = UIStackView(arrangedSubviews: [outputTitle, UIView(), instrumentOutputExpand]); outputHeader.alignment = .center
+        let outputHint = UILabel(); outputHint.text = "点画面可全屏。显示发往仪表的同一压缩画面，非屏幕回传。"; outputHint.font = .systemFont(ofSize: 13)
         outputHint.textColor = .secondaryLabel; outputHint.numberOfLines = 0
         instrumentOutputPreview.isUserInteractionEnabled = false
         instrumentOutputPreview.layer.cornerRadius = 12; instrumentOutputPreview.clipsToBounds = true
-        instrumentOutputPreview.heightAnchor.constraint(equalTo: instrumentOutputPreview.widthAnchor,
+        instrumentOutputContainer.backgroundColor = .black; instrumentOutputContainer.layer.cornerRadius = 12; instrumentOutputContainer.clipsToBounds = true
+        instrumentOutputContainer.heightAnchor.constraint(equalTo: instrumentOutputContainer.widthAnchor,
             multiplier: CGFloat(InstrumentVideoProfile.height) / CGFloat(InstrumentVideoProfile.width)).isActive = true
+        attachInstrumentOutputPreview()
         instrumentOutputStatus.font = .systemFont(ofSize: 13); instrumentOutputStatus.textColor = .secondaryLabel
         instrumentOutputStatus.numberOfLines = 0; setInstrumentOutputPreviewSize(nil)
-        let outputStack = UIStackView(arrangedSubviews: [outputTitle, outputHint, instrumentOutputPreview, instrumentOutputStatus])
+        let outputStack = UIStackView(arrangedSubviews: [outputHeader, outputHint, instrumentOutputContainer, instrumentOutputStatus])
         outputStack.axis = .vertical; outputStack.spacing = 12; outputStack.translatesAutoresizingMaskIntoConstraints = false; outputCard.addSubview(outputStack)
         NSLayoutConstraint.activate([outputStack.topAnchor.constraint(equalTo: outputCard.topAnchor, constant: 18),
             outputStack.bottomAnchor.constraint(equalTo: outputCard.bottomAnchor, constant: -18),
@@ -96,6 +106,24 @@ final class CarPlayDashboardView: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() { super.layoutSubviews(); gradient.frame = bounds }
+
+    /// 横屏前解除首页约束，同一个解码显示视图继续接收仪表输出。
+    func detachInstrumentOutputPreview() {
+        NSLayoutConstraint.deactivate(instrumentOutputConstraints)
+        instrumentOutputConstraints = []
+        instrumentOutputPreview.removeFromSuperview()
+    }
+
+    /// 退出横屏后归还原显示视图，不重建解码器或仪表连接。
+    func attachInstrumentOutputPreview() {
+        instrumentOutputPreview.translatesAutoresizingMaskIntoConstraints = false
+        instrumentOutputContainer.addSubview(instrumentOutputPreview)
+        instrumentOutputConstraints = [instrumentOutputPreview.leadingAnchor.constraint(equalTo: instrumentOutputContainer.leadingAnchor),
+            instrumentOutputPreview.trailingAnchor.constraint(equalTo: instrumentOutputContainer.trailingAnchor),
+            instrumentOutputPreview.topAnchor.constraint(equalTo: instrumentOutputContainer.topAnchor),
+            instrumentOutputPreview.bottomAnchor.constraint(equalTo: instrumentOutputContainer.bottomAnchor)]
+        NSLayoutConstraint.activate(instrumentOutputConstraints)
+    }
 
     /// 显示当前输出尺寸，未收到仪表拉取帧时明确标记为等待。
     func setInstrumentOutputPreviewSize(_ size: InstrumentVideoProfile.Size?) {
