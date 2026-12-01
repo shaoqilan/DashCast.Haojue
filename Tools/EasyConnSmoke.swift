@@ -18,6 +18,10 @@ enum EasyConnSmoke {
             return
         }
         try checkDiagnostics()
+        // 协议测试需要检查落盘内容，显式开启，不依赖产品默认值。
+        let previousLogging = DiagnosticFileLog.shared.isEnabled
+        DiagnosticFileLog.shared.isEnabled = true
+        defer { DiagnosticFileLog.shared.isEnabled = previousLogging }
         let business = EasyConnWire.business(0x70000010, Data("{\"phoneType\":\"iPhone\"}".utf8))
         var buffer = Data()
         for (index, byte) in business.enumerated() {
@@ -250,12 +254,35 @@ enum EasyConnSmoke {
         precondition(EasyConnWire.observeBusiness(.init(command: 0x105F0, body: Data())).reply == 0x80000010)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tds-log-smoke-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = UserDefaults.standard
+        let key = "diagnosticLoggingEnabled"
+        let previous = defaults.object(forKey: key)
+        defer {
+            if let previous { defaults.set(previous, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+        defaults.removeObject(forKey: key)
         let fileLog = DiagnosticFileLog(directory: folder)
+        precondition(!fileLog.isEnabled)
+        fileLog.append("默认关闭不写入")
+        precondition(!FileManager.default.fileExists(atPath: folder.path))
+        fileLog.isEnabled = true
+        precondition(DiagnosticFileLog(directory: folder).isEnabled)
         for index in 0..<1000 { fileLog.append("中文按键记录-\(index)") }
         DispatchQueue.concurrentPerform(iterations: 100) { fileLog.append("并发记录-\($0)") }
         let text = try String(contentsOf: fileLog.fileURL, encoding: .utf8)
         precondition(text.contains("中文按键记录-0\n") && text.contains("中文按键记录-999\n"))
         precondition(text.split(separator: "\n").count == 1101)
+        fileLog.isEnabled = false
+        let before = try Data(contentsOf: fileLog.fileURL)
+        DispatchQueue.concurrentPerform(iterations: 100) { fileLog.append("关闭后不追加-\($0)") }
+        let after = try Data(contentsOf: fileLog.fileURL)
+        precondition(after == before)
+        fileLog.isEnabled = true
+        fileLog.append("重新开启继续记录")
+        let resumed = try String(contentsOf: fileLog.fileURL, encoding: .utf8)
+        precondition(resumed.contains("重新开启继续记录") && !resumed.contains("关闭后不追加"))
+        print("PASS: diagnostic logging defaults off without creating files, persists across instances, stops appending when disabled and resumes without deleting history")
         let another = DiagnosticFileLog(directory: folder); another.append("新会话")
         precondition(another.fileURL != fileLog.fileURL && FileManager.default.fileExists(atPath: fileLog.fileURL.path))
         print("PASS: button collection validation, private-field omission, one-way/reply suppression and UTF-8 file logs beyond UI limits with concurrent writes")
