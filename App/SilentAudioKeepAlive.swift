@@ -15,7 +15,15 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private var lastFailure = -Double.infinity
     private var recoveries = 0
     private var playedBefore = false
+    private var reportedRunning = false
     var onLog: ((String) -> Void)?
+    /// 实际播放状态变化时在主队列通知首页，不以保活开关代替运行状态。
+    var onRunningChanged: ((Bool) -> Void)?
+
+    /// 静音播放器已启动且没有被中断时才视为正在保活。
+    var isRunning: Bool {
+        requested && !interrupted && player?.isPlaying == true
+    }
 
     var diagnosticSummary: String {
         "静音保活=\(requested) 播放=\(player?.isPlaying == true) 中断=\(interrupted) 等待前台激活=\(backgroundActivationDenied) 恢复次数=\(recoveries)"
@@ -43,6 +51,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
+        defer { publishRunningState() }
         let wasRequested = requested
         requested = false; interrupted = false; backgroundActivationDenied = false
         timer?.invalidate(); timer = nil
@@ -58,6 +67,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     /// 只恢复已开启的静音播放器，不启动 CarPlay、不触发音乐播放。
     func resumeIfNeeded(reason: String) {
         dispatchPrecondition(condition: .onQueue(.main))
+        defer { publishRunningState() }
         guard requested, !interrupted, player?.isPlaying != true else { return }
         if backgroundActivationDenied {
             guard UIApplication.shared.applicationState == .active else { return }
@@ -100,12 +110,21 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         onLog?("静音音频保活\(message)；\(retry)。")
     }
 
+    /// 只在实际运行状态变化时通知界面，定时检查不会重复启动指示动画。
+    private func publishRunningState() {
+        let running = isRunning
+        guard reportedRunning != running else { return }
+        reportedRunning = running
+        onRunningChanged?(running)
+    }
+
     private func observe(_ name: Notification.Name, handler: @escaping (Notification) -> Void) {
         observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: handler))
     }
 
     #if os(iOS)
     private func interruption(_ note: Notification) {
+        defer { publishRunningState() }
         guard requested, let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         if type == .began {
@@ -126,6 +145,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         DispatchQueue.main.async { [weak self, weak player] in
             guard let self, let player, self.player === player, self.requested else { return }
             self.player?.stop(); self.player = nil
+            self.publishRunningState()
             self.reportFailure("解码失败：\(error?.localizedDescription ?? "未知错误")")
         }
     }

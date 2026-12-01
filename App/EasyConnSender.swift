@@ -339,7 +339,7 @@ final class EasyConnSender {
             } else if command == 0x10010, channel.phase == 1 {
                 _ = try JSONSerialization.jsonObject(with: packet.body)
                 log(EasyConnWire.buttonCapabilityDiagnostic(packet.body))
-                log("按键操作已禁用：仪表报文仅记录和协议应答，不学习、不映射，不监听系统蓝牙媒体键。")
+                log("按键操作已禁用：仪表报文仅记录和协议应答，不学习、不映射；系统媒体命令由独立的[媒体命令监听]记录。")
                 // 使用标准端口和原始 Annex B 载荷；不声明官方 iOS RV 的 phoneOs 字段。
                 let info = try JSONSerialization.data(withJSONObject: ["phoneType": "iPhone", "phoneName": "TDS Car Kit", "packageName": "local.tds.carkit", "supportFunction": 0, "token": 0] as [String: Any])
                 send(EasyConnWire.business(0x10011, info), id: id)

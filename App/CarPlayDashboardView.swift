@@ -10,6 +10,8 @@ final class CarPlayDashboardView: UIView {
     let expand = UIButton(type: .system)
     let pictureInPicture = UIButton(type: .system)
     private let gradient = CAGradientLayer()
+    private let silentKeepAliveDot = UIView()
+    private var silentKeepAliveRunning = false
     override init(frame: CGRect) {
         super.init(frame: frame)
         overrideUserInterfaceStyle = .light
@@ -25,10 +27,24 @@ final class CarPlayDashboardView: UIView {
             stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)])
         let title = UILabel(); title.text = "仪表投屏"; title.font = .systemFont(ofSize: 30, weight: .semibold)
         title.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
+        silentKeepAliveDot.backgroundColor = .systemGreen
+        silentKeepAliveDot.layer.cornerRadius = 5
+        silentKeepAliveDot.isHidden = true
+        silentKeepAliveDot.isAccessibilityElement = true
+        silentKeepAliveDot.accessibilityLabel = "静音保活正在运行"
+        let dotWidth = silentKeepAliveDot.widthAnchor.constraint(equalToConstant: 10)
+        // 隐藏排列子视图时由栈将宽度折叠为零，避免固定宽度与隐藏约束冲突。
+        dotWidth.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([dotWidth,
+            silentKeepAliveDot.heightAnchor.constraint(equalToConstant: 10)])
+        let titleGroup = UIStackView(arrangedSubviews: [title, silentKeepAliveDot])
+        titleGroup.alignment = .center; titleGroup.spacing = 10
+        titleGroup.setContentHuggingPriority(.required, for: .horizontal)
+        title.setContentHuggingPriority(.required, for: .horizontal)
         scan.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
         scan.tintColor = title.textColor; scan.accessibilityLabel = "扫码连接仪表"
         scan.widthAnchor.constraint(equalToConstant: 48).isActive = true; scan.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        let header = UIStackView(arrangedSubviews: [title, UIView(), scan]); header.alignment = .center; stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
+        let header = UIStackView(arrangedSubviews: [titleGroup, UIView(), scan]); header.alignment = .center; stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
         for (button, text) in [(start, "开启CarPlay"), (instrument, "连接仪表")] {
             var style = UIButton.Configuration.filled(); style.title = text; style.cornerStyle = .capsule
             style.baseForegroundColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1); style.baseBackgroundColor = .white.withAlphaComponent(0.87)
@@ -61,6 +77,34 @@ final class CarPlayDashboardView: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() { super.layoutSubviews(); gradient.frame = bounds }
+
+    /// 由静音播放器实际状态驱动标题后的绿色指示灯；停止或中断时隐藏。
+    func setSilentKeepAliveRunning(_ running: Bool) {
+        silentKeepAliveRunning = running
+        silentKeepAliveDot.isHidden = !running
+        updateSilentKeepAliveAnimation()
+    }
+
+    /// 视图重新进入窗口时恢复闪烁，离开窗口时释放动画。
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateSilentKeepAliveAnimation()
+    }
+
+    /// 使用透明度往返动画模拟录音指示灯；减少动态效果开启时保持常亮。
+    private func updateSilentKeepAliveAnimation() {
+        let key = "silentKeepAlivePulse"
+        guard silentKeepAliveRunning, window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            silentKeepAliveDot.layer.removeAnimation(forKey: key)
+            return
+        }
+        guard silentKeepAliveDot.layer.animation(forKey: key) == nil else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1; pulse.toValue = 0.2
+        pulse.duration = 0.65; pulse.autoreverses = true; pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        silentKeepAliveDot.layer.add(pulse, forKey: key)
+    }
 }
 
 final class DashboardTile: UIButton {
