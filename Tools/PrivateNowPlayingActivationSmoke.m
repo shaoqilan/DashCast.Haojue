@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#include <stdio.h>
 #import "PrivateNowPlayingActivation.h"
 
 /// 注入假对象，验证签名边界与清理，不触碰真实媒体路由。
