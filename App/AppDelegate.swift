@@ -45,14 +45,14 @@ final class DashCastTabBarController: UITabBarController {
         let casting = CarPlayNavigationController(rootViewController: receiver)
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
-        let experiment = DashCastExperimentViewController()
-        experiment.tabBarItem = UITabBarItem(title: "试验", image: UIImage(systemName: "flask"), tag: 1)
+        let mediaTest = MediaButtonTestViewController()
+        mediaTest.tabBarItem = UITabBarItem(title: "按键测试", image: UIImage(systemName: "playpause"), tag: 1)
 
         let settings = CarPlayNavigationController(rootViewController: receiver.makeSettingsController())
         settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
 
         // 保留系统标签栏外观与动画，新系统可直接采用 Liquid Glass。
-        setViewControllers([casting, experiment, settings], animated: false)
+        setViewControllers([casting, mediaTest, settings], animated: false)
         selectedIndex = 0
     }
 }

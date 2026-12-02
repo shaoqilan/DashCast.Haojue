@@ -40,6 +40,18 @@ enum PlaybackAudioSessionSmoke {
         precondition(effects.last!! == .init(pictureInPicture: true, microphone: false), "stopping silent keep-alive deactivated PiP")
         try session.release(pip)
         precondition(effects.last! == nil)
+        // 测试独占会话退出时恢复保活/PiP 的混音配置，不能停用仍在使用的音频。
+        let mediaTest = UUID()
+        try session.acquire(keepAlive, owner: .silentKeepAlive)
+        try session.acquire(mediaTest, owner: .mediaCommandTest)
+        precondition(effects.last!! == .init(pictureInPicture: false, microphone: false, exclusiveMediaControl: true))
+        try session.acquire(pip, owner: .pictureInPicture)
+        precondition(effects.last!!.exclusiveMediaControl, "PiP acquisition removed media test exclusivity")
+        try session.release(mediaTest)
+        precondition(effects.last!! == .init(pictureInPicture: true, microphone: false), "media test did not restore remaining mixed audio")
+        try session.release(pip)
+        try session.release(keepAlive)
+        precondition(effects.last! == nil)
         var rejected = true; var activations = 0
         let failing = PlaybackAudioSession(apply: { _ in
             activations += 1

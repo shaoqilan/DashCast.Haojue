@@ -81,6 +81,8 @@ app_sources, widget_sources = source_paths(app), source_paths(widget)
 shared = 'Shared/CarPlayActivityAttributes.swift'
 assert shared in app_sources and shared in widget_sources
 assert 'App/AppDelegate.swift' in app_sources
+assert {'App/MediaButtonTestSession.swift', 'App/MediaButtonTestViewController.swift'} <= app_sources
+assert not {'App/DashCastExperimentViewController.swift', 'App/MediaRemoteCommandProbe.m'}.intersection(app_sources)
 assert {'App/DashCastAutomation.swift', 'App/DashCastAppIntents.swift'} <= app_sources
 assert {'App/InstrumentWeatherService.swift', 'Sources/TDSCarKitCore/InstrumentWeather.swift'} <= app_sources
 assert {'App/InstrumentVideoTranscoder.swift', 'Sources/TDSCarKitCore/InstrumentVideoProfile.swift'} <= app_sources
@@ -94,6 +96,7 @@ assert any(phase.get('dstSubfolderSpec') == '13' and
 info = plistlib.loads((root / 'App/Info.plist').read_bytes())
 widget_info = plistlib.loads((root / 'Activity/Info.plist').read_bytes())
 assert info['NSSupportsLiveActivities'] is True
+assert 'audio' in info['UIBackgroundModes']
 assert 'bluetooth-central' in info['UIBackgroundModes']
 assert widget_info['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
 for config in objects[widget['buildConfigurationList']]['buildConfigurations']:

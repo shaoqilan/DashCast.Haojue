@@ -1,6 +1,5 @@
 import UIKit
 import AVFoundation
-import MediaPlayer
 
 /// 本机 CarPlay 与仪表 H.264 投屏控制台，不提供外部接收或 iPad 发送模式。
 final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
@@ -14,7 +13,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let dashboard = CarPlayDashboardView()
     private let backgroundExperiment = CarPlayBackgroundExperiment()
     private let silentKeepAlive = SilentAudioKeepAlive()
-    private let mediaCommandMonitor = MediaCommandLogMonitor()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
@@ -83,7 +81,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         NotificationCenter.default.addObserver(self, selector: #selector(audioRouteChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(audioInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         log("控制台就绪：本机 CarPlay 和仪表 H.264 视频。")
-        mediaCommandMonitor.start()
         log("完整日志：文件 App → 我的 iPhone → 仪表投屏 → Logs → \(DiagnosticFileLog.shared.fileURL.lastPathComponent)")
     }
     /// 文件由用户放入 Documents/Identity；加载失败只记录日志，返回前台后可重新读取。
@@ -120,18 +117,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         silentKeepAlive.onRunningChanged = { [weak self] running in
             self?.dashboard.setSilentKeepAliveRunning(running)
         }
-        mediaCommandMonitor.context = { [weak self] in
-            guard let self else { return "控制台已释放" }
-            return "CarPlay=\(self.running) 音乐状态=\(self.musicPlayback?.title ?? "未知") \(self.silentKeepAlive.diagnosticSummary)"
-        }
-        silentKeepAlive.onLog = { [weak self] message in
+        silentKeepAlive.onLog = { message in
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
-            self?.mediaCommandMonitor.recordContext(reason: "静音播放器状态更新")
         }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
             self.musicPlayback = state
-            self.mediaCommandMonitor.recordContext(reason: "CarPlay 音乐状态更新")
             self.refreshButtons()
         }
         receiver.onVehicleUIRequested = { [weak self] in self?.leaveFullscreen() }
@@ -720,76 +711,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         PlaybackAudioSession.inspectionQueue.async {
             let session = AVAudioSession.sharedInstance()
             RuntimeDiagnostics.shared.record("\(event) uptime=\(ProcessInfo.processInfo.systemUptime) 输出=\(session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")) category=\(session.category.rawValue) mode=\(session.mode.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
-        }
-    }
-}
-
-/// 记录系统交给本应用的媒体命令，不建立播放器或执行播放操作。
-private final class MediaCommandLogMonitor {
-    private var registrations: [(command: MPRemoteCommand, token: Any, wasEnabled: Bool)] = []
-    private var receivedCommands = 0
-    /// 由控制台提供静音播放和 CarPlay 状态，只在主队列读取。
-    var context: (() -> String)?
-
-    /// 注册一次媒体命令处理器；注册成功不代表本应用获得系统媒体事件路由。
-    func start() {
-        guard registrations.isEmpty else { return }
-        let center = MPRemoteCommandCenter.shared()
-        let commands: [(MPRemoteCommand, String)] = [
-            (center.playCommand, "播放"), (center.pauseCommand, "暂停"),
-            (center.stopCommand, "停止"), (center.togglePlayPauseCommand, "播放/暂停"),
-            (center.nextTrackCommand, "下一首"), (center.previousTrackCommand, "上一首"),
-            (center.seekForwardCommand, "快进"), (center.seekBackwardCommand, "快退"),
-            (center.skipForwardCommand, "向前跳转"), (center.skipBackwardCommand, "向后跳转"),
-            (center.changePlaybackPositionCommand, "调整播放进度"),
-            (center.changePlaybackRateCommand, "调整播放速度")
-        ]
-        for (command, name) in commands {
-            let wasEnabled = command.isEnabled
-            let token = command.addTarget { [weak self] event in
-                var detail = ""
-                if let seek = event as? MPSeekCommandEvent {
-                    detail = " 阶段=\(seek.type == .beginSeeking ? "开始" : "结束")"
-                } else if let skip = event as? MPSkipIntervalCommandEvent {
-                    detail = " 间隔=\(skip.interval)秒"
-                } else if let position = event as? MPChangePlaybackPositionCommandEvent {
-                    detail = " 目标进度=\(position.positionTime)秒"
-                } else if let rate = event as? MPChangePlaybackRateCommandEvent {
-                    detail = " 速度=\(rate.playbackRate)"
-                }
-                DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 收到：\(name)\(detail) 系统时间戳=\(event.timestamp)；仅记录，未执行。")
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.receivedCommands += 1
-                    self.recordContext(reason: "收到\(name)后采样")
-                }
-                return .commandFailed
-            }
-            registrations.append((command, token, wasEnabled))
-            command.isEnabled = true
-        }
-        DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 已注册；仅接收系统路由至本应用的命令，不代表可监听其他音乐 App 或所有物理按键；未执行的命令返回失败。")
-        recordContext(reason: "混音静音与媒体命令实验就绪")
-    }
-
-    /// 记录采样时的混音与播放器状态，不据此断言本应用已成为当前播放目标。
-    func recordContext(reason: String) {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard !registrations.isEmpty else { return }
-        let count = receivedCommands
-        let state = UIApplication.shared.applicationState.rawValue
-        let detail = context?() ?? "未提供播放器状态"
-        PlaybackAudioSession.inspectionQueue.async {
-            let session = AVAudioSession.sharedInstance()
-            let outputs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
-            DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 实验状态：\(reason) 累计收到=\(count) app=\(state) category=\(session.category.rawValue) mode=\(session.mode.rawValue) 混音=\(session.categoryOptions.contains(.mixWithOthers)) 其他音频提示=\(session.isOtherAudioPlaying) 输出=\(outputs) \(detail)；此采样不代表媒体命令路由归属。")
-        }
-    }
-
-    deinit {
-        for registration in registrations {
-            registration.command.removeTarget(registration.token)
-            registration.command.isEnabled = registration.wasEnabled
         }
     }
 }

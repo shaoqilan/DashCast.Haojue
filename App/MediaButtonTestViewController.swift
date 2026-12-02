@@ -1,14 +1,12 @@
 import UIKit
 
-/// 展示私有 MediaRemote 接收测试，保留最近的原始命令记录。
-final class DashCastExperimentViewController: UIViewController {
-    private let probe = MediaRemoteCommandProbe()
+/// 显示媒体按键测试状态和最近的真实事件，不生成模拟按键。
+final class MediaButtonTestViewController: UIViewController {
+    private let session = MediaButtonTestSession()
     private let status = UILabel()
     private let countLabel = UILabel()
     private let toggle = UIButton(type: .system)
     private let output = UITextView()
-    private let mode = UISegmentedControl(items: ["仅注册回调", "声明支持命令"])
-    private var requested = false
     private var count = 0
     private var entries: [String] = []
     private let clock: DateFormatter = {
@@ -21,33 +19,27 @@ final class DashCastExperimentViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-        let header = DashCastPageHeader(title: "试验")
-        let title = UILabel()
-        title.text = "媒体按键接收"
-        title.font = .preferredFont(forTextStyle: .headline)
+        let header = DashCastPageHeader(title: "按键测试")
         let hint = UILabel()
-        hint.text = "选择模式后开启，操作仪表或耳机按键。声明模式会临时声明支持播放、暂停和上下曲，停止后恢复。两种模式均不设置 Now Playing；注册成功不代表可以全局监听。"
+        hint.text = "开启后播放静音并设置 Now Playing，可能暂停其他音乐。操作手把、耳机或控制中心，查看收到的媒体命令和音量变化。仅接收系统分发给本 App 的事件；音量达到边界时可能无变化记录。"
         hint.font = .preferredFont(forTextStyle: .footnote)
         hint.textColor = .secondaryLabel
         hint.numberOfLines = 0
         status.text = "测试未开启"
         status.font = .preferredFont(forTextStyle: .subheadline)
         status.numberOfLines = 0
-        status.accessibilityIdentifier = "mediaRemoteProbeStatus"
-        countLabel.text = "已收到 0 条命令"
+        status.accessibilityIdentifier = "mediaButtonTestStatus"
         countLabel.font = .preferredFont(forTextStyle: .footnote)
         toggle.configuration = .filled()
         toggle.setTitle("开启测试", for: .normal)
-        toggle.addTarget(self, action: #selector(toggleProbe), for: .touchUpInside)
+        toggle.addTarget(self, action: #selector(toggleTest), for: .touchUpInside)
         let clear = UIButton(type: .system)
         clear.setTitle("清空记录", for: .normal)
         clear.addTarget(self, action: #selector(clearEntries), for: .touchUpInside)
         let buttons = UIStackView(arrangedSubviews: [toggle, clear])
         buttons.spacing = 16
         buttons.distribution = .fillEqually
-        mode.selectedSegmentIndex = 1
-        mode.accessibilityLabel = "媒体命令接收测试模式"
-        let content = UIStackView(arrangedSubviews: [title, hint, mode, status, countLabel, buttons])
+        let content = UIStackView(arrangedSubviews: [hint, status, countLabel, buttons])
         content.axis = .vertical
         content.spacing = 14
         output.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -55,8 +47,8 @@ final class DashCastExperimentViewController: UIViewController {
         output.backgroundColor = .secondarySystemGroupedBackground
         output.layer.cornerRadius = 16
         output.textContainerInset = UIEdgeInsets(top: 14, left: 10, bottom: 14, right: 10)
-        output.text = "收到的命令将在这里显示。"
-        output.accessibilityIdentifier = "mediaRemoteProbeCommands"
+        output.accessibilityIdentifier = "mediaButtonTestEvents"
+        clearEntries()
         for child in [header, content, output] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
@@ -73,42 +65,36 @@ final class DashCastExperimentViewController: UIViewController {
             output.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             output.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
         ])
-        probe.onState = { [weak self] state, running in
+        session.onState = { [weak self] state in
             guard let self else { return }
             self.status.text = state
-            self.requested = running || state == "正在加载接收接口…"
-            self.mode.isEnabled = !self.requested
-            self.toggle.setTitle(self.requested ? "停止测试" : "开启测试", for: .normal)
-            RuntimeDiagnostics.shared.record("[媒体命令私有接口测试] " + state)
+            self.toggle.setTitle(self.session.needsStop ? "停止测试" : "开启测试", for: .normal)
         }
-        probe.onCommand = { [weak self] command, options, receivedAt in
-            self?.record(command: command, options: options, receivedAt: receivedAt)
+        session.onEvent = { [weak self] name, detail, receivedAt in
+            self?.record(name: name, detail: detail, receivedAt: receivedAt)
         }
     }
 
-    /// 只响应手动操作，测试状态不跨 App 启动保存。
-    @objc private func toggleProbe() {
-        if requested { probe.stop() }
-        else { probe.start(withSupportedCommands: mode.selectedSegmentIndex == 1) }
+    /// 切换标签页保留测试，重启 App 后默认关闭。
+    @objc private func toggleTest() {
+        if session.needsStop { session.stop() }
+        else { session.start() }
     }
 
     @objc private func clearEntries() {
         entries.removeAll()
         count = 0
-        countLabel.text = "已收到 0 条命令"
-        output.text = "收到的命令将在这里显示。"
+        countLabel.text = "已收到 0 条事件"
+        output.text = "收到的按键和音量变化将在这里显示。"
     }
 
-    /// 命令名采用 WebKit 的枚举顺序，未知编号仍显示原始值。
-    private func record(command: UInt32, options: String, receivedAt: Date) {
-        let names = ["播放", "暂停", "播放/暂停", "停止", "下一曲", "上一曲", "切换随机播放", "切换循环播放", "开始快进", "结束快进", "开始快退", "结束快退", "后退 15 秒", "前进 15 秒", "后退 30 秒", "前进 30 秒", "切换录制", "向前跳转", "向后跳转", "改变播放速度", "评分", "喜欢", "不喜欢", "书签", "跳到播放位置", "改变循环模式", "改变随机模式", "启用语言选项", "禁用语言选项"]
-        let name = Int(command) < names.count ? names[Int(command)] : "未知命令"
+    private func record(name: String, detail: String, receivedAt: Date) {
         count += 1
-        entries.insert("\(clock.string(from: receivedAt))  \(name)\n命令：\(command)（\(String(format: "0x%08X", command))）\n参数：\(options)", at: 0)
+        entries.insert("\(clock.string(from: receivedAt))  \(name)\n\(detail)", at: 0)
         if entries.count > 100 { entries.removeLast(entries.count - 100) }
-        countLabel.text = "已收到 \(count) 条命令 · 显示最近 100 条"
+        countLabel.text = "已收到 \(count) 条事件 · 显示最近 \(entries.count) 条"
         output.text = entries.joined(separator: "\n\n")
         output.setContentOffset(.zero, animated: false)
-        RuntimeDiagnostics.shared.record("[媒体命令私有接口测试] 收到编号=\(command) 名称=\(name)；仅记录，未执行。")
+        RuntimeDiagnostics.shared.record("[媒体按键测试] \(name) \(detail)")
     }
 }
