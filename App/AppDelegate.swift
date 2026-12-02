@@ -47,6 +47,9 @@ final class DashCastTabBarController: UITabBarController {
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
         let mediaTest = MediaButtonTestViewController()
+        mediaTest.onShortcutRequest = { [weak receiver] shortcut in
+            return receiver?.requestCarPlayShortcut(shortcut) ?? false
+        }
         // 实验入口名称与图标固定，后续测试仅替换页面内容。
         mediaTest.tabBarItem = UITabBarItem(title: "实验", image: UIImage(systemName: "flask"), tag: 1)
 

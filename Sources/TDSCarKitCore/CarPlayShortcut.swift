@@ -51,6 +51,16 @@ public enum CarPlayShortcut: Int, CaseIterable {
         }
     }
 
+    /// 实验页将系统实际分发的媒体按键映射为旋钮操作；其他命令不参与映射。
+    public static func mediaButtonMapping(for action: String) -> CarPlayShortcut? {
+        switch action {
+        case "previous": return .previousItem
+        case "next": return .nextItem
+        case "play", "pause", "toggle": return .select
+        default: return nil
+        }
+    }
+
     public static let knobUUID = "2a2a2a2b"
     public static let mediaUUID = "2a2a2a2c"
 

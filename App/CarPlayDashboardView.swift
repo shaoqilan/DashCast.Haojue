@@ -9,6 +9,7 @@ final class CarPlayDashboardView: UIView {
     let pictureInPicture = UIButton(type: .system)
     var onShortcut: ((CarPlayShortcut) -> Void)?
     private var shortcutButtons: [UIButton] = []
+    private var shortcutLabels: [UILabel] = []
     private var instrumentConnected: Bool?
     private let silentKeepAliveWaveform = SilentKeepAliveWaveformView()
 
@@ -68,11 +69,12 @@ final class CarPlayDashboardView: UIView {
         stack.addArrangedSubview(actions)
         let shortcutHeading = UILabel()
         shortcutHeading.text = "快捷操作"
-        shortcutHeading.font = .systemFont(ofSize: 20, weight: .semibold)
+        shortcutHeading.font = .systemFont(ofSize: 17, weight: .medium)
         shortcutHeading.textColor = .label
         shortcutHeading.accessibilityTraits.insert(.header)
-        stack.setCustomSpacing(28, after: actions)
+        stack.setCustomSpacing(20, after: actions)
         stack.addArrangedSubview(shortcutHeading)
+        stack.setCustomSpacing(12, after: shortcutHeading)
         stack.addArrangedSubview(makeShortcutPanel())
 
         // 保留画中画实现，入口继续隐藏；全屏按钮不再叠在预览上。
@@ -94,36 +96,19 @@ final class CarPlayDashboardView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 三行三列的中性玻璃操作区；图标与文字统一颜色，不增加焦点副标题。
+    /// 拨号盘式三行三列布局，圆内只显示图标，名称独立排列在圆下方。
     private func makeShortcutPanel() -> UIView {
-        let panel = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialLight))
-        panel.layer.cornerRadius = 24
-        panel.clipsToBounds = true
-        panel.layer.borderColor = UIColor.white.withAlphaComponent(0.7).cgColor
-        panel.layer.borderWidth = 0.5
         let rows = UIStackView()
         rows.axis = .vertical
-        rows.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView.addSubview(rows)
-        NSLayoutConstraint.activate([
-            rows.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 8),
-            rows.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor, constant: -8),
-            rows.topAnchor.constraint(equalTo: panel.contentView.topAnchor, constant: 8),
-            rows.bottomAnchor.constraint(equalTo: panel.contentView.bottomAnchor, constant: -8)
-        ])
+        rows.spacing = 20
         for rowIndex in 0..<3 {
-            if rowIndex > 0 {
-                let separator = UIView()
-                separator.backgroundColor = UIColor.separator.withAlphaComponent(0.3)
-                separator.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-                rows.addArrangedSubview(separator)
-            }
             let row = UIStackView()
             row.distribution = .fillEqually
-            row.spacing = 6
+            row.alignment = .top
+            row.spacing = 8
             for shortcut in CarPlayShortcut.allCases.dropFirst(rowIndex * 3).prefix(3) {
                 let button = UIButton(type: .system)
-                // 与主操作使用同一原生玻璃交互，按压与松开反馈交给系统处理。
+                // 固定宽高，避免系统根据文字或列宽将圆形玻璃按钮拉伸。
                 var style: UIButton.Configuration
                 if #available(iOS 26.0, macCatalyst 26.0, *) {
                     style = .glass()
@@ -131,18 +116,11 @@ final class CarPlayDashboardView: UIView {
                     style = .filled()
                     style.baseBackgroundColor = .white.withAlphaComponent(0.87)
                 }
-                style.cornerStyle = .large
-                style.title = shortcut.title
+                style.cornerStyle = .capsule
                 style.image = UIImage(systemName: shortcut.symbolName)
-                style.imagePlacement = .top; style.imagePadding = 8
-                style.baseForegroundColor = .label
-                style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
-                style.contentInsets = .init(top: 12, leading: 2, bottom: 12, trailing: 2)
-                style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                    var result = attributes
-                    result.font = .systemFont(ofSize: 14, weight: .regular)
-                    return result
-                }
+                style.baseForegroundColor = .tertiaryLabel
+                style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+                style.contentInsets = .zero
                 button.configuration = style
                 button.accessibilityLabel = shortcut.title
                 button.isEnabled = false
@@ -150,20 +128,41 @@ final class CarPlayDashboardView: UIView {
                     guard let button, button.isEnabled else { return }
                     self?.onShortcut?(shortcut)
                 }, for: .touchUpInside)
-                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 82).isActive = true
-                row.addArrangedSubview(button)
+                NSLayoutConstraint.activate([
+                    button.widthAnchor.constraint(equalToConstant: 48),
+                    button.heightAnchor.constraint(equalToConstant: 48)
+                ])
+                let label = UILabel()
+                label.text = shortcut.title
+                label.font = .systemFont(ofSize: 12, weight: .regular)
+                label.textColor = .tertiaryLabel
+                label.textAlignment = .center
+                label.numberOfLines = 1
+                label.adjustsFontSizeToFitWidth = true
+                label.minimumScaleFactor = 0.85
+                label.isAccessibilityElement = false
+                label.heightAnchor.constraint(equalToConstant: 16).isActive = true
+                let cell = UIStackView(arrangedSubviews: [button, label])
+                cell.axis = .vertical
+                cell.alignment = .center
+                cell.spacing = 6
+                row.addArrangedSubview(cell)
+                // 文字限制在所属列内，较窄屏幕仅缩小文字，不拉伸圆形按钮。
+                label.widthAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
                 shortcutButtons.append(button)
+                shortcutLabels.append(label)
             }
             rows.addArrangedSubview(row)
         }
-        return panel
+        return rows
     }
 
-    /// 启动但控制通道尚未就绪时也禁用；停止或断线立即恢复禁用外观。
+    /// 启动但通道未就绪时也禁用，同时将圆内图标和圆下名称置灰。
     func setShortcutsEnabled(_ enabled: Bool) {
-        for button in shortcutButtons {
+        for (button, label) in zip(shortcutButtons, shortcutLabels) {
             button.isEnabled = enabled
             button.configuration?.baseForegroundColor = enabled ? .label : .tertiaryLabel
+            label.textColor = enabled ? .label : .tertiaryLabel
         }
     }
 

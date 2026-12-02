@@ -100,8 +100,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func wireControls() {
         dashboard.onShortcut = { [weak self] shortcut in
-            guard let self, self.running, self.displayedVideo, self.shortcutChannelReady else { return }
-            self.receiver.performShortcut(shortcut)
+            _ = self?.requestCarPlayShortcut(shortcut)
         }
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
         dashboard.instrument.addTarget(self, action: #selector(toggleInstrument), for: .touchUpInside)
@@ -109,6 +108,14 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         dashboard.expand.addTarget(self, action: #selector(showFullscreen), for: .touchUpInside)
         dashboard.pictureInPicture.addTarget(self, action: #selector(togglePictureInPicture), for: .touchUpInside)
     }
+    /// 首页与实验页共用就绪校验；未启动、未出画面或通道断开时拒绝提交。
+    @discardableResult
+    func requestCarPlayShortcut(_ shortcut: CarPlayShortcut) -> Bool {
+        guard running, displayedVideo, shortcutChannelReady else { return false }
+        receiver.performShortcut(shortcut)
+        return true
+    }
+
     private func wireSessions() {
         receiver.onShortcutAvailabilityChanged = { [weak self] ready in
             guard let self else { return }

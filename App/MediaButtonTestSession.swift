@@ -1,7 +1,7 @@
 import AVFoundation
 import MediaPlayer
 
-/// 用静音播放器取得媒体会话，记录系统实际分发到本应用的命令和音量变化。
+/// 用静音播放器取得媒体会话，记录系统命令，并按实验开关映射 CarPlay 操作。
 final class MediaButtonTestSession: NSObject, AVAudioPlayerDelegate {
     private let token = UUID()
     private var player: AVAudioPlayer?
@@ -17,6 +17,10 @@ final class MediaButtonTestSession: NSObject, AVAudioPlayerDelegate {
     private(set) var isRunning = false
     var onState: ((String) -> Void)?
     var onEvent: ((String, String, Date) -> Void)?
+    /// 只在测试运行且系统实际分发命令时映射，不自动开启 CarPlay。
+    var mapsButtonsToCarPlay = true
+    /// 返回值只表示首页已受理并提交发送，不代表手机已执行操作。
+    var onShortcutRequest: ((CarPlayShortcut) -> Bool)?
 
     /// 仅由页面手动启动；失败时撤销本轮注册和音频所有权。
     func start() {
@@ -115,15 +119,24 @@ final class MediaButtonTestSession: NSObject, AVAudioPlayerDelegate {
                 let detail = Self.describe(event)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.isRunning, self.generation == round else { return }
-                    self.onEvent?(name, "\(action) · \(detail)", receivedAt)
-                    self.handle(action)
+                    let mapping = self.mapCommand(action)
+                    let suffix = mapping.map { " · " + $0 } ?? ""
+                    self.onEvent?(name, "\(action) · \(detail)\(suffix)", receivedAt)
+                    if mapping == nil { self.handle(action) }
                 }
-                // 测试消费命令，操作目标仅为本页静音播放器。
+                // 测试消费命令；开启映射时交给 CarPlay，其他命令操作本页静音播放器。
                 return .success
             }
             registrations.append((command, target, enabled))
             command.isEnabled = true
         }
+    }
+
+    /// 映射操作不切换静音播放，避免播放键触发确认后丢失媒体按键接收。
+    private func mapCommand(_ action: String) -> String? {
+        guard mapsButtonsToCarPlay, let shortcut = CarPlayShortcut.mediaButtonMapping(for: action) else { return nil }
+        let submitted = onShortcutRequest?(shortcut) == true
+        return "映射 → \(shortcut.title) · " + (submitted ? "已提交 CarPlay 操作" : "CarPlay 未就绪，未发送")
     }
 
     private func handle(_ action: String) {
