@@ -56,20 +56,3 @@ final class DashCastTabBarController: UITabBarController {
         selectedIndex = 0
     }
 }
-
-/// 试验页暂时只展示标题，正文留空。
-final class DashCastExperimentViewController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
-        let header = DashCastPageHeader(title: "试验")
-        header.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(header)
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
-            header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
-            header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20)
-        ])
-    }
-}
