@@ -6,7 +6,7 @@ import AVKit
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, experiments, about
+        case network, instrument, automatic, carPlay, background, about
         var title: String {
             switch self {
             case .network: return "网络设置"
@@ -14,7 +14,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
             case .background: return "后台保活"
-            case .experiments: return "仪表画质实验"
             case .about: return "关于"
             }
         }
@@ -24,7 +23,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         let textValues: [String]
         let switches: [Bool]
         let drivingSide: Int
-        let videoExperiment: InstrumentVideoExperiment
     }
     private var savedFormState: FormState?
     private let saveButton = UIButton(type: .system)
@@ -49,7 +47,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
     private let diagnosticLogging = UISwitch()
-    private let videoDither = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -100,7 +97,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         ssid.returnKeyType = .next; password.returnKeyType = .next
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
         password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
-        videoDither.accessibilityLabel = "轻微抖动（改善渐变色阶）"
         diagnosticLogging.accessibilityLabel = "诊断日志"
         diagnosticLogging.onTintColor = .systemBlue
         diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
@@ -120,7 +116,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         for field in [ssid, password, host, channel, carPlayPort] {
             field.addTarget(self, action: #selector(formEdited), for: .editingChanged)
         }
-        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay, videoDither] {
+        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay] {
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(formEdited), for: .valueChanged)
         }
@@ -161,13 +157,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
 
     /// 使用原始输入值比较编辑状态，输入暂时不合法时仍显示保存入口并由保存操作校验。
     private func currentFormState() -> FormState {
-        var experiment = draft.videoExperiment
-        experiment.dither = videoDither.isOn
         return FormState(
             textValues: [ssid, password, host, channel, carPlayPort].map { $0.text ?? "" },
             switches: [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay].map { $0.isOn },
-            drivingSide: drivingSide.selectedSegmentIndex,
-            videoExperiment: experiment)
+            drivingSide: drivingSide.selectedSegmentIndex)
     }
 
     /// 有未保存改动时突出保存图标；保存或恢复原值后使用无强调色的禁用状态。
@@ -195,7 +188,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         ssid.text = draft.ssid; password.text = draft.password; host.text = draft.host
         channel.text = String(draft.wifiChannel); carPlayPort.text = String(draft.carPlayPort)
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
-        videoDither.isOn = draft.videoExperiment.dither
         background.isOn = draft.keepBackground
         liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         residentSilentAudio.isOn = draft.silentAudioKeepAlive && draft.residentSilentAudioKeepAlive
@@ -229,7 +221,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .automatic: return 3
         case .carPlay: return 5
         case .background: return visibleBackgroundRows.count
-        case .experiments: return 5
         case .about: return 2
         }
     }
@@ -244,13 +235,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         }
         return UITableView.automaticDimension
     }
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard purpose == .settings, section == Section.experiments.rawValue else { return nil }
-        return "修改后点击保存，重新连接仪表后生效。每次只调整一项，用同一画面对比。自动矩阵配合指定范围时使用 BT.709；指定矩阵配合自动范围时使用视频范围。6 Mbps 可能超出仪表承受能力；轻微抖动可能增加颗粒感。"
-    }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .instrument && indexPath.row == 1) || (section == .carPlay && [0,1].contains(indexPath.row)) || section == .about || section == .experiments)
+        let detail = purpose == .settings && ((section == .instrument && indexPath.row == 1) || (section == .carPlay && [0,1].contains(indexPath.row)) || section == .about)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if purpose == .settings && section == .instrument && indexPath.row == 1 {
@@ -296,20 +283,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             let row = visibleBackgroundRows[indexPath.row]
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活", "静音音频保活常驻"][row]
             cell.accessoryView = [background, liveActivity, silentAudio, residentSilentAudio][row]
-        } else if section == .experiments {
-            cell.textLabel?.text = ["输出码率", "色彩转换", "亮度范围", "轻微抖动", "恢复默认画质配置"][indexPath.row]
-            switch indexPath.row {
-            case 0: cell.detailTextLabel?.text = draft.videoExperiment.bitrate.title
-            case 1: cell.detailTextLabel?.text = draft.videoExperiment.matrix.title
-            case 2: cell.detailTextLabel?.text = draft.videoExperiment.range.title
-            case 3: cell.accessoryView = videoDither
-            default: cell.textLabel?.textColor = .systemBlue
-            }
-            if indexPath.row != 3 {
-                cell.selectionStyle = .default
-                if indexPath.row < 3 { cell.accessoryType = .disclosureIndicator }
-            }
-            cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
         } else {
@@ -322,11 +295,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 2 { save() }; return }
-        if indexPath.section == Section.experiments.rawValue {
-            chooseVideoExperiment(row: indexPath.row)
-            return
-        }
-
     }
     /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
     @objc private func showAudioOutputPicker() {
@@ -338,50 +306,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         } else {
             RuntimeDiagnostics.shared.record("系统音频路由按钮未就绪，请点击当前实际输出右侧的系统选择按钮。")
         }
-    }
-    /// 实验选项只修改当前表单，完成时保存；恢复默认不重置网络或保活设置。
-    private func chooseVideoExperiment(row: Int) {
-        if row == 4 {
-            draft.videoExperiment = .defaults; videoDither.isOn = false
-            refreshVideoExperimentValues()
-            return
-        }
-        guard row < 3 else { return }
-        let title = ["输出码率", "色彩转换", "亮度范围"][row]
-        let alert = UIAlertController(title: title, message: "保存后重新连接仪表生效", preferredStyle: .actionSheet)
-        func add(_ title: String, change: @escaping (inout InstrumentVideoExperiment) -> Void) {
-            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
-                guard let self else { return }
-                // 等选择弹层退出后再更新表单，避免与系统关闭动画同时修改布局。
-                self.dismiss(animated: true) { [weak self] in
-                    guard let self else { return }
-                    change(&self.draft.videoExperiment)
-                    self.refreshVideoExperimentValues()
-                }
-            })
-        }
-        switch row {
-        case 0: for value in InstrumentVideoExperiment.Bitrate.allCases { add(value.title) { $0.bitrate = value } }
-        case 1: for value in InstrumentVideoExperiment.Matrix.allCases { add(value.title) { $0.matrix = value } }
-        default: for value in InstrumentVideoExperiment.Range.allCases { add(value.title) { $0.range = value } }
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = alert.popoverPresentationController {
-            // 表格在弹层生命周期内保持不变，不能把临时单元格作为锚点。
-            popover.sourceView = tableView
-            popover.sourceRect = tableView.rectForRow(at: IndexPath(row: row, section: Section.experiments.rawValue))
-        }
-        present(alert, animated: true)
-    }
-
-    /// 原位更新实验值，保留单元格、滚动位置及系统弹层的视图关系。
-    private func refreshVideoExperimentValues() {
-        let titles = [draft.videoExperiment.bitrate.title, draft.videoExperiment.matrix.title, draft.videoExperiment.range.title]
-        for (row, title) in titles.enumerated() {
-            let indexPath = IndexPath(row: row, section: Section.experiments.rawValue)
-            tableView.cellForRow(at: indexPath)?.detailTextLabel?.text = title
-        }
-        updateSaveButton()
     }
     private func currentAudioOutput() -> String {
         return audioOutputTitle
@@ -461,7 +385,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.autoStopCarPlayOnDisconnect = autoStop.isOn
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
-        value.videoExperiment.dither = videoDither.isOn
         return value
     }
     @objc private func save() {

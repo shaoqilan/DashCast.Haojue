@@ -130,24 +130,6 @@ enum EasyConnSmoke {
             precondition(result.keyframe, "Changing output size must emit an IDR")
             try decodeTransportedFrame(EasyConnSender.annexB(result.sample, keyframe: true), expectedWidth: width, expectedHeight: height, checkCenter: true)
         }
-        for matrix in [InstrumentVideoExperiment.Matrix.bt709, .bt601] {
-            for range in [InstrumentVideoExperiment.Range.video, .full] {
-                let experiment = InstrumentVideoExperiment(bitrate: .low, matrix: matrix, range: range, dither: true)
-                try transcode.configure(size: .haojueInstrument, experiment: experiment)
-                let result = try transcode.process(sample, keyframe: true, forceOutput: true)!
-                let format = CMSampleBufferGetFormatDescription(result.sample)!
-                let expectedMatrix = matrix == .bt601 ? kCVImageBufferYCbCrMatrix_ITU_R_601_4 : kCVImageBufferYCbCrMatrix_ITU_R_709_2
-                let declaredMatrix = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String
-                precondition(declaredMatrix == (expectedMatrix as String))
-                let isFull = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_FullRangeVideo) as? Bool ?? false
-                precondition(isFull == (range == .full), "Encoder range differs from actual pixel conversion")
-                try decodeTransportedFrame(EasyConnSender.annexB(result.sample, keyframe: result.keyframe), expectedWidth: 800, expectedHeight: 384, checkCenter: true)
-            }
-        }
-        try transcode.configure(size: .haojueInstrument, experiment: .defaults)
-        precondition(transcode.experiment == .defaults)
-        transcode.reset()
-        print("PASS: BT.601/BT.709 and video/full NV12 encode with matching color declarations, dithering and default restore")
         print("PASS: dynamic 1024x600 -> 1280x720 -> 800x384 Baseline output recreates encoder and decodes")
         print("PASS: real decode/resize/Baseline encode to 800x384, output frame limit and encoded rate budget")
         print("PASS: VideoToolbox compressed H264 sample converted to Annex B with SPS/PPS")

@@ -31,7 +31,6 @@ struct InstrumentSettings: Equatable {
     static let weatherCacheOptions = [5, 10, 30, 60]
     var weatherCacheMinutes: Int = 30
     var carPlayPort: UInt16 = 7000
-    var videoExperiment: InstrumentVideoExperiment = .defaults
     var passwordIsKnown: Bool
 
     static func load() throws -> InstrumentSettings {
@@ -42,6 +41,7 @@ struct InstrumentSettings: Equatable {
     }
     static func preferences() -> InstrumentSettings {
         let defaults = UserDefaults.standard
+        InstrumentVideoProfile.removeLegacyExperimentPreferences(from: defaults)
         defaults.removeObject(forKey: "mediaButtonTest")
         defaults.removeObject(forKey: "instrumentButtonBindings")
         defaults.removeObject(forKey: "carPlayResolution")
@@ -62,7 +62,6 @@ struct InstrumentSettings: Equatable {
             resolution: lastConnectedResolution ?? .haojueInstrument,
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
             carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
-            videoExperiment: InstrumentVideoExperiment.load(from: defaults),
             passwordIsKnown: false)
     }
     static var empty: InstrumentSettings {
@@ -101,6 +100,7 @@ struct InstrumentSettings: Equatable {
             value.passwordIsKnown = true
         } else { value.passwordIsKnown = false }
         let defaults = UserDefaults.standard
+        InstrumentVideoProfile.removeLegacyExperimentPreferences(from: defaults)
         defaults.set(value.ssid, forKey: "wifiSSID")
         defaults.set(value.host, forKey: "easyConnHost")
         defaults.set(value.keepBackground, forKey: "keepLocalConnectionInBackground")
@@ -117,7 +117,6 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
         defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
-        value.videoExperiment.save(to: defaults)
         return value
     }
     func applying(_ invitation: EasyConnInvitation) -> InstrumentSettings {
