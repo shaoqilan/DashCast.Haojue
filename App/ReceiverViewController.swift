@@ -219,9 +219,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         dashboard.start.configuration?.baseForegroundColor = normalColor
         dashboard.start.configuration?.image = UIImage(systemName: running ? "stop" : "play")
         dashboard.start.isEnabled = running || identity != nil
-        dashboard.instrument.configuration?.title = instrumentState == .connected ? "已连接仪表"
+        let instrumentTitle = instrumentState == .connected ? "已连接仪表"
             : instrumentState == .connecting ? (waitingForWiFi ? "等待 Wi-Fi · 取消" : discoveringInstrument && !tryingDiscoveredEndpoint ? "发现仪表 · 取消" : "连接中 · 取消") : "连接仪表"
-        dashboard.instrument.configuration?.baseForegroundColor = normalColor
+        dashboard.setInstrumentStatusTitle(instrumentTitle, color: normalColor)
         dashboard.setInstrumentConnected(instrumentState == .connected)
         dashboard.instrument.showsMenuAsPrimaryAction = instrumentState == .connected
         if instrumentState == .connected {
@@ -242,7 +242,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         } else {
             dashboard.instrument.menu = nil
             instrumentMenuDeviceName = nil
-            dashboard.instrument.accessibilityLabel = dashboard.instrument.configuration?.title
+            dashboard.instrument.accessibilityLabel = instrumentTitle
         }
         dashboard.scan.isEnabled = instrumentState == .disconnected
         let pipOpen = pictureInPicture.isActive || pictureInPicture.isStarting

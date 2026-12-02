@@ -71,6 +71,7 @@ struct ImmersiveVisualStage: View {
           .scaleEffect(stageHasEntered || reduceMotion ? 1 : 1.10)
           .opacity(stageHasEntered || reduceMotion ? 1 : 0)
           .ignoresSafeArea()
+          .allowsHitTesting(false)
           .accessibilityHidden(true)
         LinearGradient(
           colors: [
@@ -79,6 +80,12 @@ struct ImmersiveVisualStage: View {
           ],
           startPoint: .top, endPoint: .bottom)
           .ignoresSafeArea()
+          .allowsHitTesting(false)
+
+        // 空白区域负责唤出界面；按钮和进度条独立接收触摸。
+        Color.clear
+          .contentShape(Rectangle())
+          .onTapGesture { revealInterface() }
 
         Group {
           if landscape {
@@ -122,7 +129,7 @@ struct ImmersiveVisualStage: View {
         StageChrome(
           visualState: visualState, preset: $preset, isLyricsOnly: $isLyricsOnly, onDismiss: onDismiss,
           onExitStage: onExitStage, differentiateWithoutColor: differentiateWithoutColor,
-          isLandscape: landscape, bottomSafeArea: proxy.safeAreaInsets.bottom,
+          isLandscape: landscape,
           onInteraction: revealInterface,
           onScrubbingChanged: handleScrubbing)
           .offset(
@@ -131,13 +138,8 @@ struct ImmersiveVisualStage: View {
           .opacity(interfaceVisible ? 1 : 0)
           .allowsHitTesting(interfaceVisible)
           .accessibilityHidden(!interfaceVisible)
-          .padding(.leading, landscape ? proxy.safeAreaInsets.leading : 0)
-          .padding(.trailing, landscape ? proxy.safeAreaInsets.trailing : 0)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .ignoresSafeArea(.all)
-      .contentShape(Rectangle())
-      .onTapGesture { revealInterface() }
       .onAppear {
         stageIsLandscape = landscape
         playback.setAudioReactiveAnalysisEnabled(landscape && motionIsAllowed)
@@ -148,7 +150,6 @@ struct ImmersiveVisualStage: View {
         revealInterface()
       }
     }
-    .ignoresSafeArea(.all)
     .preferredColorScheme(.dark)
     .onAppear {
       playback.setAudioReactiveAnalysisEnabled(stageIsLandscape && motionIsAllowed)
@@ -551,7 +552,6 @@ private struct StageChrome: View {
   let onExitStage: () -> Void
   let differentiateWithoutColor: Bool
   let isLandscape: Bool
-  let bottomSafeArea: CGFloat
   let onInteraction: () -> Void
   let onScrubbingChanged: (Bool) -> Void
 
@@ -607,10 +607,8 @@ private struct StageChrome: View {
     }
     .padding(.horizontal, 18)
     .padding(.top, 18)
-    // The visual stage ignores the outer safe area, and some landscape simulator/device
-    // combinations consequently report a zero bottom inset. Keep a physical fallback so
-    // the largest transport button never falls underneath the home-indicator edge.
-    .padding(.bottom, isLandscape ? max(48, bottomSafeArea + 20) : 18)
+    // 控件遵守容器安全区域，只有视觉背景延伸到屏幕边缘。
+    .padding(.bottom, isLandscape ? 20 : 18)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .clipped()
     .foregroundStyle(.white)
@@ -679,7 +677,15 @@ private struct StageChrome: View {
   }
 
   private var playbackControls: some View {
-    HStack(spacing: isLandscape ? 8 : 30) {
+    ViewThatFits(in: .horizontal) {
+      playbackControlRow(spacing: isLandscape ? 8 : 30)
+      playbackControlRow(spacing: 8)
+      playbackControlRow(spacing: 0)
+    }
+  }
+
+  private func playbackControlRow(spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
           playbackButton(
             playback.playbackOrder.icon,
             label: "当前\(playback.playbackOrder.title)，切换播放顺序",

@@ -2,7 +2,7 @@ import UIKit
 import SanshuaiPlayer
 
 /// 以桌面图标和名称展示独立应用模块的入口。
-final class ApplicationsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+final class ApplicationsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     enum Application: Int, CaseIterable {
         case music
 
@@ -14,6 +14,19 @@ final class ApplicationsViewController: UIViewController, UICollectionViewDataSo
     }
 
     private let wallpaper = CAGradientLayer()
+    private let desktopLayout = UICollectionViewFlowLayout()
+    private lazy var desktop = UICollectionView(frame: .zero, collectionViewLayout: desktopLayout)
+    #if DEBUG
+    private var didPresentMusicPreview = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if ProcessInfo.processInfo.arguments.contains("-preview-music"), !didPresentMusicPreview {
+            didPresentMusicPreview = true
+            openMusic()
+        }
+    }
+    #endif
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
@@ -40,20 +53,11 @@ final class ApplicationsViewController: UIViewController, UICollectionViewDataSo
         view.layer.insertSublayer(wallpaper, at: 0)
 
         let header = DashCastPageHeader(title: "应用")
-        let layout = UICollectionViewCompositionalLayout { _, environment in
-            let width = environment.container.effectiveContentSize.width
-            let columns = max(1, min(6, Int((width - 24) / 82)))
-            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1), heightDimension: .estimated(116)))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1), heightDimension: .estimated(116)),
-                repeatingSubitem: item, count: columns)
-            let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 24, trailing: 12)
-            section.interGroupSpacing = 20
-            return section
-        }
-        let desktop = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        // 固定每个图标的列宽，只有一个应用时仍从左上角排起，不允许自动撑满整行。
+        desktopLayout.sectionInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
+        desktopLayout.minimumInteritemSpacing = 8
+        desktopLayout.minimumLineSpacing = 20
+        desktopLayout.estimatedItemSize = .zero
         desktop.backgroundColor = .clear
         desktop.alwaysBounceVertical = true
         desktop.dataSource = self
@@ -84,6 +88,20 @@ final class ApplicationsViewController: UIViewController, UICollectionViewDataSo
         return Application.allCases.count
     }
 
+    /// 根据页面宽度和字体计算网格单元，图标位置不随应用数量变化。
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let available = max(1, collectionView.bounds.width - desktopLayout.sectionInset.left - desktopLayout.sectionInset.right)
+        let spacing = desktopLayout.minimumInteritemSpacing
+        let columns = max(1, min(6, Int((available + spacing) / (82 + spacing))))
+        let width = floor((available - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        let font = UIFont.preferredFont(forTextStyle: .caption1)
+        let title = Application.allCases[indexPath.item].title as NSString
+        let labelHeight = title.boundingRect(with: CGSize(width: max(1, width - 8), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil).height
+        return CGSize(width: width, height: max(116, ceil(84 + labelHeight)))
+    }
+
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ApplicationIconCell.reuseIdentifier, for: indexPath)
         if let iconCell = cell as? ApplicationIconCell {
@@ -97,8 +115,13 @@ final class ApplicationsViewController: UIViewController, UICollectionViewDataSo
         let application = Application.allCases[indexPath.item]
         switch application {
         case .music:
-            present(SanshuaiPlayerModule.makeViewController(), animated: true)
+            openMusic()
         }
+    }
+
+    /// 使用同一入口打开播放器，调试预览与桌面点击不分叉。
+    private func openMusic() {
+        present(SanshuaiPlayerModule.makeViewController(), animated: true)
     }
 }
 
@@ -145,7 +168,7 @@ private final class ApplicationIconCell: UICollectionViewCell {
             name.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 8),
             name.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
             name.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
-            name.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8)
+            name.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -8)
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button

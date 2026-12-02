@@ -167,5 +167,11 @@ for name, digest in upstream['files_lf_sha256'].items():
     # Git 在 Windows 和 macOS 检出时可能转换换行，先统一 LF 再验证源码内容。
     if hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != digest:
         modified.add(name)
-assert modified == {'Playback/UnifiedPlaybackController.swift', 'UI/UniversalAppView.swift'}, modified
+assert modified == {
+    'Playback/UnifiedPlaybackController.swift', 'UI/UniversalAppView.swift',
+    'UI/HomeExperienceView.swift', 'UI/Connection/MusicSourcesView.swift',
+    'UI/Settings/UniversalSettingsView.swift', 'UI/ImmersiveVisualStage.swift',
+    'State/MusicSourceStore.swift', 'Networking/MusicAPIClient.swift',
+}, modified
+assert info['NSAppTransportSecurity']['NSAllowsArbitraryLoads'] is True, 'HTTP music sources are blocked by ATS'
 print('PASS: isolated SanshuaiPlayer Swift module, complete sources, dependency/linkage, host resources, original icon and upstream integrity')

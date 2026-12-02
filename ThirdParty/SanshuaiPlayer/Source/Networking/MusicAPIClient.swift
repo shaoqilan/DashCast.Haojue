@@ -54,7 +54,7 @@ actor MusicAPIClient: MusicCatalogServing {
     )
     let data = try await execute(request)
     let response = try decoder.decode(PlaybackResponse.self, from: data)
-    guard response.url.scheme == "https", response.expiresAt > Date() else {
+    guard MusicServerAddressPolicy.isSupported(response.url), response.expiresAt > Date() else {
       throw APIError.invalidPlaybackURL
     }
     return response.url

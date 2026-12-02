@@ -509,7 +509,7 @@ struct UniversalBrowseView: View {
           TrackCollectionView(tracks: library.tracks)
         }
       case 1:
-        List {
+        MusicThemedList {
           if library.capabilities.contains(.favorites) {
             NavigationLink {
               FavoriteTracksView()
@@ -689,7 +689,7 @@ private struct NewPlaylistSheet: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      MusicThemedForm {
         Section {
           TextField("歌单名称", text: $name)
             .textInputAutocapitalization(.sentences)
@@ -747,7 +747,7 @@ struct UniversalSearchView: View {
       && submittedQuery.localizedCaseInsensitiveCompare(normalizedQuery) == .orderedSame
   }
   var body: some View {
-    List {
+    MusicThemedList {
       if query.isEmpty && !library.searchHistory.isEmpty {
         Section {
           ForEach(library.searchHistory, id: \.self) { value in
@@ -828,7 +828,7 @@ struct UniversalSearchView: View {
 private struct TrackCollectionView: View {
   let tracks: [MusicTrack]
   var body: some View {
-    List {
+    MusicThemedList {
       TrackRows(tracks: tracks)
       PlayerDockScrollFooter()
     }
@@ -1003,7 +1003,7 @@ private struct FavoriteTracksView: View {
           Text("在歌曲列表点按红心，或向左滑动并选择“喜欢”。")
         }
       } else {
-        List {
+        MusicThemedList {
           TrackRows(tracks: library.favoriteTracks)
           PlayerDockScrollFooter()
         }
@@ -1038,7 +1038,7 @@ private struct AlbumDetailView: View {
   var body: some View {
     Group {
       if let detail {
-        List {
+        MusicThemedList {
           Section {
             VStack {
               CoverArtworkView(
@@ -1100,7 +1100,7 @@ private struct ArtistDetailView: View {
   var body: some View {
     Group {
       if let detail {
-        List {
+        MusicThemedList {
           if let bio = detail.artist.biography { Section { Text(bio) } }
           Section("专辑") {
             ForEach(detail.albums) { album in
@@ -1168,7 +1168,7 @@ private struct PlaylistDetailView: View {
   var body: some View {
     Group {
       if let detail {
-        List {
+        MusicThemedList {
           ForEach(Array(detail.tracks.enumerated()), id: \.element.id) { _, track in
             TrackRows(tracks: [track])
           }.onDelete(perform: remove)
@@ -1285,7 +1285,6 @@ struct UnifiedPlayerView: View {
             if explicitlyShowsStage { explicitlyShowsStage = false } else { dismiss() }
           }
         )
-        .ignoresSafeArea(.all)
         .transition(.opacity)
       } else {
         NavigationStack {
@@ -1659,7 +1658,7 @@ private struct LyricLineButton: View {
 private struct UnifiedQueueView: View {
   @Environment(UnifiedPlaybackController.self) private var playback
   var body: some View {
-    List {
+    MusicThemedList {
       ForEach(playback.queue) { track in
         MediaRow(
           artwork: track.artworkURL, title: track.title, subtitle: track.artistName,
@@ -1673,7 +1672,7 @@ private struct UnifiedQueueView: View {
 private struct SourceToolbarModifier: ViewModifier {
   @Environment(MusicSourceStore.self) private var sources
   func body(content: Content) -> some View {
-    content.toolbar {
+    content.musicPageStyle().toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         NavigationLink {
           MusicSourcesView()

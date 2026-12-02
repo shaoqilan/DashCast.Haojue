@@ -62,5 +62,11 @@ final class DashCastTabBarController: UITabBarController {
         // 保留系统标签栏外观与动画，新系统可直接采用 Liquid Glass。
         setViewControllers([casting, applications, mediaTest, settings], animated: false)
         selectedIndex = 0
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-preview-applications") || arguments.contains("-preview-music") {
+            selectedIndex = 1
+        }
+        #endif
     }
 }

@@ -73,6 +73,14 @@ final class UnifiedPlaybackController {
   private let network = NetworkQualityMonitor()
   private let cache: MusicCache
   private let player = AVPlayer()
+  private lazy var nowPlayingSession: MPNowPlayingSession = {
+    let session = MPNowPlayingSession(players: [player])
+    session.automaticallyPublishesNowPlayingInfo = false
+    return session
+  }()
+  private var nowPlayingActivationGeneration = UUID()
+  private var nowPlayingActivationAttempts = 0
+  private var isActivatingNowPlaying = false
   private let hostAudioSessionToken = UUID()
   private var timeObserver: Any?
   private var timeControlObserver: NSKeyValueObservation?
@@ -658,7 +666,18 @@ final class UnifiedPlaybackController {
     }
   }
   private func configureRemoteCommands() {
-    let center = MPRemoteCommandCenter.shared()
+    let center = nowPlayingSession.remoteCommandCenter
+    remoteCommandTargets.append(
+      (
+        center.togglePlayPauseCommand,
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+          Task { @MainActor in
+            guard let self, Self.activeController === self else { return }
+            self.togglePlayback()
+          }
+          return .success
+        }
+      ))
     remoteCommandTargets.append(
       (
         center.playCommand,
@@ -865,6 +884,9 @@ final class UnifiedPlaybackController {
       activeController.stopForPlaybackHandoff()
     }
     Self.activeController = self
+    nowPlayingActivationGeneration = UUID()
+    nowPlayingActivationAttempts = 0
+    isActivatingNowPlaying = false
   }
   private func stopForPlaybackHandoff() {
     shouldResumeAfterAudioInterruption = false
@@ -1291,7 +1313,12 @@ final class UnifiedPlaybackController {
     }
   #endif
   private func updateNowPlaying() {
-    let center = MPNowPlayingInfoCenter.default()
+    // 未开始播放的来源不能清除或覆盖当前播放器发布的信息。
+    guard Self.activeController === self else {
+      broadcastPlaybackStateIfNeeded()
+      return
+    }
+    let center = nowPlayingSession.nowPlayingInfoCenter
     guard let track = currentTrack else {
       center.nowPlayingInfo = nil
       center.playbackState = .stopped
@@ -1313,7 +1340,30 @@ final class UnifiedPlaybackController {
     }
     center.nowPlayingInfo = info
     center.playbackState = isPlaybackRequested ? .playing : .paused
+    activateNowPlayingIfNeeded()
     broadcastPlaybackStateIfNeeded()
+  }
+
+  /// 真实音频起播后请求系统切换媒体会话，避免控制中心继续显示其他已暂停的应用。
+  private func activateNowPlayingIfNeeded() {
+    guard isPlaying, Self.activeController === self, !nowPlayingSession.isActive,
+      nowPlayingSession.canBecomeActive, !isActivatingNowPlaying, nowPlayingActivationAttempts < 2
+    else { return }
+    let generation = nowPlayingActivationGeneration
+    nowPlayingActivationAttempts += 1
+    isActivatingNowPlaying = true
+    nowPlayingSession.becomeActiveIfPossible { [weak self] activated in
+      Task { @MainActor in
+        guard let self, self.nowPlayingActivationGeneration == generation else { return }
+        self.isActivatingNowPlaying = false
+        guard activated else {
+          Self.logger.notice("系统尚未将音乐设为活动 Now Playing 会话")
+          return
+        }
+        guard Self.activeController === self else { return }
+        self.updateNowPlaying()
+      }
+    }
   }
   private func loadNowPlayingArtwork(for track: MusicTrack, requestID: UInt) {
     nowPlayingArtworkTask?.cancel()

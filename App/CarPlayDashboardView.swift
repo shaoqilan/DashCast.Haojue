@@ -11,6 +11,8 @@ final class CarPlayDashboardView: UIView {
     private var shortcutButtons: [UIButton] = []
     private var shortcutLabels: [UILabel] = []
     private var instrumentConnected: Bool?
+    private let instrumentStatusLabel = UILabel()
+    private let instrumentStatusIcon = UIImageView()
     private let silentKeepAliveWaveform = SilentKeepAliveWaveformView()
 
     override init(frame: CGRect) {
@@ -40,6 +42,7 @@ final class CarPlayDashboardView: UIView {
         DashCastPageHeader.configureActionButton(scan, icon: .scan, prominent: false)
         scan.accessibilityLabel = "扫码连接仪表"
         configureCapsule(instrument, title: "连接仪表", symbol: "link", fontSize: 13)
+        configureInstrumentStatusContent()
         instrument.setContentCompressionResistancePriority(.required, for: .horizontal)
         let connections = UIStackView(arrangedSubviews: [instrument, scan])
         connections.alignment = .center; connections.spacing = 10
@@ -192,21 +195,64 @@ final class CarPlayDashboardView: UIView {
         button.heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
 
-    /// 已连接状态在链接图标旁增加常亮蓝点，与标题旁的动态保活波形区分。
+    /// 使用固定的文字和图标区域，避免系统玻璃按钮在状态切换时重排并交叉动画。
+    private func configureInstrumentStatusContent() {
+        var configuration = instrument.configuration
+        configuration?.title = nil
+        configuration?.image = nil
+        instrument.configuration = configuration
+        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        let titles = ["连接仪表", "已连接仪表", "等待 Wi-Fi · 取消", "发现仪表 · 取消", "连接中 · 取消"]
+        let textWidth = ceil(titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
+        instrumentStatusLabel.font = font
+        instrumentStatusLabel.text = "连接仪表"
+        instrumentStatusLabel.textAlignment = .center
+        instrumentStatusLabel.numberOfLines = 1
+        instrumentStatusLabel.isAccessibilityElement = false
+        instrumentStatusIcon.contentMode = .scaleAspectFit
+        let content = UIStackView(arrangedSubviews: [instrumentStatusIcon, instrumentStatusLabel])
+        content.alignment = .center
+        content.spacing = 6
+        content.isUserInteractionEnabled = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        instrument.addSubview(content)
+        NSLayoutConstraint.activate([
+            instrument.widthAnchor.constraint(equalToConstant: textWidth + 32 + 6 + 24),
+            content.centerXAnchor.constraint(equalTo: instrument.centerXAnchor),
+            content.centerYAnchor.constraint(equalTo: instrument.centerYAnchor),
+            instrumentStatusLabel.widthAnchor.constraint(equalToConstant: textWidth),
+            instrumentStatusIcon.widthAnchor.constraint(equalToConstant: 32),
+            instrumentStatusIcon.heightAnchor.constraint(equalToConstant: 18)
+        ])
+        setInstrumentConnected(false)
+    }
+
+    /// 只在状态文字变化时直接更新标签，不触发 UIButton.Configuration 的标题过渡。
+    func setInstrumentStatusTitle(_ title: String, color: UIColor) {
+        guard instrumentStatusLabel.text != title || instrumentStatusLabel.textColor != color else { return }
+        UIView.performWithoutAnimation {
+            instrumentStatusLabel.layer.removeAllAnimations()
+            instrumentStatusLabel.text = title
+            instrumentStatusLabel.textColor = color
+            instrument.layoutIfNeeded()
+        }
+    }
+
+    /// 已连接状态在固定尺寸的链接图标旁增加蓝点，不改变图标区域的宽度。
     func setInstrumentConnected(_ connected: Bool) {
         guard instrumentConnected != connected else { return }
         instrumentConnected = connected
-        guard connected else {
-            instrument.configuration?.image = UIImage(systemName: "link")
-            return
-        }
         let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 18)).image { context in
             UIImage(systemName: "link")?.withTintColor(.label, renderingMode: .alwaysOriginal)
                 .draw(in: CGRect(x: 0, y: 1, width: 18, height: 16))
-            context.cgContext.setFillColor(UIColor.systemBlue.cgColor)
-            context.cgContext.fillEllipse(in: CGRect(x: 24, y: 5, width: 8, height: 8))
+            if connected {
+                context.cgContext.setFillColor(UIColor.systemBlue.cgColor)
+                context.cgContext.fillEllipse(in: CGRect(x: 24, y: 5, width: 8, height: 8))
+            }
         }
-        instrument.configuration?.image = image.withRenderingMode(.alwaysOriginal)
+        UIView.performWithoutAnimation {
+            instrumentStatusIcon.image = image.withRenderingMode(.alwaysOriginal)
+        }
     }
 
     /// 只根据静音播放器实际运行状态显示保活波形。

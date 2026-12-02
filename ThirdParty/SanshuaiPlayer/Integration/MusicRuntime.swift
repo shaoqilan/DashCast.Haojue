@@ -93,7 +93,18 @@ struct SanshuaiRootView: View {
         UniversalConnectedView(provider: provider, server: server)
           .id(server.id)
       } else {
-        NavigationStack { MusicSourcesView() }
+        NavigationStack {
+          MusicSourcesView()
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+              HStack {
+                MusicApplicationReturnButton()
+                Spacer()
+              }
+              .padding(.horizontal, 24)
+              .padding(.top, 8)
+            }
+        }
       }
     }
     .task {

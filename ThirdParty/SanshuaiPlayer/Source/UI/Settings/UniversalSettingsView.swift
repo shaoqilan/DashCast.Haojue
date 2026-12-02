@@ -8,7 +8,7 @@ struct UniversalSettingsView: View {
   @State private var ratingTapCount = 0
   @State private var homeContentMode: HomeContentMode = .albums
   var body: some View {
-    Form {
+    MusicThemedForm {
       if let server = sources.activeServer {
         Section("当前音乐源") {
           LabeledContent("名称", value: server.name)
@@ -141,7 +141,7 @@ struct UniversalSettingsView: View {
 
 private struct AppAboutView: View {
   var body: some View {
-    List {
+    MusicThemedList {
       Section {
         VStack(spacing: 14) {
           Image("BrandIcon").resizable().scaledToFit()
@@ -217,7 +217,7 @@ private struct TermsView: View {
 
 private struct ChangelogView: View {
   var body: some View {
-    List {
+    MusicThemedList {
       Section("版本 \(AppInfo.version)") {
         Label("修复任意点播歌曲可能在中途从头循环的串流问题", systemImage: "waveform.badge.checkmark")
         Label("恢复并强化灵动岛、锁屏与 App 内迷你播放器", systemImage: "music.note.house")
@@ -233,7 +233,7 @@ private struct ChangelogView: View {
 
 private struct AcknowledgementsView: View {
   var body: some View {
-    List {
+    MusicThemedList {
       Section("第三方代码") { Text("当前 App 目标未链接第三方软件包。") }
       Section("可选在线服务") {
         Text("缺少可用时间轴歌词时，App 会依次查询 LRCLIB 与中文歌词聚合服务；缺少封面时会查询中文封面聚合服务。未把其代码链接进 App。")
@@ -263,7 +263,7 @@ private struct DiagnosticsView: View {
     ].joined(separator: "\n")
   }
   var body: some View {
-    List {
+    MusicThemedList {
       Section {
         Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
       } footer: {
@@ -279,7 +279,7 @@ private struct PolicyList: View {
   let title: String
   let sections: [(String, String)]
   var body: some View {
-    List {
+    MusicThemedList {
       ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
         Section(section.0) { Text(section.1) }
       }

@@ -86,6 +86,11 @@ struct HomeExperienceView: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
       }
+      .overlay(alignment: .topLeading) {
+        MusicApplicationReturnButton()
+          .padding(.leading, 16)
+          .padding(.top, 8)
+      }
       .onAppear { isLandscapePresentation = isLandscape }
       .onChange(of: isLandscape) { _, newValue in
         isLandscapePresentation = newValue
@@ -117,24 +122,7 @@ struct HomeExperienceView: View {
   }
 
   private var galleryBackground: some View {
-    Group {
-      if colorScheme == .dark {
-        LinearGradient(
-          colors: [
-            HimhuuVisualTheme.cocoa,
-            Color(red: 0.28, green: 0.15, blue: 0.13),
-            Color(red: 0.22, green: 0.12, blue: 0.14),
-          ], startPoint: .topLeading, endPoint: .bottomTrailing)
-      } else {
-        LinearGradient(
-          colors: [
-            HimhuuVisualTheme.cream,
-            Color(red: 1.00, green: 0.89, blue: 0.80),
-            Color(red: 0.94, green: 0.88, blue: 0.96),
-          ], startPoint: .topLeading, endPoint: .bottomTrailing)
-      }
-    }
-    .ignoresSafeArea()
+    MusicPageBackground()
   }
 
   private var emptyState: some View {

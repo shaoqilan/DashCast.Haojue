@@ -26,3 +26,9 @@ xcrun simctl install "$device" build/PreviewDerived/Build/Products/Debug-iphones
 xcrun simctl launch "$device" local.tds.carkit
 sleep 4
 xcrun simctl io "$device" screenshot build/dashboard-preview.png
+for page in applications music; do
+  xcrun simctl terminate "$device" local.tds.carkit || true
+  xcrun simctl launch "$device" local.tds.carkit "-preview-$page"
+  sleep 3
+  xcrun simctl io "$device" screenshot "build/$page-preview.png"
+done

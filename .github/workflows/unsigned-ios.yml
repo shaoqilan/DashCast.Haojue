@@ -104,7 +104,7 @@ jobs:
         with:
           name: dashboard-preview-${{ github.sha }}
           path: |
-            build/dashboard-preview.png
+            build/*-preview.png
             build/preview-build.log
           if-no-files-found: warn
           retention-days: 7

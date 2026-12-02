@@ -103,20 +103,7 @@ struct MusicSourcesView: View {
   }
 
   private var sourceBackground: some View {
-    LinearGradient(
-      colors: colorScheme == .dark
-        ? [
-          HimhuuVisualTheme.cocoa,
-          Color(red: 0.28, green: 0.16, blue: 0.14),
-          Color(red: 0.24, green: 0.17, blue: 0.25),
-        ]
-        : [
-          HimhuuVisualTheme.cream,
-          Color(red: 1.00, green: 0.89, blue: 0.82),
-          Color(red: 0.95, green: 0.90, blue: 0.98),
-        ],
-      startPoint: .topLeading, endPoint: .bottomTrailing)
-      .ignoresSafeArea()
+    MusicPageBackground()
   }
 
   private var sourceHero: some View {
@@ -310,7 +297,7 @@ private struct MusicSourceDetailView: View {
   @State private var libraries: [MusicLibrary] = []
   private var server: MusicServer? { sources.servers.first { $0.id == serverID } }
   var body: some View {
-    Form {
+    MusicThemedForm {
       if let server {
         Section("服务器") {
           LabeledContent("名称", value: server.name)
@@ -396,7 +383,7 @@ private struct EditMusicSourceView: View {
   }
   var body: some View {
     NavigationStack {
-      Form {
+      MusicThemedForm {
         Section("服务器") {
           TextField("名称", text: $server.name)
           TextField("地址", text: $address).keyboardType(.URL).textInputAutocapitalization(.never)
@@ -425,10 +412,12 @@ private struct EditMusicSourceView: View {
       error = String(localized: "修改用户名时需要同时输入新密码。")
       return
     }
-    guard let url = URL(string: address), url.host != nil else {
+    guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+      MusicServerAddressPolicy.isSupported(url) else {
       error = MusicSourceError.invalidAddress.localizedDescription
       return
     }
+    if url.scheme?.lowercased() != "https" { server.allowsSelfSignedCertificate = false }
     if !server.allowsSelfSignedCertificate { server.certificateFingerprint = nil }
     if let fingerprint = server.certificateFingerprint, !fingerprint.isEmpty,
       fingerprint.filter(\.isHexDigit).count != 64
@@ -464,7 +453,7 @@ struct AddMusicSourceView: View {
   @State private var errorMessage: String?
   var body: some View {
     NavigationStack {
-      Form {
+      MusicThemedForm {
         Section("类型") {
           Picker("音乐源", selection: $type) {
             ForEach(MusicSourceType.allCases.filter { $0 != .local }) { Text($0.title).tag($0) }
@@ -472,7 +461,7 @@ struct AddMusicSourceView: View {
         }
         Section {
           TextField("名称（例如 家里的音乐库）", text: $name)
-          TextField("https://music.example.com", text: $address).keyboardType(.URL)
+          TextField("http:// 或 https://服务器地址", text: $address).keyboardType(.URL)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
           TextField("用户名", text: $username).textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -519,11 +508,12 @@ struct AddMusicSourceView: View {
       errorMessage = MusicSourceError.invalidAddress.localizedDescription
       return
     }
-    guard url.scheme?.lowercased() == "https" else {
-      errorMessage = String(localized: "默认仅允许 HTTPS。请为自托管服务器配置安全证书。")
+    guard MusicServerAddressPolicy.isSupported(url) else {
+      errorMessage = MusicSourceError.invalidAddress.localizedDescription
       return
     }
-    if !fingerprint.isEmpty, fingerprint.filter(\.isHexDigit).count != 64 {
+    let usesHTTPS = url.scheme?.lowercased() == "https"
+    if usesHTTPS, !fingerprint.isEmpty, fingerprint.filter(\.isHexDigit).count != 64 {
       errorMessage = String(localized: "SHA-256 证书指纹应包含 64 个十六进制字符。")
       return
     }
@@ -532,8 +522,8 @@ struct AddMusicSourceView: View {
     let server = MusicServer(
       name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? type.title : name,
       baseURL: url, sourceType: type, username: username,
-      usesHTTPS: url.scheme?.lowercased() == "https", allowsSelfSignedCertificate: selfSigned,
-      certificateFingerprint: fingerprint.isEmpty ? nil : fingerprint)
+      usesHTTPS: usesHTTPS, allowsSelfSignedCertificate: usesHTTPS && selfSigned,
+      certificateFingerprint: usesHTTPS && !fingerprint.isEmpty ? fingerprint : nil)
     let credentials = ProviderCredentials(
       password: usesExistingToken ? nil : password, token: usesExistingToken ? password : nil,
       remoteUserID: usesExistingToken ? remoteUserID : nil)

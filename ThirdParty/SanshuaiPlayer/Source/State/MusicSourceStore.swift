@@ -79,6 +79,10 @@ final class MusicSourceStore {
   {
     var server = server
     server.baseURL = MusicServerURLNormalizer.normalize(server.baseURL, for: server.sourceType)
+    guard server.sourceType == .local || MusicServerAddressPolicy.isSupported(server.baseURL) else {
+      throw MusicSourceError.invalidAddress
+    }
+    server.usesHTTPS = server.baseURL.scheme?.lowercased() == "https"
     let candidate = try factory.make(server, credentials)
     try await candidate.authenticate()
     let info = try await candidate.fetchServerInfo()
@@ -145,6 +149,10 @@ final class MusicSourceStore {
   func add(_ server: MusicServer, credentials: ProviderCredentials) async throws {
     var saved = server
     saved.baseURL = MusicServerURLNormalizer.normalize(saved.baseURL, for: saved.sourceType)
+    guard saved.sourceType == .local || MusicServerAddressPolicy.isSupported(saved.baseURL) else {
+      throw MusicSourceError.invalidAddress
+    }
+    saved.usesHTTPS = saved.baseURL.scheme?.lowercased() == "https"
     let candidate = try factory.make(saved, credentials)
     try await candidate.authenticate()
     let info = try await candidate.fetchServerInfo()
@@ -219,9 +227,10 @@ final class MusicSourceStore {
     }
     var updated = server
     updated.baseURL = MusicServerURLNormalizer.normalize(updated.baseURL, for: updated.sourceType)
-    guard updated.sourceType == .local || updated.baseURL.scheme?.lowercased() == "https" else {
+    guard updated.sourceType == .local || MusicServerAddressPolicy.isSupported(updated.baseURL) else {
       throw MusicSourceError.invalidAddress
     }
+    updated.usesHTTPS = updated.baseURL.scheme?.lowercased() == "https"
     let credentialsToTest: ProviderCredentials
     if let credentials {
       credentialsToTest = credentials
@@ -291,7 +300,7 @@ final class MusicSourceStore {
 
   private func migrateLegacyConnection() throws -> MusicServer? {
     guard let rawURL = defaults.string(forKey: "server.baseURL"), let url = URL(string: rawURL),
-      let username = defaults.string(forKey: "server.username")
+      let username = defaults.string(forKey: "server.username"), MusicServerAddressPolicy.isSupported(url)
     else { return nil }
     let server = MusicServer(
       name: "原有 NAS", baseURL: url, sourceType: .existingNAS, username: username,
@@ -312,10 +321,7 @@ final class MusicSourceStore {
       defaults.stringArray(forKey: "library.savedTrackIDs") ?? [],
       forKey: "migration.legacyNAS.savedTrackIDs.backup")
     defaults.set(true, forKey: "migration.legacyNAS.completed")
-    lastMigrationReport =
-      url.scheme?.lowercased() == "https"
-      ? String(localized: "已保留并迁移原有 NAS 配置；旧配置备份仍保留。")
-      : String(localized: "已保留原有 NAS 配置，但旧地址不是 HTTPS。请编辑音乐源并配置安全地址后重新测试。")
+    lastMigrationReport = String(localized: "已保留并迁移原有 NAS 配置；旧配置备份仍保留。")
     return server
   }
 }

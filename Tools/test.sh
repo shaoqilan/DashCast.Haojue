@@ -8,6 +8,10 @@ swift test -c release --disable-sandbox --package-path "$project_root" --scratch
 
 work_dir="$(mktemp -d /private/tmp/tds-carkit-event.XXXXXX)"
 trap 'rm -rf "$work_dir"' EXIT
+xcrun swiftc -swift-version 6 -parse-as-library \
+  "$project_root/ThirdParty/SanshuaiPlayer/Integration/MusicServerAddressPolicy.swift" \
+  "$project_root/Tools/MusicServerAddressPolicySmoke.swift" -o "$work_dir/music-server-address-test"
+"$work_dir/music-server-address-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/Sources/TDSCarKitCore/Binary.swift" "$project_root/App/MediaSockets.swift" \
   "$project_root/Tools/MediaTCPSmoke.swift" -o "$work_dir/event-tcp-test"
