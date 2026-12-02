@@ -27,7 +27,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 }
 
-/// 使用系统标签栏承载三个固定页面，切换页面时保留投屏会话和视频显示层。
+/// 使用系统标签栏承载功能页面，切换页面时保留投屏会话和视频显示层。
 final class DashCastTabBarController: UITabBarController {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let presentedViewController { return presentedViewController.supportedInterfaceOrientations }
@@ -46,6 +46,9 @@ final class DashCastTabBarController: UITabBarController {
         let casting = CarPlayNavigationController(rootViewController: receiver)
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
+        let applications = ApplicationsViewController()
+        applications.tabBarItem = UITabBarItem(title: "应用", image: UIImage(systemName: "square.grid.2x2.fill"), tag: 3)
+
         let mediaTest = MediaButtonTestViewController()
         mediaTest.onShortcutRequest = { [weak receiver] shortcut in
             return receiver?.requestCarPlayShortcut(shortcut) ?? false
@@ -57,7 +60,7 @@ final class DashCastTabBarController: UITabBarController {
         settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
 
         // 保留系统标签栏外观与动画，新系统可直接采用 Liquid Glass。
-        setViewControllers([casting, mediaTest, settings], animated: false)
+        setViewControllers([casting, applications, mediaTest, settings], animated: false)
         selectedIndex = 0
     }
 }

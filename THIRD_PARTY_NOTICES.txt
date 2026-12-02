@@ -1,5 +1,16 @@
 DashCast.Haojue derives from thomasdye12/tds-car-kit. See NOTICE for migration provenance.
 
+SanshuaiPlayer 4.3.1 (upstream build 56), commit 43176594043d93e3edd8699f6e9fb7c106a2832d
+https://github.com/xiaosongji/SanshuaiPlayer
+Copyright (c) 2026 Himhuu. MIT source license retained at ThirdParty/SanshuaiPlayer/LICENSE.
+The independent SanshuaiPlayer Swift module is vendored in ThirdParty/SanshuaiPlayer/.
+Integration replaces the standalone app/CarPlay scene entry points with an embedded UIKit
+container, delegates audio-session ownership to the host and disables automatic rating prompts.
+Original app icon, brand artwork and visual effects retain the upstream asset terms in
+ThirdParty/SanshuaiPlayer/ASSET_LICENSES.md and docs/asset-provenance.md.
+Upstream service notices are retained in ThirdParty/SanshuaiPlayer/THIRD_PARTY_NOTICES.md.
+No upstream NAS server, certificate or entitlement is bundled in the host application.
+
 MFiSAP.swift and Pairing.swift adapt the accessory authentication message layout and cryptographic
 construction from PlayPort's MfiSapAuthSetup.kt, PairVerify.kt and ControlCipher.kt, originating in DiPlay/xcertplay:
 https://github.com/youcci/playport

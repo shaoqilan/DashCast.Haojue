@@ -13,7 +13,7 @@
 
 参数仅修改本次运行的工作区，主应用与实时活动扩展使用同一版本，生成的 Xcode 项目随之更新；不会提交回仓库。
 
-构建使用 `macos-15-intel`、Xcode 26.2、Release 和 arm64 真机目标，以采用 iOS 26 原生标签栏的 Liquid Glass 外观；最低系统版本仍为 iOS 16.4。构建及测试无第三方包下载依赖；所需 Swift 源码已包含在仓库。工作流令牌只读取仓库，不需要配置签名、证书、私钥或个人 Wi-Fi secrets。
+构建使用 `macos-15-intel`、Xcode 26.2、Release 和 arm64 真机目标，以采用 iOS 26 原生标签栏的 Liquid Glass 外观；集成 SanshuaiPlayer 后，主应用最低系统版本为 iOS 17.0，Mac Catalyst 为 macOS 14.0。构建及测试无第三方包下载依赖；所需 Swift 源码已包含在仓库。播放器使用独立的 Swift 6 静态模块编译，宿主保留 Swift 5 模式。工作流令牌只读取仓库，不需要配置签名、证书、私钥或个人 Wi-Fi secrets。
 
 工作流包含项目与公开文件检查、协议测试、音频/视频测试和未签名 IPA 构建。模拟器截图为辅助检查，失败不会替代真机验证。
 

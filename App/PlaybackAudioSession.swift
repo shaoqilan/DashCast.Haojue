@@ -44,7 +44,7 @@ final class AudioSessionNotificationObserver {
 final class PlaybackAudioSession {
     /// 路由切换时系统查询可能等待音频服务，诊断和界面采样不得占用主线程。
     static let inspectionQueue = DispatchQueue(label: "DashCast.audio-session-inspection", qos: .utility)
-    enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive, mediaCommandTest }
+    enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive, mediaCommandTest, musicPlayback }
     struct Configuration: Equatable {
         let pictureInPicture: Bool
         let microphone: Bool

@@ -32,6 +32,14 @@ enum PlaybackAudioSessionSmoke {
         try session.release(audio)
         let keepAlive = UUID()
         try session.acquire(keepAlive, owner: .silentKeepAlive)
+        // 音乐模块只能增减自己的持有者，不能重配或停止已经运行的静音保活。
+        let music = UUID()
+        let keepAliveEffectCount = effects.count
+        try session.acquire(music, owner: .musicPlayback)
+        precondition(effects.count == keepAliveEffectCount, "music startup reconfigured silent keep-alive")
+        try session.release(music)
+        precondition(effects.count == keepAliveEffectCount, "music pause reconfigured silent keep-alive")
+        precondition(session.diagnosticSummary().contains("silentKeepAlive"), "music pause released silent keep-alive")
         try session.acquire(audio, owner: .playback)
         try session.release(audio)
         precondition(effects.last! != nil && session.diagnosticSummary().contains("silentKeepAlive"), "audio teardown deactivated silent keep-alive")

@@ -388,8 +388,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     /// 配置不完整时切换到设置标签；独立展示时仍可打开原设置表单。
     private func openSettings() {
-        if let tabBarController {
-            tabBarController.selectedIndex = 2
+        if let tabBarController,
+           let settingsPage = tabBarController.viewControllers?.first(where: { $0.tabBarItem.tag == 2 }) {
+            tabBarController.selectedViewController = settingsPage
         } else {
             presentForm(.settings)
         }
