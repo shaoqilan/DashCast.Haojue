@@ -19,9 +19,9 @@ final class MediaButtonTestViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-        let header = DashCastPageHeader(title: "按键测试")
+        let header = DashCastPageHeader(title: "实验")
         let hint = UILabel()
-        hint.text = "开启后播放静音并设置 Now Playing，可能暂停其他音乐。操作手把、耳机或控制中心，查看收到的媒体命令和音量变化。仅接收系统分发给本 App 的事件；音量达到边界时可能无变化记录。"
+        hint.text = "媒体按键测试：开启后播放静音并设置 Now Playing，可能暂停其他音乐。其他音乐 App 接管播放后，本页可能停止接收媒体按键；重新开启测试可能暂停其音乐。仅记录系统分发给本 App 的命令及音量变化，音量达到边界时可能无记录。"
         hint.font = .preferredFont(forTextStyle: .footnote)
         hint.textColor = .secondaryLabel
         hint.numberOfLines = 0

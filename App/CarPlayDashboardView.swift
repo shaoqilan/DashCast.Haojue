@@ -1,95 +1,197 @@
 import UIKit
 
-/// 投屏页展示本机 CarPlay 画面与仪表连接操作。
+/// 投屏页将设备连接放在标题区域，将播放和全屏操作放在预览下方。
 final class CarPlayDashboardView: UIView {
     let start = UIButton(type: .system), instrument = UIButton(type: .system), scan = UIButton(type: .system)
     let preview = UIView()
     let placeholder = CarPlayPlaceholderView()
     let expand = UIButton(type: .system)
     let pictureInPicture = UIButton(type: .system)
-    private let silentKeepAliveDot = UIView()
-    private var silentKeepAliveRunning = false
+    private var instrumentConnected: Bool?
+    private let silentKeepAliveWaveform = SilentKeepAliveWaveformView()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         overrideUserInterfaceStyle = .light
         backgroundColor = .systemGroupedBackground
-        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false; scroll.alwaysBounceVertical = true; addSubview(scroll)
-        let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 18; stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
-        NSLayoutConstraint.activate([scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.alwaysBounceVertical = true
+        addSubview(scroll)
+        let stack = UIStackView()
+        stack.axis = .vertical; stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -30),
-            stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)])
-        silentKeepAliveDot.backgroundColor = .systemBlue
-        silentKeepAliveDot.layer.cornerRadius = 5
-        silentKeepAliveDot.isHidden = true
-        silentKeepAliveDot.isAccessibilityElement = true
-        silentKeepAliveDot.accessibilityLabel = "静音保活正在运行"
-        let dotWidth = silentKeepAliveDot.widthAnchor.constraint(equalToConstant: 10)
-        // 隐藏排列子视图时由栈将宽度折叠为零，避免固定宽度与隐藏约束冲突。
-        dotWidth.priority = UILayoutPriority(999)
-        NSLayoutConstraint.activate([dotWidth,
-            silentKeepAliveDot.heightAnchor.constraint(equalToConstant: 10)])
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -30),
+            stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
+        ])
         DashCastPageHeader.configureActionButton(scan, icon: .scan, prominent: false)
         scan.accessibilityLabel = "扫码连接仪表"
-        let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveDot, trailingView: scan)
-        stack.addArrangedSubview(header); stack.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
-        for (button, text) in [(start, "开启CarPlay"), (instrument, "连接仪表")] {
-            var style = UIButton.Configuration.filled(); style.title = text; style.cornerStyle = .capsule
-            style.baseForegroundColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1); style.baseBackgroundColor = .white.withAlphaComponent(0.87)
-            style.contentInsets = .init(top: 16, leading: 6, bottom: 16, trailing: 6)
-            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in var result = attributes; result.font = .systemFont(ofSize: 16, weight: .medium); return result }
-            button.configuration = style
-        }
-        let actions = UIStackView(arrangedSubviews: [instrument, start]); actions.spacing = 14; actions.distribution = .fillEqually; stack.addArrangedSubview(actions)
-        preview.backgroundColor = UIColor.white.withAlphaComponent(0.55); preview.layer.cornerRadius = 24; preview.clipsToBounds = true
-        preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 9.0 / 16).isActive = true; stack.addArrangedSubview(preview)
-        placeholder.translatesAutoresizingMaskIntoConstraints = false; preview.addSubview(placeholder)
-        NSLayoutConstraint.activate([placeholder.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+        configureCapsule(instrument, title: "连接仪表", symbol: "link", fontSize: 13)
+        instrument.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let connections = UIStackView(arrangedSubviews: [instrument, scan])
+        connections.alignment = .center; connections.spacing = 10
+        let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveWaveform,
+            trailingView: connections, titleFontSize: 25)
+        stack.addArrangedSubview(header)
+        stack.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
+
+        preview.backgroundColor = UIColor.white.withAlphaComponent(0.55)
+        preview.layer.cornerRadius = 24; preview.clipsToBounds = true
+        preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 9.0 / 16).isActive = true
+        stack.addArrangedSubview(preview)
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        preview.addSubview(placeholder)
+        NSLayoutConstraint.activate([
+            placeholder.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
             placeholder.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
-            placeholder.topAnchor.constraint(equalTo: preview.topAnchor), placeholder.bottomAnchor.constraint(equalTo: preview.bottomAnchor)])
-        expand.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal); expand.accessibilityLabel = "横屏全屏显示 CarPlay"
-        expand.tintColor = .white; expand.backgroundColor = UIColor.black.withAlphaComponent(0.35); expand.layer.cornerRadius = 14
-        expand.translatesAutoresizingMaskIntoConstraints = false; expand.isHidden = true; preview.addSubview(expand)
-        NSLayoutConstraint.activate([expand.topAnchor.constraint(equalTo: preview.topAnchor, constant: 8), expand.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -8),
-            expand.widthAnchor.constraint(equalToConstant: 44), expand.heightAnchor.constraint(equalToConstant: 44)])
+            placeholder.topAnchor.constraint(equalTo: preview.topAnchor),
+            placeholder.bottomAnchor.constraint(equalTo: preview.bottomAnchor)
+        ])
+        configureCapsule(start, title: "开启 CarPlay", symbol: "play.fill", fontSize: 17)
+        DashCastPageHeader.configureActionButton(expand, icon: .expand, prominent: false)
+        expand.accessibilityLabel = "横屏全屏显示 CarPlay"
+        expand.isEnabled = false
+        let actions = UIStackView(arrangedSubviews: [start, expand])
+        actions.alignment = .center; actions.spacing = 12
+        stack.addArrangedSubview(actions)
+
+        // 保留画中画实现，入口继续隐藏；全屏按钮不再叠在预览上。
         pictureInPicture.setImage(UIImage(systemName: "pip.enter"), for: .normal)
         pictureInPicture.accessibilityLabel = "开启画中画"
-        pictureInPicture.tintColor = .white; pictureInPicture.backgroundColor = UIColor.black.withAlphaComponent(0.35)
-        pictureInPicture.layer.cornerRadius = 14; pictureInPicture.translatesAutoresizingMaskIntoConstraints = false
-        pictureInPicture.isHidden = true; preview.addSubview(pictureInPicture)
-        NSLayoutConstraint.activate([pictureInPicture.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -8),
-            pictureInPicture.trailingAnchor.constraint(equalTo: expand.trailingAnchor),
-            pictureInPicture.widthAnchor.constraint(equalToConstant: 44), pictureInPicture.heightAnchor.constraint(equalToConstant: 44)])
-
+        pictureInPicture.tintColor = .white
+        pictureInPicture.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        pictureInPicture.layer.cornerRadius = 14
+        pictureInPicture.translatesAutoresizingMaskIntoConstraints = false
+        pictureInPicture.isHidden = true
+        preview.addSubview(pictureInPicture)
+        NSLayoutConstraint.activate([
+            pictureInPicture.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -8),
+            pictureInPicture.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -8),
+            pictureInPicture.widthAnchor.constraint(equalToConstant: 44),
+            pictureInPicture.heightAnchor.constraint(equalToConstant: 44)
+        ])
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 由静音播放器实际状态驱动标题后的蓝色指示灯；停止或中断时隐藏。
-    func setSilentKeepAliveRunning(_ running: Bool) {
-        silentKeepAliveRunning = running
-        silentKeepAliveDot.isHidden = !running
-        updateSilentKeepAliveAnimation()
+    /// 生成中性玻璃胶囊，旧系统使用同色背景回退。
+    private func configureCapsule(_ button: UIButton, title: String, symbol: String, fontSize: CGFloat) {
+        var style: UIButton.Configuration
+        if #available(iOS 26.0, macCatalyst 26.0, *) {
+            style = .glass()
+        } else {
+            style = .filled()
+            style.baseBackgroundColor = .white.withAlphaComponent(0.87)
+            style.background.strokeColor = UIColor.separator.withAlphaComponent(0.2)
+            style.background.strokeWidth = 0.5
+        }
+        style.title = title; style.image = UIImage(systemName: symbol)
+        style.cornerStyle = .capsule; style.baseForegroundColor = .label
+        style.imagePadding = 6
+        style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: fontSize, weight: .medium)
+        style.contentInsets = .init(top: 0, leading: 12, bottom: 0, trailing: 12)
+        style.titleLineBreakMode = .byTruncatingTail
+        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var result = attributes
+            result.font = .systemFont(ofSize: fontSize, weight: .medium)
+            return result
+        }
+        button.configuration = style
+        button.heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
 
-    /// 视图重新进入窗口时恢复闪烁，离开窗口时释放动画。
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        updateSilentKeepAliveAnimation()
-    }
-
-    /// 使用透明度往返动画模拟录音指示灯；减少动态效果开启时保持常亮。
-    private func updateSilentKeepAliveAnimation() {
-        let key = "silentKeepAlivePulse"
-        guard silentKeepAliveRunning, window != nil, !UIAccessibility.isReduceMotionEnabled else {
-            silentKeepAliveDot.layer.removeAnimation(forKey: key)
+    /// 已连接状态在链接图标旁增加常亮蓝点，与标题旁的动态保活波形区分。
+    func setInstrumentConnected(_ connected: Bool) {
+        guard instrumentConnected != connected else { return }
+        instrumentConnected = connected
+        guard connected else {
+            instrument.configuration?.image = UIImage(systemName: "link")
             return
         }
-        guard silentKeepAliveDot.layer.animation(forKey: key) == nil else { return }
-        let pulse = CABasicAnimation(keyPath: "opacity")
-        pulse.fromValue = 1; pulse.toValue = 0.2
-        pulse.duration = 0.65; pulse.autoreverses = true; pulse.repeatCount = .infinity
-        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        silentKeepAliveDot.layer.add(pulse, forKey: key)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 18)).image { context in
+            UIImage(systemName: "link")?.withTintColor(.label, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(x: 0, y: 1, width: 18, height: 16))
+            context.cgContext.setFillColor(UIColor.systemBlue.cgColor)
+            context.cgContext.fillEllipse(in: CGRect(x: 24, y: 5, width: 8, height: 8))
+        }
+        instrument.configuration?.image = image.withRenderingMode(.alwaysOriginal)
+    }
+
+    /// 只根据静音播放器实际运行状态显示保活波形。
+    func setSilentKeepAliveRunning(_ running: Bool) {
+        silentKeepAliveWaveform.setRunning(running)
+    }
+}
+
+/// 标题旁的小号蓝色波形；运行时轻微起伏，减少动态效果时静态显示。
+private final class SilentKeepAliveWaveformView: UIView {
+    private let bars = (0..<5).map { _ in UIView() }
+    private var running = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isAccessibilityElement = true
+        accessibilityLabel = "静音保活正在运行"
+        let width = widthAnchor.constraint(equalToConstant: 16)
+        width.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([width, heightAnchor.constraint(equalToConstant: 16)])
+        for bar in bars {
+            bar.backgroundColor = .systemBlue; bar.layer.cornerRadius = 1
+            addSubview(bar)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateAnimation),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let heights: [CGFloat] = [5, 10, 16, 10, 5]
+        for (index, bar) in bars.enumerated() {
+            bar.bounds = CGRect(x: 0, y: 0, width: 2, height: heights[index])
+            bar.center = CGPoint(x: CGFloat(index) * 3.5 + 1, y: bounds.midY)
+        }
+    }
+
+    /// 停止或中断时隐藏波形，并释放动画。
+    func setRunning(_ value: Bool) {
+        running = value; isHidden = !value
+        updateAnimation()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateAnimation()
+    }
+
+    /// 五条竖线错开起伏；离开窗口或开启减少动态效果时清除动画。
+    @objc private func updateAnimation() {
+        for (index, bar) in bars.enumerated() {
+            let key = "silentKeepAliveWaveform"
+            guard running, window != nil, !UIAccessibility.isReduceMotionEnabled else {
+                bar.layer.removeAnimation(forKey: key)
+                continue
+            }
+            guard bar.layer.animation(forKey: key) == nil else { continue }
+            let pulse = CABasicAnimation(keyPath: "transform.scale.y")
+            pulse.fromValue = 1; pulse.toValue = 0.45
+            pulse.duration = 0.55 + Double(index % 3) * 0.08
+            pulse.beginTime = bar.layer.convertTime(CACurrentMediaTime(), from: nil) + Double(index) * 0.08
+            pulse.autoreverses = true; pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            bar.layer.add(pulse, forKey: key)
+        }
     }
 }
 
@@ -98,8 +200,8 @@ final class DashCastPageHeader: UIStackView {
     /// 标题区域下沿到首项正文内容的统一留白。
     static let contentSpacing: CGFloat = 28
 
-    /// 标题按钮仅提供扫码和保存两种图标，避免将保存误用为下载图标。
-    enum ActionIcon { case scan, save }
+    /// 统一圆形操作按钮的扫码、保存和全屏图标。
+    enum ActionIcon { case scan, save, expand }
 
     /// 使用模板图像绘制软盘轮廓，沿用按钮的蓝色或禁用灰色。
     private static let floppyDiskImage: UIImage = {
@@ -128,11 +230,12 @@ final class DashCastPageHeader: UIStackView {
         }.withRenderingMode(.alwaysTemplate)
     }()
 
-    init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil) {
+    init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil, titleFontSize: CGFloat = 30) {
         super.init(frame: .zero)
         axis = .horizontal; alignment = .center; spacing = 10
         let label = UILabel()
-        label.text = title; label.font = .systemFont(ofSize: 30, weight: .semibold)
+        label.text = title; label.font = .systemFont(ofSize: titleFontSize, weight: .semibold)
+        label.adjustsFontSizeToFitWidth = titleFontSize < 30; label.minimumScaleFactor = 0.65
         label.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
         label.accessibilityTraits.insert(.header)
         label.setContentHuggingPriority(.required, for: .horizontal)
@@ -176,6 +279,7 @@ final class DashCastPageHeader: UIStackView {
         switch icon {
         case .scan: configuration.image = UIImage(systemName: "qrcode.viewfinder")
         case .save: configuration.image = floppyDiskImage
+        case .expand: configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
         }
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
         configuration.baseForegroundColor = prominent ? .white : .label

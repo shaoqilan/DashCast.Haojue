@@ -22,6 +22,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
     private var instrumentState = EasyConnSender.ConnectionState.disconnected
+    /// 菜单仅随设备信息变化重建，避免播放状态刷新打断已展开的菜单。
+    private var instrumentMenuDeviceName: String?
     private var lastVideoTime = TimeInterval(0)
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
@@ -101,8 +103,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         dashboard.scan.addTarget(self, action: #selector(scanInstrument), for: .touchUpInside)
         dashboard.expand.addTarget(self, action: #selector(showFullscreen), for: .touchUpInside)
         dashboard.pictureInPicture.addTarget(self, action: #selector(togglePictureInPicture), for: .touchUpInside)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(showFullscreen))
-        tap.cancelsTouchesInView = true; tap.delaysTouchesBegan = true; video.addGestureRecognizer(tap)
     }
     private func wireSessions() {
         receiver.onLog = { [weak self] in self?.log($0) }
@@ -194,20 +194,43 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func refreshButtons() {
         dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
-        dashboard.start.configuration?.title = !running ? "开启CarPlay" : displayedVideo ? "停止CarPlay"
+        dashboard.start.configuration?.title = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
             : carPlayControlConnected ? "等待画面·取消" : "连接中·取消"
         dashboard.placeholder.setConnectionStatus(starting: running, controlConnected: carPlayControlConnected)
         let normalColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1)
-        dashboard.start.configuration?.baseForegroundColor = running ? .systemRed : normalColor
+        dashboard.start.configuration?.baseForegroundColor = normalColor
+        dashboard.start.configuration?.image = UIImage(systemName: running ? "stop.fill" : "play.fill")
         dashboard.start.isEnabled = running || identity != nil
-        dashboard.instrument.configuration?.title = instrumentState == .connected ? "断开仪表"
+        dashboard.instrument.configuration?.title = instrumentState == .connected ? "已连接仪表"
             : instrumentState == .connecting ? (waitingForWiFi ? "等待 Wi-Fi · 取消" : discoveringInstrument && !tryingDiscoveredEndpoint ? "发现仪表 · 取消" : "连接中 · 取消") : "连接仪表"
-        dashboard.instrument.configuration?.baseForegroundColor = instrumentState == .connected ? .systemRed
-            : instrumentState == .connecting ? .systemBlue : normalColor
+        dashboard.instrument.configuration?.baseForegroundColor = normalColor
+        dashboard.setInstrumentConnected(instrumentState == .connected)
+        dashboard.instrument.showsMenuAsPrimaryAction = instrumentState == .connected
+        if instrumentState == .connected {
+            let deviceName = !settings.instrumentName.isEmpty ? settings.instrumentName
+                : !settings.ssid.isEmpty ? settings.ssid : !settings.host.isEmpty ? settings.host : "已连接的仪表"
+            if instrumentMenuDeviceName != deviceName {
+                let information = UIAction(title: deviceName, attributes: .disabled) { _ in }
+                let disconnect = UIAction(title: "断开仪表", image: UIImage(systemName: "link"),
+                    attributes: .destructive) { [weak self] _ in
+                    guard let self, self.instrumentState == .connected else { return }
+                    self.cancelInstrumentConnection()
+                }
+                let informationGroup = UIMenu(title: "当前仪表", options: .displayInline, children: [information])
+                dashboard.instrument.menu = UIMenu(children: [informationGroup, disconnect])
+                instrumentMenuDeviceName = deviceName
+            }
+            dashboard.instrument.accessibilityLabel = "已连接仪表，点按查看连接菜单"
+        } else {
+            dashboard.instrument.menu = nil
+            instrumentMenuDeviceName = nil
+            dashboard.instrument.accessibilityLabel = dashboard.instrument.configuration?.title
+        }
         dashboard.scan.isEnabled = instrumentState == .disconnected
         let pipOpen = pictureInPicture.isActive || pictureInPicture.isStarting
-        // 暂时隐藏入口，保留手动画中画和全屏实现；点视频仍可全屏。
-        dashboard.expand.isHidden = true
+        // 全屏使用预览下方的独立按钮；未收到画面时置灰。
+        dashboard.expand.isHidden = false
+        dashboard.expand.isEnabled = displayedVideo
         dashboard.pictureInPicture.isHidden = true
         dashboard.pictureInPicture.setImage(UIImage(systemName: pipOpen ? "pip.exit" : "pip.enter"), for: .normal)
         dashboard.pictureInPicture.accessibilityLabel = pipOpen ? "关闭画中画" : "开启画中画"
@@ -312,12 +335,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         backgroundExperiment.stop()
         updateSilentAudioKeepAlive(reason: "CarPlay 停止")
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
-        displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isHidden = true
+        displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isEnabled = false
         leaveFullscreen(); UIApplication.shared.isIdleTimerDisabled = false
         showPlaceholderOnInstrument()
         refreshButtons(); log("CarPlay 已停止：\(reason)")
     }
     @objc private func toggleInstrument() {
+        if instrumentState == .connected { return }
         if instrumentState != .disconnected {
             cancelInstrumentConnection(); return
         }
@@ -583,7 +607,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         video.translatesAutoresizingMaskIntoConstraints = false; dashboard.preview.addSubview(video); video.isHidden = !displayedVideo
         inlineConstraints = [video.leadingAnchor.constraint(equalTo: dashboard.preview.leadingAnchor), video.trailingAnchor.constraint(equalTo: dashboard.preview.trailingAnchor),
             video.topAnchor.constraint(equalTo: dashboard.preview.topAnchor), video.bottomAnchor.constraint(equalTo: dashboard.preview.bottomAnchor)]
-        NSLayoutConstraint.activate(inlineConstraints); dashboard.preview.bringSubviewToFront(dashboard.expand)
+        NSLayoutConstraint.activate(inlineConstraints)
         dashboard.preview.bringSubviewToFront(dashboard.pictureInPicture)
     }
     @objc private func togglePictureInPicture() {
@@ -601,12 +625,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             return
         }
         NSLayoutConstraint.deactivate(inlineConstraints); video.removeFromSuperview()
-        // 行内单击用于展开；全屏中移除展开手势，保留真实 CarPlay 触控。
-        video.gestureRecognizers?.forEach { $0.isEnabled = false }
         let controller = CarPlayFullscreenViewController(surface: video)
         controller.onReturn = { [weak self] in
             guard let self else { return }; self.fullscreen = nil; self.attachInlineVideo()
-            self.video.gestureRecognizers?.forEach { $0.isEnabled = true }
             self.setNeedsUpdateOfSupportedInterfaceOrientations()
             #if !targetEnvironment(macCatalyst)
             self.view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { [weak self] _ in self?.log("系统暂未切回竖屏，请检查旋转设置。") }

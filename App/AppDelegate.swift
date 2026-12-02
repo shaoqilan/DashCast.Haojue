@@ -46,7 +46,8 @@ final class DashCastTabBarController: UITabBarController {
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
         let mediaTest = MediaButtonTestViewController()
-        mediaTest.tabBarItem = UITabBarItem(title: "按键测试", image: UIImage(systemName: "playpause"), tag: 1)
+        // 实验入口名称与图标固定，后续测试仅替换页面内容。
+        mediaTest.tabBarItem = UITabBarItem(title: "实验", image: UIImage(systemName: "flask"), tag: 1)
 
         let settings = CarPlayNavigationController(rootViewController: receiver.makeSettingsController())
         settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
