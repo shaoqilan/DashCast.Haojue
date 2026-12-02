@@ -20,7 +20,8 @@ done
 export CLANG_MODULE_CACHE_PATH=/private/tmp/tds-carkit-native-cache/clang
 xcrun clang -c "$project_root/Sources/CTDSCarKitCrypto/TDSCarKitCrypto.c" \
   -I "$project_root/Sources/CTDSCarKitCrypto/include" -o "$work_dir/crypto.o"
-xcrun swiftc -O -parse-as-library -swift-version 5 \
+# 保留冒烟测试断言的文件与行号，避免优化后只留下 SIGILL。
+xcrun swiftc -Onone -g -parse-as-library -swift-version 5 \
   -module-cache-path /private/tmp/tds-carkit-native-cache/swift \
   -import-objc-header "$project_root/Sources/CTDSCarKitCrypto/include/TDSCarKitCrypto.h" \
   "$project_root"/Sources/TDSCarKitCore/*.swift \

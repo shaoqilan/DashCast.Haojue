@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import AVFoundation
 import CryptoKit
 
@@ -10,6 +11,8 @@ private final class AudioPreparationProbe {
 @main
 struct AudioDecodeSmoke {
     static func main() throws {
+        setbuf(stdout, nil)
+        print("Audio smoke: validating instrument settings and CarPlay capabilities")
         try InstrumentSettingsSmoke.run()
         // 模拟首次系统音频初始化阻塞；端口协商和反馈必须能在初始化完成前返回。
         let probe = AudioPreparationProbe()
