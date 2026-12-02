@@ -8,6 +8,8 @@ final class EasyConnSender {
     private var connectionState = ConnectionState.disconnected
     var onConnectionState: ((ConnectionState) -> Void)?
     var onConnectedResolution: ((InstrumentVideoProfile.Size) -> Void)?
+    /// 直通输入尺寸不符时在主队列请求上层调整 CarPlay 会话。
+    var onPassthroughSizeMismatch: ((InstrumentVideoProfile.Size, InstrumentVideoProfile.Size) -> Void)?
     private final class Channel {
         let connection: NWConnection
         let port: UInt16
@@ -43,6 +45,11 @@ final class EasyConnSender {
     private let transcoder = InstrumentVideoTranscoder()
     private var videoExperiment = InstrumentVideoExperiment.defaults
     private var inputFormatForLog: CMFormatDescription?
+    private var rejectedPassthroughSize: InstrumentVideoProfile.Size?
+    private var diagnosticFrameCount = 0
+    private var diagnosticSawB = false
+    private var diagnosticUnknownSlice = false
+    private var inputDiagnosticsEnabled = false
     private var encodedFrames = 0
     private var encodedBytes = 0
     private var encodingStarted = ProcessInfo.processInfo.systemUptime
@@ -100,7 +107,9 @@ final class EasyConnSender {
     func start(host: String, invitationPort: UInt16 = 10930, sourceWidth: Int = InstrumentVideoProfile.width, sourceHeight: Int = InstrumentVideoProfile.height, experiment: InstrumentVideoExperiment = .defaults) {
         queue.async { [weak self] in
             guard let self else { return }
+            let modeChanged = self.videoExperiment.passthrough != experiment.passthrough
             self.stopOnQueue()
+            if modeChanged { self.resetVideoOnQueue() }
             self.videoExperiment = experiment
             do {
                 self.host = try EasyConnInvitation.ipv4(host)
@@ -108,7 +117,12 @@ final class EasyConnSender {
                     throw EasyConnWire.Failure.invalid("配置的视频尺寸不受支持：\(sourceWidth)×\(sourceHeight)")
                 }
                 try self.configureOutput(size)
-                self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceWidth)×\(sourceHeight)，按需拉帧，编码上限 \(InstrumentVideoProfile.maximumFPS) fps，目标码率 \(experiment.bitrate.value) bit/s，H.264 Baseline；画质实验：\(experiment.summary)。")
+                self.log("仪表视频模式：\(experiment.passthrough ? "原始码流直通，不重新编码；画质参数不参与处理" : "解码并重新编码为 H.264 Baseline")。")
+                if experiment.passthrough {
+                    self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceWidth)×\(sourceHeight)，CarPlay 原始帧按仪表请求直接发送，不应用转码码率、色彩或抖动设置。")
+                } else {
+                    self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceWidth)×\(sourceHeight)，按需拉帧，编码上限 \(InstrumentVideoProfile.maximumFPS) fps，目标码率 \(experiment.bitrate.value) bit/s，H.264 Baseline；画质实验：\(experiment.summary)。")
+                }
                 guard invitationPort > 0 else { throw EasyConnWire.Failure.invalid("仪表邀请端口无效") }
                 self.invitationPort = invitationPort
                 self.log("连接诊断：仪表目标=\(self.host):\(invitationPort)，手机监听=10922/10921/10920，进程=\(ProcessInfo.processInfo.processIdentifier)，会话=\(self.generation.uuidString.prefix(8))")
@@ -150,7 +164,7 @@ final class EasyConnSender {
         capture = nil
         h264 = []; h264Bytes = 0; awaitingKeyframe = true; accepted = false; started = false
         received = 0; sent = 0; sentBytes = 0; lastStatus = 0; lastStatisticsLog = 0
-        transcoder.reset(); inputFormatForLog = nil
+        transcoder.reset(); inputFormatForLog = nil; rejectedPassthroughSize = nil; inputDiagnosticsEnabled = false
         encodedFrames = 0; encodedBytes = 0; encodingStarted = ProcessInfo.processInfo.systemUptime
     }
     private func status(_ message: String, running: Bool = true, summary: String? = nil) {
@@ -211,15 +225,27 @@ final class EasyConnSender {
         let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: 0,
             parameterSetPointerOut: &pointer, parameterSetSizeOut: &count, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil)
         let codec: String
-        if status == noErr, let pointer, count >= 4 {
-            codec = "profile_idc=\(pointer[1]) constraints=\(pointer[2]) level_idc=\(pointer[3])"
+        if status == noErr, let pointer, count >= 4, count <= 4096 {
+            let nal = Data(bytes: pointer, count: count)
+            codec = (try? H264BitstreamInfo.sequence(nal).summary) ?? "SPS 头部无法解析，兼容性未知"
         } else { codec = "SPS 档次信息不可用" }
         let matrix = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String ?? "未声明"
         let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String ?? "未声明"
         let fullRange = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_FullRangeVideo) as? Bool
         log("视频源格式：来源=\(origin) 实际=\(size.width)×\(size.height) \(codec) matrix=\(matrix) transfer=\(transfer) fullRange=\(fullRange.map { String($0) } ?? "未声明")")
-        if let capture, Int(size.width) != capture.width || Int(size.height) != capture.height {
-            log("原始输入尺寸=\(size.width)×\(size.height)，仪表请求=\(capture.width)×\(capture.height)；经解码、等比缩放和重新编码后输出 \(configuredDimensions.width)×\(configuredDimensions.height)。")
+        var ppsPointer: UnsafePointer<UInt8>?; var ppsCount = 0
+        let ppsStatus = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: 1,
+            parameterSetPointerOut: &ppsPointer, parameterSetSizeOut: &ppsCount, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil)
+        if ppsStatus == noErr, let ppsPointer, ppsCount > 0, ppsCount <= 4096 {
+            let pps = Data(bytes: ppsPointer, count: ppsCount)
+            log("视频参数集：来源=\(origin) SPS=\(count)字节 PPS=\(ppsCount)字节 \((try? H264BitstreamInfo.picture(pps).summary) ?? "PPS 头部无法解析，兼容性未知")；不记录完整参数集。")
+        } else { log("视频参数集：来源=\(origin) PPS 信息不可用。") }
+        if origin == "CarPlay 输入", let capture, Int(size.width) != capture.width || Int(size.height) != capture.height {
+            if videoExperiment.passthrough {
+                log("直通尺寸不匹配：原始输入=\(size.width)×\(size.height)，仪表请求=\(capture.width)×\(capture.height)；等待 CarPlay 会话适配，不缩放、不重新编码。")
+            } else {
+                log("原始输入尺寸=\(size.width)×\(size.height)，仪表请求=\(capture.width)×\(capture.height)；经解码、等比缩放和重新编码后输出 \(configuredDimensions.width)×\(configuredDimensions.height)。")
+            }
         }
     }
     private func needKeyframe() { transcoder.requestKeyframe(); DispatchQueue.main.async { [weak self] in self?.onNeedsKeyframe?() } }
@@ -402,7 +428,11 @@ final class EasyConnSender {
                 }
                 channel.phase = 2; send(EasyConnWire.control(17, reply), id: id)
                 log("仪表请求：\(config.width)×\(config.height)，fps=\(config.framesPerSecond)（0 为按需拉帧），\(config.bitrate) bit/s。")
-                log("已协商 H.264 Baseline：\(width)×\(height)；按需拉帧，编码上限 \(InstrumentVideoProfile.maximumFPS) fps，实际编码目标 \(videoExperiment.bitrate.value) bit/s；画质实验：\(videoExperiment.summary)。")
+                if videoExperiment.passthrough {
+                    log("已协商 H.264 原始码流直通：\(width)×\(height)；按需拉帧，原始 Profile/Level 与码率保持不变，是否支持需仪表实测。")
+                } else {
+                    log("已协商 H.264 Baseline：\(width)×\(height)；按需拉帧，编码上限 \(InstrumentVideoProfile.maximumFPS) fps，实际编码目标 \(videoExperiment.bitrate.value) bit/s；画质实验：\(videoExperiment.summary)。")
+                }
                 if Int(width) != config.width || Int(height) != config.height {
                     throw EasyConnWire.Failure.invalid("编码输出与仪表尺寸不一致：\(width)×\(height)，请求 \(config.width)×\(config.height)")
                 }
@@ -452,14 +482,48 @@ final class EasyConnSender {
             if self.usingPlaceholder {
                 guard keyframe else { self.needKeyframe(); return }
                 self.resetVideoOnQueue()
-                self.log("占位画面切换为仪表专用转码的 CarPlay 视频。")
+                self.log("占位画面切换为 CarPlay 视频，模式=\(self.videoExperiment.passthrough ? "原始码流直通" : "仪表专用转码")。")
             }
             guard let format = CMSampleBufferGetFormatDescription(sample) else { return }
             let changed = self.inputFormatForLog.map { !CMFormatDescriptionEqual($0, otherFormatDescription: format) } ?? true
-            if changed { self.logSourceFormat(format, origin: "CarPlay 输入") }
+            let logging = DiagnosticFileLog.shared.isEnabled
+            if changed || (logging && !self.inputDiagnosticsEnabled) {
+                self.diagnosticFrameCount = 0; self.diagnosticSawB = false; self.diagnosticUnknownSlice = false
+                self.logSourceFormat(format, origin: "CarPlay 输入")
+            }
+            self.inputDiagnosticsEnabled = logging
+            self.recordOriginalSliceTypes(sample)
             self.inputFormatForLog = format
             self.received += 1
             if keyframe { self.lastInputKeyframe = sample }
+            if self.videoExperiment.passthrough {
+                let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+                let expected = InstrumentVideoProfile.Size(width: Int(self.configuredDimensions.width), height: Int(self.configuredDimensions.height))!
+                if Int(dimensions.width) != expected.width || Int(dimensions.height) != expected.height {
+                    if let actual = InstrumentVideoProfile.Size(width: Int(dimensions.width), height: Int(dimensions.height)) {
+                        self.reportPassthroughMismatch(actual, expected: expected)
+                    } else if changed {
+                        self.log("直通输入尺寸无效，未发送：\(dimensions.width)×\(dimensions.height)。")
+                    }
+                    return
+                }
+                // 原始码流更换参数集时丢弃旧 GOP，不能混用不同格式的参考帧。
+                if changed {
+                    self.h264 = []; self.h264Bytes = 0; self.startupGOP = []; self.startupBytes = 0
+                    self.sourceFormat = nil; self.awaitingKeyframe = true
+                }
+                self.rejectedPassthroughSize = nil
+                guard !self.awaitingKeyframe || keyframe else { self.needKeyframe(); return }
+                do {
+                    let original = try Self.passthroughSample(sample, expectedSize: expected)
+                    try self.storeEncoded(original, keyframe: keyframe)
+                } catch {
+                    self.log("原始码流直通失败：\(error.localizedDescription)")
+                    self.h264 = []; self.h264Bytes = 0; self.startupGOP = []; self.startupBytes = 0
+                    self.awaitingKeyframe = true; self.needKeyframe()
+                }
+                return
+            }
             do {
                 if self.transcoder.needsInputKeyframe && !keyframe { self.needKeyframe(); return }
                 if let output = try self.transcoder.process(sample, keyframe: keyframe) {
@@ -472,6 +536,85 @@ final class EasyConnSender {
             }
         }
     }
+    /// 仅复制少量切片头观察 B 类切片；未观察到 B 类切片不能作为全程无 B 帧的证明。
+    private func recordOriginalSliceTypes(_ sample: CMSampleBuffer) {
+        guard inputDiagnosticsEnabled, let block = CMSampleBufferGetDataBuffer(sample),
+              let format = CMSampleBufferGetFormatDescription(sample) else { return }
+        var nalLength: Int32 = 0
+        let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: 0,
+            parameterSetPointerOut: nil, parameterSetSizeOut: nil, parameterSetCountOut: nil, nalUnitHeaderLengthOut: &nalLength)
+        guard status == noErr, [1, 2, 4].contains(Int(nalLength)) else { return }
+        let total = CMBlockBufferGetDataLength(block), prefixLength = Int(nalLength)
+        var offset = 0, inspected = 0, types = Set<Int>(), unknown = false
+        while offset < total && inspected < 64 {
+            guard total - offset >= prefixLength else { unknown = true; break }
+            var prefix = [UInt8](repeating: 0, count: prefixLength)
+            let read = prefix.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: prefixLength, destination: $0.baseAddress!)
+            }
+            guard read == noErr else { unknown = true; break }
+            let length = prefix.reduce(0) { ($0 << 8) | Int($1) }
+            offset += prefixLength
+            guard length > 0, length <= total - offset else { unknown = true; break }
+            let headerCount = min(length, 128)
+            var header = Data(count: headerCount)
+            let copied = header.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: headerCount, destination: $0.baseAddress!)
+            }
+            guard copied == noErr, let byte = header.first else { unknown = true; break }
+            let nalType = Int(byte & 31)
+            if nalType == 1 || nalType == 5 {
+                if let type = try? H264BitstreamInfo.sliceType(header) { types.insert(type) }
+                else { unknown = true }
+            } else if [2, 3, 4, 19, 20, 21].contains(nalType) { unknown = true }
+            offset += length; inspected += 1
+        }
+        if offset != total { unknown = true }
+        guard !types.isEmpty || unknown else { return }
+        diagnosticFrameCount += 1
+        if diagnosticFrameCount == 1 {
+            let names = ["P", "B", "I", "SP", "SI"]
+            log("CarPlay 原始切片观察：首个访问单元类型=\(types.sorted().map { names[$0] }.joined(separator: "/"))；这是压缩码流切片类型，不是显示缓冲像素格式。")
+        }
+        if unknown && !diagnosticUnknownSlice {
+            diagnosticUnknownSlice = true
+            log("CarPlay 原始切片观察：存在未解析或不支持的切片头，不能确认是否无 B 帧。")
+        }
+        if types.contains(1) && !diagnosticSawB {
+            diagnosticSawB = true
+            log("CarPlay 原始切片观察：已发现 B 类切片；仪表能否解码该原始码流需实机验证。")
+        }
+        if diagnosticFrameCount == 120 {
+            log("CarPlay 原始切片观察：已观察 120 个访问单元，B类切片=\(diagnosticSawB ? "已发现" : "尚未发现（不保证后续没有）")，解析完整=\(!diagnosticUnknownSlice)。")
+        }
+    }
+
+    /// 直通只校验格式与尺寸并返回同一个压缩样本，不解码、缩放或修改图像数据。
+    static func passthroughSample(_ sample: CMSampleBuffer, expectedSize: InstrumentVideoProfile.Size) throws -> CMSampleBuffer {
+        guard let format = CMSampleBufferGetFormatDescription(sample),
+              CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264 else {
+            throw EasyConnWire.Failure.invalid("直通输入不是 H.264 视频")
+        }
+        let size = CMVideoFormatDescriptionGetDimensions(format)
+        guard Int(size.width) == expectedSize.width, Int(size.height) == expectedSize.height else {
+            throw EasyConnWire.Failure.invalid("直通输入 \(size.width)×\(size.height) 与仪表 \(expectedSize.title) 不匹配")
+        }
+        return sample
+    }
+
+    /// 同一尺寸只通知一次；过期连接的异步通知不再影响当前会话。
+    private func reportPassthroughMismatch(_ actual: InstrumentVideoProfile.Size, expected: InstrumentVideoProfile.Size) {
+        h264 = []; h264Bytes = 0; startupGOP = []; startupBytes = 0; sourceFormat = nil; awaitingKeyframe = true
+        guard rejectedPassthroughSize != actual else { return }
+        rejectedPassthroughSize = actual
+        log("暂停原始码流直通：输入=\(actual.title)，仪表=\(expected.title)；请求按仪表尺寸重启 CarPlay。")
+        let run = generation, configuration = configurationID
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.queue.sync(execute: { self.generation == run && self.configurationID == configuration }) else { return }
+            self.onPassthroughSizeMismatch?(actual, expected)
+        }
+    }
+
     /// 输出队列保留完整参考帧链；每次拉帧只返回一个访问单元。
     private func storeEncoded(_ sample: CMSampleBuffer, keyframe: Bool) throws {
         guard let format = CMSampleBufferGetFormatDescription(sample) else { throw EasyConnWire.Failure.invalid("编码帧缺少格式") }
@@ -479,7 +622,7 @@ final class EasyConnSender {
         guard size.width == configuredDimensions.width, size.height == configuredDimensions.height else {
             throw EasyConnWire.Failure.invalid("转码输出尺寸错误：\(size.width)×\(size.height)")
         }
-        if sourceFormat == nil { logSourceFormat(format, origin: "仪表 Baseline 编码输出") }
+        if sourceFormat == nil { logSourceFormat(format, origin: usingPlaceholder ? "仪表占位编码输出" : videoExperiment.passthrough ? "仪表原始码流直通输出" : "仪表 Baseline 编码输出") }
         sourceFormat = format; dimensions = size
         let annex = try Self.annexB(sample, keyframe: keyframe)
         encodedFrames += 1; encodedBytes += annex.count
@@ -562,19 +705,26 @@ final class EasyConnSender {
     }
     /// 切换目标尺寸时清空旧尺寸 GOP，并用缓存输入关键帧重新起播。
     private func configureOutput(_ size: InstrumentVideoProfile.Size) throws {
-        let changed = configuredDimensions.width != Int32(size.width) || configuredDimensions.height != Int32(size.height) || transcoder.experiment != videoExperiment
+        // 直通模式仅为本机生成的占位画面准备默认编码器，原始 CarPlay 帧不经过它。
+        let encodingExperiment = videoExperiment.passthrough ? InstrumentVideoExperiment.defaults : videoExperiment
+        let changed = configuredDimensions.width != Int32(size.width) || configuredDimensions.height != Int32(size.height) || transcoder.experiment != encodingExperiment
         if changed {
             let placeholder = usingPlaceholder
             resetVideoOnQueue(clearInput: false)
             configuredDimensions = CMVideoDimensions(width: Int32(size.width), height: Int32(size.height))
-            try transcoder.configure(size: size, experiment: videoExperiment)
+            try transcoder.configure(size: size, experiment: encodingExperiment)
             usingPlaceholder = placeholder
-            if let input = lastInputKeyframe,
-               let output = try transcoder.process(input, keyframe: true, forceOutput: true) {
-                try storeEncoded(output.sample, keyframe: output.keyframe)
+            if let input = lastInputKeyframe {
+                if videoExperiment.passthrough && !placeholder {
+                    if let original = try? Self.passthroughSample(input, expectedSize: size) {
+                        try storeEncoded(original, keyframe: true)
+                    }
+                } else if let output = try transcoder.process(input, keyframe: true, forceOutput: true) {
+                    try storeEncoded(output.sample, keyframe: output.keyframe)
+                }
             }
-            log("仪表目标尺寸已切换为 \(size.title)，旧尺寸缓存已清空；后续帧统一重新编码。")
-        } else { try transcoder.configure(size: size, experiment: videoExperiment) }
+            log("仪表目标尺寸已切换为 \(size.title)，旧尺寸缓存已清空；CarPlay 视频模式=\(videoExperiment.passthrough ? "原始码流直通" : "重新编码")。")
+        } else { try transcoder.configure(size: size, experiment: encodingExperiment) }
     }
     private func resetVideoOnQueue(clearInput: Bool = true) {
         resetOutputPreview()
@@ -582,7 +732,7 @@ final class EasyConnSender {
         h264 = []; h264Bytes = 0; awaitingKeyframe = true
         dimensions = CMVideoDimensions(width: 0, height: 0); sourceFormat = nil
         startupGOP = []; startupBytes = 0; usingPlaceholder = false
-        inputFormatForLog = nil; transcoder.reset()
+        inputFormatForLog = nil; rejectedPassthroughSize = nil; inputDiagnosticsEnabled = false; transcoder.reset()
     }
     /// 占位帧不受实时视频丢帧限流影响；缓存供首次协商，只向已启动接收端发送一次。
     func enqueuePlaceholder(_ sample: CMSampleBuffer) {

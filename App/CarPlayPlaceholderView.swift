@@ -6,10 +6,10 @@ final class CarPlayPlaceholderView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         overrideUserInterfaceStyle = .light
-        backgroundColor = UIColor(red: 0.89, green: 0.95, blue: 0.99, alpha: 1)
+        backgroundColor = UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1)
         isUserInteractionEnabled = false
         let icon = UIImageView(image: UIImage(systemName: "car.side.fill"))
-        icon.contentMode = .scaleAspectFit; icon.tintColor = .systemTeal
+        icon.contentMode = .scaleAspectFit; icon.tintColor = .systemBlue
         icon.heightAnchor.constraint(equalToConstant: 34).isActive = true
         let caption = UILabel(); caption.text = "CarPlay 画面"
         caption.font = .systemFont(ofSize: 18, weight: .medium); caption.textColor = .black

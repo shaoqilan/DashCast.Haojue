@@ -39,6 +39,8 @@ final class DashCastTabBarController: UITabBarController {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .light
         view.backgroundColor = .systemGroupedBackground
+        view.tintColor = .systemBlue
+        tabBar.tintColor = .systemBlue
         let receiver = DashCastAutomationAccess.session.controllerForDisplay()
         let casting = CarPlayNavigationController(rootViewController: receiver)
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)

@@ -29,6 +29,24 @@ public enum InstrumentVideoProfile {
     }
 }
 
+/// 同一轮会话对每个仪表尺寸最多自动重启一次，避免输出持续不匹配时循环重启。
+public struct InstrumentPassthroughRestartPolicy {
+    private var attemptedTargets = Set<String>()
+
+    public init() {}
+
+    /// 仅对尚未尝试过且确实不匹配的目标尺寸批准一次重启。
+    public mutating func requestRestart(input: InstrumentVideoProfile.Size, target: InstrumentVideoProfile.Size) -> Bool {
+        guard input != target else { return false }
+        return attemptedTargets.insert(target.rawValue).inserted
+    }
+
+    /// 手动启动或重新连接仪表后开始新一轮适配。
+    public mutating func reset() {
+        attemptedTargets.removeAll()
+    }
+}
+
 /// 仪表画质对照实验；默认值完整保留原来的编码路径。
 public struct InstrumentVideoExperiment: Equatable {
     public enum Bitrate: String, CaseIterable {
@@ -72,30 +90,34 @@ public struct InstrumentVideoExperiment: Equatable {
     public var matrix: Matrix = .automatic
     public var range: Range = .automatic
     public var dither = false
+    /// 保留原始 H.264 图像数据，跳过仪表转码与画质处理；默认关闭。
+    public var passthrough = false
     public static let defaults = InstrumentVideoExperiment()
-    public static let preferenceKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither"]
+    public static let preferenceKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither", "videoExperimentPassthrough"]
 
-    public init(bitrate: Bitrate = .standard, matrix: Matrix = .automatic, range: Range = .automatic, dither: Bool = false) {
-        self.bitrate = bitrate; self.matrix = matrix; self.range = range; self.dither = dither
+    public init(bitrate: Bitrate = .standard, matrix: Matrix = .automatic, range: Range = .automatic, dither: Bool = false, passthrough: Bool = false) {
+        self.bitrate = bitrate; self.matrix = matrix; self.range = range; self.dither = dither; self.passthrough = passthrough
     }
     public var explicitColor: Bool { matrix != .automatic || range != .automatic }
     public var fullRange: Bool { range == .full }
     /// 单独选择范围时使用明确的 BT.709 矩阵；只选择矩阵时采用视频范围。
     public var resolvedMatrix: Matrix { matrix == .bt601 ? .bt601 : .bt709 }
     public var summary: String {
-        "码率=\(bitrate.value) 矩阵=\(matrix.rawValue) 范围=\(range.rawValue) 显式转换=\(explicitColor) 抖动=\(dither)"
+        "码率=\(bitrate.value) 矩阵=\(matrix.rawValue) 范围=\(range.rawValue) 显式转换=\(explicitColor) 抖动=\(dither) 直通=\(passthrough)"
     }
     public static func load(from defaults: UserDefaults = .standard) -> InstrumentVideoExperiment {
         return InstrumentVideoExperiment(bitrate: Bitrate(rawValue: defaults.string(forKey: preferenceKeys[0]) ?? "") ?? .standard,
             matrix: Matrix(rawValue: defaults.string(forKey: preferenceKeys[1]) ?? "") ?? .automatic,
             range: Range(rawValue: defaults.string(forKey: preferenceKeys[2]) ?? "") ?? .automatic,
-            dither: defaults.bool(forKey: preferenceKeys[3]))
+            dither: defaults.bool(forKey: preferenceKeys[3]),
+            passthrough: defaults.bool(forKey: preferenceKeys[4]))
     }
     public func save(to defaults: UserDefaults = .standard) {
         defaults.set(bitrate.rawValue, forKey: Self.preferenceKeys[0])
         defaults.set(matrix.rawValue, forKey: Self.preferenceKeys[1])
         defaults.set(range.rawValue, forKey: Self.preferenceKeys[2])
         defaults.set(dither, forKey: Self.preferenceKeys[3])
+        defaults.set(passthrough, forKey: Self.preferenceKeys[4])
     }
     /// 将目标 RGB 编码值换算为 YCbCr；色度在调用方平均后再量化为 4:2:0。
     public func components(red: Double, green: Double, blue: Double) -> (y: Double, cb: Double, cr: Double) {

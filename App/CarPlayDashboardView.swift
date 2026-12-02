@@ -19,7 +19,7 @@ final class CarPlayDashboardView: UIView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -30),
             stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor), stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)])
-        silentKeepAliveDot.backgroundColor = .systemGreen
+        silentKeepAliveDot.backgroundColor = .systemBlue
         silentKeepAliveDot.layer.cornerRadius = 5
         silentKeepAliveDot.isHidden = true
         silentKeepAliveDot.isAccessibilityElement = true
@@ -32,7 +32,7 @@ final class CarPlayDashboardView: UIView {
         DashCastPageHeader.configureActionButton(scan, systemName: "qrcode.viewfinder", prominent: false)
         scan.accessibilityLabel = "扫码连接仪表"
         let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveDot, trailingView: scan)
-        stack.addArrangedSubview(header); stack.setCustomSpacing(28, after: header)
+        stack.addArrangedSubview(header); stack.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
         for (button, text) in [(start, "开启CarPlay"), (instrument, "连接仪表")] {
             var style = UIButton.Configuration.filled(); style.title = text; style.cornerStyle = .capsule
             style.baseForegroundColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1); style.baseBackgroundColor = .white.withAlphaComponent(0.87)
@@ -64,7 +64,7 @@ final class CarPlayDashboardView: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 由静音播放器实际状态驱动标题后的绿色指示灯；停止或中断时隐藏。
+    /// 由静音播放器实际状态驱动标题后的蓝色指示灯；停止或中断时隐藏。
     func setSilentKeepAliveRunning(_ running: Bool) {
         silentKeepAliveRunning = running
         silentKeepAliveDot.isHidden = !running
@@ -95,6 +95,9 @@ final class CarPlayDashboardView: UIView {
 
 /// 各页面沿用投屏首页的标题样式；标题内容、右侧操作及正文仍由各页面提供。
 final class DashCastPageHeader: UIStackView {
+    /// 标题区域下沿到首张操作卡片上沿的统一间距。
+    static let contentSpacing: CGFloat = 28
+
     init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil) {
         super.init(frame: .zero)
         axis = .horizontal; alignment = .center; spacing = 10
@@ -141,7 +144,7 @@ final class DashCastPageHeader: UIStackView {
             configuration.background.strokeWidth = 0.5
         }
         configuration.image = UIImage(systemName: systemName)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: systemName == "checkmark" ? 24 : 22, weight: .medium)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
         configuration.baseForegroundColor = prominent ? .white : .label
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .zero
