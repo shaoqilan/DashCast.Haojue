@@ -81,13 +81,16 @@ try:
         assert device.get('phoneOs') != 'iOS', 'TDS uses standard ports, not official RV ports'
         reverse = connect(10922)
         request(reverse, 0x20000)
-        # 已停用的天气请求（含异常载荷、重复请求和旧结果确认）均不回包；心跳继续正常响应。
-        for body in [b'invalid', b'', b'']:
-            forward.sendall(business(0x10630, body))
-        assert request(forward, 0x70000000) == b'', 'Ignored weather requests must not emit ACK/error replies'
+        # 实机在天气确认之后才继续控制协商；停用查询不能省略这个协议确认。
+        forward.sendall(business(0x10630, b'invalid'))
+        command, body = read_business(forward)
+        assert command == 0x80000020 and json.loads(body)['errCode'] == -2147483647
+        for _ in range(2):
+            assert request(forward, 0x10630) == b'', 'Weather receipt must ACK without starting a query'
+        assert request(forward, 0x70000000) == b''
         reverse.sendall(business(0x20341))
         assert request(reverse, 0x70000000) == b'', 'Disabled weather must not emit result messages'
-        print('PASS: weather requests ignored without ACK/results; both business channels remain responsive')
+        print('PASS: weather ACK precedes control setup; no weather result; both business channels remain responsive')
         control_stream = connect(10921)
         assert control(control_stream, 64) == b'', 'Control heartbeat must not advance the capture phase'
         if run != 2:
@@ -232,6 +235,8 @@ try:
     assert '仪表未查询版本，直接发送视频配置' in diagnostic_text
     assert 'supportCodec=2' in diagnostic_text and 'supportExtendProtocol=1' in diagnostic_text
     assert '本端应答 supportExtendProtocol=0' in diagnostic_text
+    assert '已发送请求确认 0x00010631' in diagnostic_text
+    assert '天气结果已提交反向业务通道' not in diagnostic_text
     assert private_marker.decode() not in diagnostic_text
     close_all()
     print('PASS: out-of-order control rejection retains command/phase snapshot without logging payload')

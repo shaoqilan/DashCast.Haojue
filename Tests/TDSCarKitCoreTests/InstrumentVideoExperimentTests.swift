@@ -7,7 +7,6 @@ final class InstrumentVideoExperimentTests: XCTestCase {
         XCTAssertEqual(value.bitrate.value, 4_194_304)
         XCTAssertFalse(value.explicitColor)
         XCTAssertFalse(value.dither)
-        XCTAssertFalse(value.passthrough)
         XCTAssertEqual(InstrumentVideoExperiment(bitrate: .low).bitrate.value, 2_000_000)
         XCTAssertEqual(InstrumentVideoExperiment(bitrate: .high).bitrate.value, 6_000_000)
     }
@@ -18,7 +17,7 @@ final class InstrumentVideoExperimentTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("test-wifi", forKey: "wifiSSID")
         defaults.set(true, forKey: "silentAudioKeepAlive")
-        let selected = InstrumentVideoExperiment(bitrate: .low, matrix: .bt601, range: .full, dither: true, passthrough: true)
+        let selected = InstrumentVideoExperiment(bitrate: .low, matrix: .bt601, range: .full, dither: true)
         selected.save(to: defaults)
         XCTAssertEqual(InstrumentVideoExperiment.load(from: defaults), selected)
         InstrumentVideoExperiment.defaults.save(to: defaults)
@@ -27,17 +26,6 @@ final class InstrumentVideoExperimentTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: "silentAudioKeepAlive"))
         for key in InstrumentVideoExperiment.preferenceKeys.prefix(3) { defaults.set("invalid", forKey: key) }
         XCTAssertEqual(InstrumentVideoExperiment.load(from: defaults), .defaults)
-    }
-
-    func testPassthroughRestartsOnlyOncePerTargetUntilReset() {
-        let input = InstrumentVideoProfile.Size(width: 800, height: 384)!
-        let target = InstrumentVideoProfile.Size(width: 800, height: 400)!
-        var policy = InstrumentPassthroughRestartPolicy()
-        XCTAssertFalse(policy.requestRestart(input: target, target: target))
-        XCTAssertTrue(policy.requestRestart(input: input, target: target))
-        XCTAssertFalse(policy.requestRestart(input: input, target: target))
-        policy.reset()
-        XCTAssertTrue(policy.requestRestart(input: input, target: target))
     }
 
     func testRangeEndpointsAndNeutralChroma() {

@@ -49,7 +49,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let autoStop = UISwitch()
     private let diagnosticLogging = UISwitch()
     private let videoDither = UISwitch()
-    private let videoPassthrough = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -74,7 +73,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", style: .plain, target: self, action: #selector(cancel))
         }
         if purpose == .settings {
-            DashCastPageHeader.configureActionButton(saveButton, systemName: "square.and.arrow.down", prominent: true)
+            DashCastPageHeader.configureActionButton(saveButton, icon: .save, prominent: true)
             saveButton.accessibilityLabel = "保存设置"
             saveButton.addTarget(self, action: #selector(save), for: .touchUpInside)
         }
@@ -101,7 +100,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
         password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
         videoDither.accessibilityLabel = "轻微抖动（改善渐变色阶）"
-        videoPassthrough.accessibilityLabel = "原始码流直通"
         diagnosticLogging.accessibilityLabel = "诊断日志"
         diagnosticLogging.onTintColor = .systemBlue
         diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
@@ -121,7 +119,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         for field in [ssid, password, host, channel, carPlayPort] {
             field.addTarget(self, action: #selector(formEdited), for: .editingChanged)
         }
-        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay, videoDither, videoPassthrough] {
+        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay, videoDither] {
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(formEdited), for: .valueChanged)
         }
@@ -163,7 +161,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func currentFormState() -> FormState {
         var experiment = draft.videoExperiment
         experiment.dither = videoDither.isOn
-        experiment.passthrough = videoPassthrough.isOn
         return FormState(
             textValues: [ssid, password, host, channel, carPlayPort].map { $0.text ?? "" },
             switches: [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay].map { $0.isOn },
@@ -175,7 +172,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func updateSaveButton() {
         guard purpose == .settings else { return }
         let changed = savedFormState.map { currentFormState() != $0 } ?? false
-        var configuration = DashCastPageHeader.actionButtonConfiguration(systemName: "square.and.arrow.down", prominent: changed)
+        var configuration = DashCastPageHeader.actionButtonConfiguration(icon: .save, prominent: changed)
         if !changed { configuration.baseForegroundColor = .tertiaryLabel }
         saveButton.tintColor = changed ? .systemBlue : .tertiaryLabel
         saveButton.isEnabled = changed
@@ -197,7 +194,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         channel.text = String(draft.wifiChannel); carPlayPort.text = String(draft.carPlayPort)
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
         videoDither.isOn = draft.videoExperiment.dither
-        videoPassthrough.isOn = draft.videoExperiment.passthrough
         background.isOn = draft.keepBackground
         liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
         residentSilentAudio.isOn = draft.silentAudioKeepAlive && draft.residentSilentAudioKeepAlive
@@ -231,7 +227,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .automatic: return 3
         case .carPlay: return 5
         case .background: return visibleBackgroundRows.count
-        case .experiments: return 6
+        case .experiments: return 5
         case .about: return 2
         }
     }
@@ -239,7 +235,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if purpose == .connect && section == 2 { return nil }
         return Section(rawValue: section)?.title
     }
-    /// 首个分组标题占用统一内容间距，避免与容器留白叠加后使首张卡片偏低。
+    /// 首个分组名保留独立行高，标题与正文的留白由外层容器提供。
     override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
         if embedded && section == Section.network.rawValue {
             return DashCastPageHeader.contentSpacing
@@ -248,7 +244,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard purpose == .settings, section == Section.experiments.rawValue else { return nil }
-        return "修改后点击保存，重新连接仪表后生效。每次只调整一项，用同一画面对比。自动矩阵配合指定范围时使用 BT.709；指定矩阵配合自动范围时使用视频范围。6 Mbps 可能超出仪表承受能力；轻微抖动可能增加颗粒感。原始码流直通跳过码率、色彩、亮度和抖动处理，仪表不支持原始编码时可能无画面；尺寸不匹配会尝试重启 CarPlay 一次。"
+        return "修改后点击保存，重新连接仪表后生效。每次只调整一项，用同一画面对比。自动矩阵配合指定范围时使用 BT.709；指定矩阵配合自动范围时使用视频范围。6 Mbps 可能超出仪表承受能力；轻微抖动可能增加颗粒感。"
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
@@ -299,16 +295,15 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活", "静音音频保活常驻"][row]
             cell.accessoryView = [background, liveActivity, silentAudio, residentSilentAudio][row]
         } else if section == .experiments {
-            cell.textLabel?.text = ["输出码率", "色彩转换", "亮度范围", "轻微抖动", "原始码流直通", "恢复默认画质配置"][indexPath.row]
+            cell.textLabel?.text = ["输出码率", "色彩转换", "亮度范围", "轻微抖动", "恢复默认画质配置"][indexPath.row]
             switch indexPath.row {
             case 0: cell.detailTextLabel?.text = draft.videoExperiment.bitrate.title
             case 1: cell.detailTextLabel?.text = draft.videoExperiment.matrix.title
             case 2: cell.detailTextLabel?.text = draft.videoExperiment.range.title
             case 3: cell.accessoryView = videoDither
-            case 4: cell.accessoryView = videoPassthrough
             default: cell.textLabel?.textColor = .systemBlue
             }
-            if indexPath.row != 3 && indexPath.row != 4 {
+            if indexPath.row != 3 {
                 cell.selectionStyle = .default
                 if indexPath.row < 3 { cell.accessoryType = .disclosureIndicator }
             }
@@ -344,8 +339,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     /// 实验选项只修改当前表单，完成时保存；恢复默认不重置网络或保活设置。
     private func chooseVideoExperiment(row: Int) {
-        if row == 5 {
-            draft.videoExperiment = .defaults; videoDither.isOn = false; videoPassthrough.isOn = false
+        if row == 4 {
+            draft.videoExperiment = .defaults; videoDither.isOn = false
             updateSaveButton()
             tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
             return
@@ -431,7 +426,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         value.squareCarPlay = squareCarPlay.isOn
         value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         value.videoExperiment.dither = videoDither.isOn
-        value.videoExperiment.passthrough = videoPassthrough.isOn
         return value
     }
     @objc private func save() {
@@ -485,7 +479,7 @@ final class DashCastSettingsPageViewController: UIViewController {
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
             header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
             header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-            formView.topAnchor.constraint(equalTo: header.bottomAnchor),
+            formView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DashCastPageHeader.contentSpacing),
             formView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             formView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             formView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)

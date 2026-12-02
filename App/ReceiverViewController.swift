@@ -24,7 +24,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
     private var instrumentState = EasyConnSender.ConnectionState.disconnected
-    private var passthroughRestartPolicy = InstrumentPassthroughRestartPolicy()
     private var lastVideoTime = TimeInterval(0)
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
@@ -168,9 +167,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
-        easyConn.onPassthroughSizeMismatch = { [weak self] actual, target in
-            self?.adaptCarPlayForPassthrough(actual: actual, target: target)
-        }
 
         easyConn.onConnectedResolution = { [weak self] size in
             guard let self else { return }
@@ -179,15 +175,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             InstrumentSettings.rememberConnectedResolution(size)
             self.log("已记录最近连接仪表的分辨率：\(size.title)。")
             if self.running && previous != size {
-                if self.settings.videoExperiment.passthrough {
-                    // 尺寸回调先于连接状态回调，推迟到本轮连接状态更新完成后适配。
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, let actual = self.video.videoSize else { return }
-                        self.adaptCarPlayForPassthrough(actual: actual, target: size)
-                    }
-                } else {
-                    self.log("CarPlay 会话继续运行，当前画面等比转码到新仪表尺寸；下次启动 CarPlay 使用该尺寸。")
-                }
+                self.log("CarPlay 会话继续运行，当前画面等比转码到新仪表尺寸；下次启动 CarPlay 使用该尺寸。")
             }
         }
         easyConn.onConnectionState = { [weak self] state in
@@ -204,7 +192,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             let wasConnected = self.instrumentState == .connected
             self.instrumentState = state; self.refreshButtons()
             if state == .disconnected {
-                self.passthroughRestartPolicy.reset()
                 self.stopCarPlayAfterInstrumentDisconnect(wasConnected: wasConnected)
             }
             if state == .connected, !wasConnected, self.settings.autoStartCarPlay, !self.running {
@@ -282,7 +269,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         if running { stopCarPlay(reason: displayedVideo ? "用户停止 CarPlay" : "用户取消 CarPlay 连接") } else { startCarPlay() }
     }
     private func startCarPlay() {
-        passthroughRestartPolicy.reset()
         loadIdentityIfNeeded()
         guard identity != nil else { return }
         do { try requestCarPlayStart() }
@@ -291,20 +277,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             if settings.ssid.isEmpty || !settings.passwordIsKnown { openSettings() }
         }
     }
-    /// 直通尺寸不符时按仪表尺寸重新启动 CarPlay；同一目标失败后不反复重启。
-    private func adaptCarPlayForPassthrough(actual: InstrumentVideoProfile.Size, target: InstrumentVideoProfile.Size) {
-        guard running, instrumentState == .connected, settings.videoExperiment.passthrough,
-              settings.resolution == target, actual != target else { return }
-        guard passthroughRestartPolicy.requestRestart(input: actual, target: target) else {
-            log("直通自动适配已尝试：输入仍为 \(actual.title)，仪表要求 \(target.title)；已暂停不匹配画面，未再次重启或转码。")
-            return
-        }
-        log("直通尺寸自动适配：当前输入 \(actual.title)，按仪表 \(target.title) 重启 CarPlay 一次；保留仪表连接。")
-        stopCarPlay(reason: "适配原始码流直通尺寸")
-        do { try requestCarPlayStart() }
-        catch { log("直通自动重启 CarPlay 失败：\(error.localizedDescription)") }
-    }
-
     /// 共用启动入口；快捷指令失败时抛出错误，不在后台弹出设置页面。
     private func requestCarPlayStart() throws {
         guard !running else { return }
@@ -484,7 +456,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func joinAndConnect(_ value: InstrumentSettings, automationOwned: Bool = false) {
         guard instrumentState == .disconnected, !instrumentOperation.isActive else { return }
-        passthroughRestartPolicy.reset()
         settings = value
         log("[连接网络诊断] 发起连接 app=\(UIApplication.shared.applicationState.rawValue) protectedData=\(UIApplication.shared.isProtectedDataAvailable) backgroundTimeRemaining=\(UIApplication.shared.backgroundTimeRemaining)；总期限 90 秒，最多三轮。")
         beginInstrumentBackgroundTask()

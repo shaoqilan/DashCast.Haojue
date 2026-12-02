@@ -105,14 +105,6 @@ enum EasyConnSmoke {
         precondition(frame.signal.wait(timeout: .now() + 10) == .success)
         let sample = frame.sample!
         let annex = try EasyConnSender.annexB(sample, keyframe: true)
-        let inputDimensions = CMVideoFormatDescriptionGetDimensions(CMSampleBufferGetFormatDescription(sample)!)
-        let inputSize = InstrumentVideoProfile.Size(width: Int(inputDimensions.width), height: Int(inputDimensions.height))!
-        let original = try EasyConnSender.passthroughSample(sample, expectedSize: inputSize)
-        precondition((original as AnyObject) === (sample as AnyObject), "Passthrough must retain the original compressed sample")
-        let originalAnnex = try EasyConnSender.annexB(original, keyframe: true)
-        precondition(originalAnnex == annex, "Passthrough must preserve compressed image data")
-        let wrongSize = InstrumentVideoProfile.Size(width: inputSize.width + 2, height: inputSize.height)!
-        rejects { _ = try EasyConnSender.passthroughSample(sample, expectedSize: wrongSize) }
         precondition(annex.starts(with: [0,0,0,1]))
         precondition(annex[4] & 31 == 7)
         precondition(annex.suffix(6) == Data([0, 0, 0, 1, 0x09, 0xf0]), "streaming decoder must see an AU boundary before another picture arrives")

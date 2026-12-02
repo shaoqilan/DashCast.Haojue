@@ -29,7 +29,7 @@ final class CarPlayDashboardView: UIView {
         dotWidth.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([dotWidth,
             silentKeepAliveDot.heightAnchor.constraint(equalToConstant: 10)])
-        DashCastPageHeader.configureActionButton(scan, systemName: "qrcode.viewfinder", prominent: false)
+        DashCastPageHeader.configureActionButton(scan, icon: .scan, prominent: false)
         scan.accessibilityLabel = "扫码连接仪表"
         let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveDot, trailingView: scan)
         stack.addArrangedSubview(header); stack.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
@@ -95,8 +95,38 @@ final class CarPlayDashboardView: UIView {
 
 /// 各页面沿用投屏首页的标题样式；标题内容、右侧操作及正文仍由各页面提供。
 final class DashCastPageHeader: UIStackView {
-    /// 标题区域下沿到首张操作卡片上沿的统一间距。
+    /// 标题区域下沿到首项正文内容的统一留白。
     static let contentSpacing: CGFloat = 28
+
+    /// 标题按钮仅提供扫码和保存两种图标，避免将保存误用为下载图标。
+    enum ActionIcon { case scan, save }
+
+    /// 使用模板图像绘制软盘轮廓，沿用按钮的蓝色或禁用灰色。
+    private static let floppyDiskImage: UIImage = {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22))
+        return renderer.image { context in
+            let canvas = context.cgContext
+            canvas.setStrokeColor(UIColor.black.cgColor)
+            canvas.setLineWidth(1.7)
+            canvas.setLineCap(.round); canvas.setLineJoin(.round)
+            canvas.move(to: CGPoint(x: 4, y: 2))
+            canvas.addLine(to: CGPoint(x: 15, y: 2))
+            canvas.addLine(to: CGPoint(x: 20, y: 7))
+            canvas.addLine(to: CGPoint(x: 20, y: 18.5))
+            canvas.addQuadCurve(to: CGPoint(x: 18.5, y: 20), control: CGPoint(x: 20, y: 20))
+            canvas.addLine(to: CGPoint(x: 3.5, y: 20))
+            canvas.addQuadCurve(to: CGPoint(x: 2, y: 18.5), control: CGPoint(x: 2, y: 20))
+            canvas.addLine(to: CGPoint(x: 2, y: 3.5))
+            canvas.addQuadCurve(to: CGPoint(x: 4, y: 2), control: CGPoint(x: 2, y: 2))
+            canvas.closePath(); canvas.strokePath()
+            canvas.addRect(CGRect(x: 7, y: 2, width: 7, height: 5.5)); canvas.strokePath()
+            canvas.move(to: CGPoint(x: 6, y: 20))
+            canvas.addLine(to: CGPoint(x: 6, y: 12))
+            canvas.addLine(to: CGPoint(x: 16, y: 12))
+            canvas.addLine(to: CGPoint(x: 16, y: 20))
+            canvas.strokePath()
+        }.withRenderingMode(.alwaysTemplate)
+    }()
 
     init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil) {
         super.init(frame: .zero)
@@ -115,9 +145,9 @@ final class DashCastPageHeader: UIStackView {
         heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
     /// 标题操作统一使用圆形图标按钮，尺寸与阴影只在初始化时设置。
-    static func configureActionButton(_ button: UIButton, systemName: String, prominent: Bool) {
+    static func configureActionButton(_ button: UIButton, icon: ActionIcon, prominent: Bool) {
         button.tintColor = prominent ? .systemBlue : .label
-        button.configuration = actionButtonConfiguration(systemName: systemName, prominent: prominent)
+        button.configuration = actionButtonConfiguration(icon: icon, prominent: prominent)
         if #available(iOS 26.0, macCatalyst 26.0, *) {
             // 新系统由原生玻璃样式提供边缘与阴影。
         } else {
@@ -133,7 +163,7 @@ final class DashCastPageHeader: UIStackView {
     }
 
     /// 生成可随保存状态切换的圆形外观，不重复添加布局约束。
-    static func actionButtonConfiguration(systemName: String, prominent: Bool) -> UIButton.Configuration {
+    static func actionButtonConfiguration(icon: ActionIcon, prominent: Bool) -> UIButton.Configuration {
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, macCatalyst 26.0, *) {
             configuration = prominent ? .prominentGlass() : .glass()
@@ -143,7 +173,10 @@ final class DashCastPageHeader: UIStackView {
             configuration.background.strokeColor = UIColor.separator.withAlphaComponent(0.2)
             configuration.background.strokeWidth = 0.5
         }
-        configuration.image = UIImage(systemName: systemName)
+        switch icon {
+        case .scan: configuration.image = UIImage(systemName: "qrcode.viewfinder")
+        case .save: configuration.image = floppyDiskImage
+        }
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
         configuration.baseForegroundColor = prominent ? .white : .label
         configuration.cornerStyle = .capsule

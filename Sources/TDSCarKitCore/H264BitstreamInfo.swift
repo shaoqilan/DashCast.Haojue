@@ -36,7 +36,7 @@ public enum H264BitstreamInfo {
         }
     }
 
-    /// 解析 SPS 中与直通兼容性相关的头部字段；不支持的档次保留为未知。
+    /// 解析 SPS 中的编码档次、色度采样和位深字段；不支持的档次保留为未知。
     public static func sequence(_ nal: Data) throws -> Sequence {
         guard let first = nal.first, first & 0x80 == 0, first & 31 == 7 else { throw Failure.invalid }
         var reader = Reader(nal)
