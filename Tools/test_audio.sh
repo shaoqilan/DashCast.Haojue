@@ -3,6 +3,11 @@ set -euo pipefail
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
 work_dir="$(mktemp -d /private/tmp/tds-carkit-audio.XXXXXX)"
 trap 'rm -rf "$work_dir"' EXIT
+# 假对象验证私有调用边界，不激活系统媒体中心或播放音频。
+xcrun clang -fobjc-arc -fblocks -framework Foundation -framework MediaPlayer \
+  -I "$project_root/App" "$project_root/App/PrivateNowPlayingActivation.m" \
+  "$project_root/Tools/PrivateNowPlayingActivationSmoke.m" -o "$work_dir/private-activation-test"
+"$work_dir/private-activation-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/App/PlaybackAudioSession.swift" "$project_root/App/RuntimeDiagnostics.swift" "$project_root/Tools/PlaybackAudioSessionSmoke.swift" -o "$work_dir/session-test"
 "$work_dir/session-test"
