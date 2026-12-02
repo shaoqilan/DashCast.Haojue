@@ -161,10 +161,11 @@ assert json.loads((music_root / 'Resources/Localizable.xcstrings').read_text(enc
 plistlib.loads((music_root / 'Resources/PrivacyInfo.xcprivacy').read_bytes())
 upstream = json.loads((music_root / 'UPSTREAM.json').read_text(encoding='utf-8'))
 modified = set()
-for name, digest in upstream['files'].items():
+for name, digest in upstream['files_lf_sha256'].items():
     path = music_root / 'Source' / name
     assert path.is_file(), f'Missing upstream file: {name}'
-    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+    # Git 在 Windows 和 macOS 检出时可能转换换行，先统一 LF 再验证源码内容。
+    if hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != digest:
         modified.add(name)
 assert modified == {'Playback/UnifiedPlaybackController.swift', 'UI/UniversalAppView.swift'}, modified
 print('PASS: isolated SanshuaiPlayer Swift module, complete sources, dependency/linkage, host resources, original icon and upstream integrity')
