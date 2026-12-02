@@ -720,8 +720,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         DispatchQueue.main.async { [weak self] in self?.logAudioRoute("系统音频中断 源uptime=\(observed) type=\(type) suspended=\(suspended)") }
     }
     private func logAudioRoute(_ event: String) {
-        let session = AVAudioSession.sharedInstance()
-        RuntimeDiagnostics.shared.record("\(event) uptime=\(ProcessInfo.processInfo.systemUptime) 输出=\(session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")) category=\(session.category.rawValue) mode=\(session.mode.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
+        PlaybackAudioSession.inspectionQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            RuntimeDiagnostics.shared.record("\(event) uptime=\(ProcessInfo.processInfo.systemUptime) 输出=\(session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")) category=\(session.category.rawValue) mode=\(session.mode.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
+        }
     }
 }
 
@@ -777,9 +779,14 @@ private final class MediaCommandLogMonitor {
     func recordContext(reason: String) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !registrations.isEmpty else { return }
-        let session = AVAudioSession.sharedInstance()
-        let outputs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
-        DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 实验状态：\(reason) 累计收到=\(receivedCommands) app=\(UIApplication.shared.applicationState.rawValue) category=\(session.category.rawValue) mode=\(session.mode.rawValue) 混音=\(session.categoryOptions.contains(.mixWithOthers)) 其他音频提示=\(session.isOtherAudioPlaying) 输出=\(outputs) \(context?() ?? "未提供播放器状态")；此采样不代表媒体命令路由归属。")
+        let count = receivedCommands
+        let state = UIApplication.shared.applicationState.rawValue
+        let detail = context?() ?? "未提供播放器状态"
+        PlaybackAudioSession.inspectionQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            let outputs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+            DiagnosticFileLog.shared.append("[应用] [媒体命令监听] 实验状态：\(reason) 累计收到=\(count) app=\(state) category=\(session.category.rawValue) mode=\(session.mode.rawValue) 混音=\(session.categoryOptions.contains(.mixWithOthers)) 其他音频提示=\(session.isOtherAudioPlaying) 输出=\(outputs) \(detail)；此采样不代表媒体命令路由归属。")
+        }
     }
 
     deinit {

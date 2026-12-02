@@ -42,6 +42,8 @@ final class AudioSessionNotificationObserver {
 
 /// 音频流和真实 PiP 共享媒体会话，任何一方结束都不能停用其他使用者。
 final class PlaybackAudioSession {
+    /// 路由切换时系统查询可能等待音频服务，诊断和界面采样不得占用主线程。
+    static let inspectionQueue = DispatchQueue(label: "DashCast.audio-session-inspection", qos: .utility)
     enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive }
     struct Configuration: Equatable {
         let pictureInPicture: Bool

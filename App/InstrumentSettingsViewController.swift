@@ -37,7 +37,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let host = UITextField()
     private let channel = UITextField()
     private let carPlayPort = UITextField()
-    private let audioRoutePicker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+    private lazy var audioRoutePicker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+    private var audioOutputTitle = "正在读取"
     private let background = UISwitch()
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
@@ -131,7 +132,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
         routeObserver = AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
             guard let self, self.purpose == .settings else { return }
-            self.tableView.reloadRows(at: [IndexPath(row: 1, section: Section.carPlay.rawValue)], with: .none)
+            self.refreshAudioOutput()
         }
     }
     override func viewWillAppear(_ animated: Bool) {
@@ -144,6 +145,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             tableView.reloadData()
         }
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
+        refreshAudioOutput()
         updateResolutionDisplay()
         updateSaveButton()
         if resolutionObserver == nil {
@@ -341,8 +343,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func chooseVideoExperiment(row: Int) {
         if row == 4 {
             draft.videoExperiment = .defaults; videoDither.isOn = false
-            updateSaveButton()
-            tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
+            refreshVideoExperimentValues()
             return
         }
         guard row < 3 else { return }
@@ -351,9 +352,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         func add(_ title: String, change: @escaping (inout InstrumentVideoExperiment) -> Void) {
             alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self else { return }
-                change(&self.draft.videoExperiment)
-                self.updateSaveButton()
-                self.tableView.reloadSections(IndexSet(integer: Section.experiments.rawValue), with: .none)
+                // 等选择弹层退出后再更新表单，避免与系统关闭动画同时修改布局。
+                self.dismiss(animated: true) { [weak self] in
+                    guard let self else { return }
+                    change(&self.draft.videoExperiment)
+                    self.refreshVideoExperimentValues()
+                }
             })
         }
         switch row {
@@ -363,12 +367,44 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = alert.popoverPresentationController {
-            popover.sourceView = tableView.cellForRow(at: IndexPath(row: row, section: Section.experiments.rawValue)) ?? view
-            popover.sourceRect = popover.sourceView?.bounds ?? .zero
+            // 表格在弹层生命周期内保持不变，不能把临时单元格作为锚点。
+            popover.sourceView = tableView
+            popover.sourceRect = tableView.rectForRow(at: IndexPath(row: row, section: Section.experiments.rawValue))
         }
         present(alert, animated: true)
     }
+
+    /// 原位更新实验值，保留单元格、滚动位置及系统弹层的视图关系。
+    private func refreshVideoExperimentValues() {
+        let titles = [draft.videoExperiment.bitrate.title, draft.videoExperiment.matrix.title, draft.videoExperiment.range.title]
+        for (row, title) in titles.enumerated() {
+            let indexPath = IndexPath(row: row, section: Section.experiments.rawValue)
+            tableView.cellForRow(at: indexPath)?.detailTextLabel?.text = title
+        }
+        updateSaveButton()
+    }
     private func currentAudioOutput() -> String {
+        return audioOutputTitle
+    }
+
+    /// 系统路由读取不阻塞主线程；原位更新文字，不拆卸系统路由选择器。
+    private func refreshAudioOutput() {
+        guard purpose == .settings else { return }
+        PlaybackAudioSession.inspectionQueue.async { [weak self] in
+            let title = Self.readAudioOutput()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.audioOutputTitle = title
+                let indexPath = IndexPath(row: 1, section: Section.carPlay.rawValue)
+                let label = self.tableView.cellForRow(at: indexPath)?.detailTextLabel
+                label?.text = title
+                label?.accessibilityLabel = "选择音频输出，当前" + title
+            }
+        }
+    }
+
+    /// 仅在音频采样队列读取当前输出设备。
+    private static func readAudioOutput() -> String {
         let names = AVAudioSession.sharedInstance().currentRoute.outputs.map { port -> String in
             switch port.portType {
             case .builtInSpeaker: return "扬声器"
