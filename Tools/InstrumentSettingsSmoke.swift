@@ -271,7 +271,12 @@ enum InstrumentSettingsSmoke {
             }
             _ = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
             let devices = info["hidDevices"] as! [[String: Any]]
-            precondition(devices.count == 1 && devices[0]["uuid"] as? String == "2a2a2a2a")
+            precondition(devices.count == 3, "touch, knob and media devices must all be advertised")
+            precondition(devices[0]["uuid"] as? String == "2a2a2a2a", "original touch UUID must remain stable")
+            precondition(Set(devices.compactMap { $0["uuid"] as? String }) == ["2a2a2a2a", "2a2a2a2b", "2a2a2a2c"])
+            precondition(devices[1]["hidDescriptor"] as? Data == CarPlayShortcut.knobDescriptor)
+            precondition(devices[2]["hidDescriptor"] as? Data == CarPlayShortcut.mediaDescriptor)
+            precondition(devices.allSatisfy { $0["displayUUID"] as? String == CarPlayInfo.displayID })
             let display = (info["displays"] as! [[String: Any]])[0]
             precondition(display["features"] as? Int == 10)
             precondition(display["widthPixels"] as? Int == config.width)
