@@ -7,6 +7,8 @@ final class CarPlayDashboardView: UIView {
     let placeholder = CarPlayPlaceholderView()
     let expand = UIButton(type: .system)
     let pictureInPicture = UIButton(type: .system)
+    var onShortcut: ((CarPlayShortcut) -> Void)?
+    private var shortcutButtons: [UIButton] = []
     private var instrumentConnected: Bool?
     private let silentKeepAliveWaveform = SilentKeepAliveWaveformView()
 
@@ -14,8 +16,11 @@ final class CarPlayDashboardView: UIView {
         super.init(frame: frame)
         overrideUserInterfaceStyle = .light
         backgroundColor = .systemGroupedBackground
-        let scroll = UIScrollView()
+        let scroll = CarPlayDashboardScrollView()
+        scroll.directInteractionView = preview
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        // 预览触摸立即送入 CarPlay；预览外保留页面原有的弹性滚动。
+        scroll.delaysContentTouches = false
         scroll.alwaysBounceVertical = true
         addSubview(scroll)
         let stack = UIStackView()
@@ -54,13 +59,21 @@ final class CarPlayDashboardView: UIView {
             placeholder.topAnchor.constraint(equalTo: preview.topAnchor),
             placeholder.bottomAnchor.constraint(equalTo: preview.bottomAnchor)
         ])
-        configureCapsule(start, title: "开启 CarPlay", symbol: "play.fill", fontSize: 17)
+        configureCapsule(start, title: "开启 CarPlay", symbol: "play", fontSize: 13)
         DashCastPageHeader.configureActionButton(expand, icon: .expand, prominent: false)
         expand.accessibilityLabel = "横屏全屏显示 CarPlay"
         expand.isEnabled = false
         let actions = UIStackView(arrangedSubviews: [start, expand])
         actions.alignment = .center; actions.spacing = 12
         stack.addArrangedSubview(actions)
+        let shortcutHeading = UILabel()
+        shortcutHeading.text = "快捷操作"
+        shortcutHeading.font = .systemFont(ofSize: 20, weight: .semibold)
+        shortcutHeading.textColor = .label
+        shortcutHeading.accessibilityTraits.insert(.header)
+        stack.setCustomSpacing(28, after: actions)
+        stack.addArrangedSubview(shortcutHeading)
+        stack.addArrangedSubview(makeShortcutPanel())
 
         // 保留画中画实现，入口继续隐藏；全屏按钮不再叠在预览上。
         pictureInPicture.setImage(UIImage(systemName: "pip.enter"), for: .normal)
@@ -80,6 +93,70 @@ final class CarPlayDashboardView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 三行三列的中性玻璃操作区；图标与文字统一颜色，不增加焦点副标题。
+    private func makeShortcutPanel() -> UIView {
+        let panel = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialLight))
+        panel.layer.cornerRadius = 24
+        panel.clipsToBounds = true
+        panel.layer.borderColor = UIColor.white.withAlphaComponent(0.7).cgColor
+        panel.layer.borderWidth = 0.5
+        let rows = UIStackView()
+        rows.axis = .vertical
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView.addSubview(rows)
+        NSLayoutConstraint.activate([
+            rows.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 8),
+            rows.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor, constant: -8),
+            rows.topAnchor.constraint(equalTo: panel.contentView.topAnchor, constant: 8),
+            rows.bottomAnchor.constraint(equalTo: panel.contentView.bottomAnchor, constant: -8)
+        ])
+        for rowIndex in 0..<3 {
+            if rowIndex > 0 {
+                let separator = UIView()
+                separator.backgroundColor = UIColor.separator.withAlphaComponent(0.3)
+                separator.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+                rows.addArrangedSubview(separator)
+            }
+            let row = UIStackView()
+            row.distribution = .fillEqually
+            for shortcut in CarPlayShortcut.allCases.dropFirst(rowIndex * 3).prefix(3) {
+                let button = UIButton(type: .system)
+                var style = UIButton.Configuration.plain()
+                style.title = shortcut.title
+                style.image = UIImage(systemName: shortcut.symbolName)
+                style.imagePlacement = .top; style.imagePadding = 8
+                style.baseForegroundColor = .label
+                style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
+                style.contentInsets = .init(top: 12, leading: 2, bottom: 12, trailing: 2)
+                style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                    var result = attributes
+                    result.font = .systemFont(ofSize: 14, weight: .regular)
+                    return result
+                }
+                button.configuration = style
+                button.accessibilityLabel = shortcut.title
+                button.isEnabled = false
+                button.addAction(UIAction { [weak self, weak button] _ in
+                    guard let button, button.isEnabled else { return }
+                    self?.onShortcut?(shortcut)
+                }, for: .touchUpInside)
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 82).isActive = true
+                row.addArrangedSubview(button)
+                shortcutButtons.append(button)
+            }
+            rows.addArrangedSubview(row)
+        }
+        return panel
+    }
+
+    /// 启动但控制通道尚未就绪时也禁用；停止或断线立即恢复禁用外观。
+    func setShortcutsEnabled(_ enabled: Bool) {
+        for button in shortcutButtons {
+            button.isEnabled = enabled
+            button.configuration?.baseForegroundColor = enabled ? .label : .tertiaryLabel
+        }
+    }
 
     /// 生成中性玻璃胶囊，旧系统使用同色背景回退。
     private func configureCapsule(_ button: UIButton, title: String, symbol: String, fontSize: CGFloat) {
@@ -127,6 +204,34 @@ final class CarPlayDashboardView: UIView {
     /// 只根据静音播放器实际运行状态显示保活波形。
     func setSilentKeepAliveRunning(_ running: Bool) {
         silentKeepAliveWaveform.setRunning(running)
+    }
+}
+
+/// 从预览内开始的拖动归 CarPlay 所有，其他区域仍保留正常页面滚动。
+private final class CarPlayDashboardScrollView: UIScrollView {
+    weak var directInteractionView: UIView?
+
+    /// 按拖动起点划分归属，即使手指移出预览边界也不改为滚动页面。
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer, let directInteractionView {
+            let location = panGestureRecognizer.location(in: self)
+            let translation = panGestureRecognizer.translation(in: self)
+            let origin = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            let previewOrigin = directInteractionView.convert(origin, from: self)
+            if directInteractionView.bounds.contains(previewOrigin) {
+                return false
+            }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// 不取消已交给预览及其子视图的触摸，确保拖动和抬起事件完整转发。
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        if let directInteractionView,
+            view === directInteractionView || view.isDescendant(of: directInteractionView) {
+            return false
+        }
+        return super.touchesShouldCancel(in: view)
     }
 }
 
@@ -202,6 +307,31 @@ final class DashCastPageHeader: UIStackView {
 
     /// 统一圆形操作按钮的扫码、保存和全屏图标。
     enum ActionIcon { case scan, save, expand }
+
+    /// 四个圆角轮廓表示展开全屏，模板着色随按钮启用状态变化。
+    private static let fullscreenImage: UIImage = {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22))
+        return renderer.image { context in
+            let canvas = context.cgContext
+            canvas.setStrokeColor(UIColor.black.cgColor)
+            canvas.setLineWidth(2.2)
+            canvas.setLineCap(.round)
+            canvas.setLineJoin(.round)
+            for horizontal in [false, true] {
+                for vertical in [false, true] {
+                    canvas.saveGState()
+                    canvas.translateBy(x: horizontal ? 22 : 0, y: vertical ? 22 : 0)
+                    canvas.scaleBy(x: horizontal ? -1 : 1, y: vertical ? -1 : 1)
+                    canvas.move(to: CGPoint(x: 2, y: 8))
+                    canvas.addLine(to: CGPoint(x: 2, y: 4))
+                    canvas.addQuadCurve(to: CGPoint(x: 4, y: 2), control: CGPoint(x: 2, y: 2))
+                    canvas.addLine(to: CGPoint(x: 8, y: 2))
+                    canvas.strokePath()
+                    canvas.restoreGState()
+                }
+            }
+        }.withRenderingMode(.alwaysTemplate)
+    }()
 
     /// 使用模板图像绘制软盘轮廓，沿用按钮的蓝色或禁用灰色。
     private static let floppyDiskImage: UIImage = {
@@ -279,7 +409,7 @@ final class DashCastPageHeader: UIStackView {
         switch icon {
         case .scan: configuration.image = UIImage(systemName: "qrcode.viewfinder")
         case .save: configuration.image = floppyDiskImage
-        case .expand: configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
+        case .expand: configuration.image = fullscreenImage
         }
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
         configuration.baseForegroundColor = prominent ? .white : .label

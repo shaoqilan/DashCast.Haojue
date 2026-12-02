@@ -31,3 +31,8 @@ https://creativecommons.org/licenses/by/4.0/
 Data is converted to the instrument weather JSON format (Chinese descriptions,
 SDK weather icons, rounded Celsius temperature and Beaufort wind force).
 The public endpoint is for non-commercial use. No API key is bundled.
+
+CarPlayShortcut.swift adapts knob/media HID descriptors and momentary report semantics from
+PlayPort AirPlayHid.kt and AirPlaySession.kt, commit 9a0882dd0ffe48e467b59d58b12d81391df55ade,
+under GPL-3.0-or-later. Existing touch descriptors and UUIDs are retained.
+https://github.com/youcci/playport/blob/9a0882dd0ffe48e467b59d58b12d81391df55ade/protocol/src/main/java/com/shilapi/xcertplay/airplay/AirPlayHid.kt

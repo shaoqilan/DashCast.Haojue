@@ -21,6 +21,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var pipPlaybackAllowed = true
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
+    private var shortcutChannelReady = false
     private var instrumentState = EasyConnSender.ConnectionState.disconnected
     /// 菜单仅随设备信息变化重建，避免播放状态刷新打断已展开的菜单。
     private var instrumentMenuDeviceName: String?
@@ -98,6 +99,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         } catch { log("认证错误：\(error.localizedDescription)") }
     }
     private func wireControls() {
+        dashboard.onShortcut = { [weak self] shortcut in
+            guard let self, self.running, self.displayedVideo, self.shortcutChannelReady else { return }
+            self.receiver.performShortcut(shortcut)
+        }
         dashboard.start.addTarget(self, action: #selector(toggleCarPlay), for: .touchUpInside)
         dashboard.instrument.addTarget(self, action: #selector(toggleInstrument), for: .touchUpInside)
         dashboard.scan.addTarget(self, action: #selector(scanInstrument), for: .touchUpInside)
@@ -105,6 +110,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         dashboard.pictureInPicture.addTarget(self, action: #selector(togglePictureInPicture), for: .touchUpInside)
     }
     private func wireSessions() {
+        receiver.onShortcutAvailabilityChanged = { [weak self] ready in
+            guard let self else { return }
+            self.shortcutChannelReady = ready
+            self.dashboard.setShortcutsEnabled(self.running && self.displayedVideo && ready)
+        }
         receiver.onLog = { [weak self] in self?.log($0) }
         receiver.onFailure = { [weak self] in self?.sessionFailed($0) }
         receiver.onControlConnected = { [weak self] in
@@ -194,12 +204,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func refreshButtons() {
         dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
+        dashboard.setShortcutsEnabled(running && displayedVideo && shortcutChannelReady)
         dashboard.start.configuration?.title = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
             : carPlayControlConnected ? "等待画面·取消" : "连接中·取消"
         dashboard.placeholder.setConnectionStatus(starting: running, controlConnected: carPlayControlConnected)
-        let normalColor = UIColor(red: 0.13, green: 0.20, blue: 0.24, alpha: 1)
+        let normalColor = UIColor.label
         dashboard.start.configuration?.baseForegroundColor = normalColor
-        dashboard.start.configuration?.image = UIImage(systemName: running ? "stop.fill" : "play.fill")
+        dashboard.start.configuration?.image = UIImage(systemName: running ? "stop" : "play")
         dashboard.start.isEnabled = running || identity != nil
         dashboard.instrument.configuration?.title = instrumentState == .connected ? "已连接仪表"
             : instrumentState == .connecting ? (waitingForWiFi ? "等待 Wi-Fi · 取消" : discoveringInstrument && !tryingDiscoveredEndpoint ? "发现仪表 · 取消" : "连接中 · 取消") : "连接仪表"
@@ -329,6 +340,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         receiver.start(configuration: config, identity: identity)
     }
     private func stopCarPlay(reason: String) {
+        shortcutChannelReady = false
+        dashboard.setShortcutsEnabled(false)
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil

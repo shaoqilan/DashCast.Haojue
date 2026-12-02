@@ -30,6 +30,12 @@ final class CarPlayMediaSession {
     private var lastKeyframeRequest = -Double.infinity
     var onLog: ((String) -> Void)?
     var onVideo: ((Data) -> Void)?
+    var onShortcutAvailabilityChanged: (() -> Void)?
+
+    /// 会话已 RECORD 且加密事件通道可写时才允许发送快捷操作。
+    var shortcutsAvailable: Bool {
+        return !stopped && recorded && event != nil && eventCipher != nil
+    }
     var onVehicleUIRequested: (() -> Void)?
     init(queue: DispatchQueue, secret: SymmetricKey, peerAddress: String, audioEnabled: Bool, squareCarPlay: Bool = false) {
         self.queue = queue; self.secret = secret; self.peerAddress = peerAddress; self.audioEnabled = audioEnabled
@@ -163,13 +169,16 @@ final class CarPlayMediaSession {
             guard let self, let connection, self.event === connection else { return }
             self.logEventDiagnostics(reason: "Event channel closed", force: true)
             self.event = nil; self.eventCipher = nil
+            self.onShortcutAvailabilityChanged?()
         }
         connection.start()
+        onShortcutAvailabilityChanged?()
     }
     /// RECORD 应答排入发送队列后，记录媒体会话就绪状态。
     func recordAccepted() {
         guard !stopped, !recorded else { return }
         recorded = true
+        onShortcutAvailabilityChanged?()
         onLog?("CarPlay 媒体会话已就绪，等待真实视频和手机音频请求。")
     }
 
@@ -239,13 +248,28 @@ final class CarPlayMediaSession {
         }
     }
 
+    /// 在现有加密事件队列中顺序发送快捷操作，不通过手机 App 跳转或视频坐标模拟。
+    func performShortcut(_ shortcut: CarPlayShortcut) {
+        guard shortcutsAvailable else { return }
+        do {
+            for command in shortcut.eventCommands {
+                try sendEventCommand(command)
+            }
+            onLog?("CarPlay 快捷操作已排队：\(shortcut.title)；实际执行结果以手机界面为准。")
+        } catch {
+            onLog?("CarPlay 快捷操作发送失败：\(shortcut.title)，\(error)")
+            event?.stop(); event = nil; eventCipher = nil
+            onShortcutAvailabilityChanged?()
+        }
+    }
+
     func touch(x: UInt16, y: UInt16, down: Bool) {
         guard event != nil, eventCipher != nil else { return }
         do {
             let report = Data([0, down ? 1 : 0, UInt8(truncatingIfNeeded: x), UInt8(truncatingIfNeeded: x >> 8),
                 UInt8(truncatingIfNeeded: y), UInt8(truncatingIfNeeded: y >> 8), 1, 0, 0, 0, 0, 0])
             try sendEventCommand(["type": "hidSendReport", "uuid": "2a2a2a2a", "hidReport": report])
-        } catch { onLog?("Touch write failed: \(error)"); event?.stop(); event = nil; eventCipher = nil }
+        } catch { onLog?("Touch write failed: \(error)"); event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?() }
     }
     /// 经现有加密事件通道请求新的 IDR，限制频率以免反复重启发送端编码器。
     func requestKeyframe() {
@@ -256,11 +280,12 @@ final class CarPlayMediaSession {
             try sendEventCommand(["type": "forceKeyFrame"])
             lastKeyframeRequest = now
             onLog?("视频关键帧请求已加入事件通道写入队列。")
-        } catch { onLog?("视频关键帧请求失败：\(error)"); event?.stop(); event = nil; eventCipher = nil }
+        } catch { onLog?("视频关键帧请求失败：\(error)"); event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?() }
     }
     func stop() {
         if !stopped { logEventDiagnostics(reason: "停止会话", force: true) }
         stopped = true
+        onShortcutAvailabilityChanged?()
         recorded = false
         audio.values.forEach { $0.stop() }; audio.removeAll()
         eventListener?.stop(); videoListener?.stop(); event?.stop(); video?.stop(); timing?.stop()

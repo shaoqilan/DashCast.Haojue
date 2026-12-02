@@ -19,6 +19,7 @@ final class NativeReceiver {
     var onVideo: ((Data) -> Void)?
     var onFailure: ((String) -> Void)?
     var onVehicleUIRequested: (() -> Void)?
+    var onShortcutAvailabilityChanged: ((Bool) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true) {
         queue.async { [weak self] in
@@ -98,6 +99,7 @@ final class NativeReceiver {
                         self.receive(connection, id: id, state: state, configuration: configuration, identity: identity)
                     case .failed, .cancelled:
                         state.media?.stop(); self.sessions.removeValue(forKey: id); self.connections.removeValue(forKey: id)
+                        self.publishShortcutAvailability()
                     default: break
                     }
                 }
@@ -122,6 +124,22 @@ final class NativeReceiver {
     func touch(x: UInt16, y: UInt16, down: Bool) {
         queue.async { [weak self] in self?.sessions.values.first(where: { $0.media != nil })?.media?.touch(x: x, y: y, down: down) }
     }
+    /// 在接收端串行队列上再次检查就绪状态，拒绝停止或断线后的滞留点击。
+    func performShortcut(_ shortcut: CarPlayShortcut) {
+        queue.async { [weak self] in
+            guard let self, let media = self.sessions.values.compactMap({ $0.media }).first(where: { $0.shortcutsAvailable }) else { return }
+            media.performShortcut(shortcut)
+        }
+    }
+
+    /// 聚合仍存活的媒体会话，主线程收到状态后刷新快捷按钮。
+    private func publishShortcutAvailability() {
+        let available = sessions.values.contains { $0.media?.shortcutsAvailable == true }
+        DispatchQueue.main.async { [weak self] in
+            self?.onShortcutAvailabilityChanged?(available)
+        }
+    }
+
     func requestKeyframe() {
         queue.async { [weak self] in
             self?.sessions.values.first(where: { $0.media != nil })?.media?.requestKeyframe()
@@ -134,6 +152,7 @@ final class NativeReceiver {
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
         sessions.values.forEach { $0.media?.stop() }; sessions.removeAll()
+        publishShortcutAvailability()
     }
     private final class SessionState {
         var parser = RTSPParser()
@@ -203,6 +222,7 @@ final class NativeReceiver {
             if state.media == nil {
                 let media = CarPlayMediaSession(queue: queue, secret: secret, peerAddress: state.peerAddress, audioEnabled: configuration.audioEnabled, squareCarPlay: configuration.squareCarPlay)
                 media.onLog = { [weak self] in self?.log($0) }
+                media.onShortcutAvailabilityChanged = { [weak self] in self?.publishShortcutAvailability() }
                 media.onVehicleUIRequested = { [weak self] in
                     DispatchQueue.main.async { [weak self] in self?.onVehicleUIRequested?() }
                 }

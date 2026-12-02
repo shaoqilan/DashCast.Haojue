@@ -28,7 +28,7 @@ enum CarPlayInfo {
             "model": "TDSCarKit1,1", "manufacturer": "TDS Car Kit", "deviceID": config.deviceID,
             "bluetoothIDs": [config.deviceID], "name": config.name, "rightHandDrive": config.rightHandDrive,
             "keepAliveLowPower": false, "keepAliveSendStatsAsBody": false, "modes": modes,
-            "displays": [display], "hidDevices": [hid]]
+            "displays": [display], "hidDevices": [hid] + CarPlayShortcut.hidDevices(displayUUID: displayID)]
         info["oemIconVisible"] = true
         info["oemIconLabel"] = "仪表投屏"
         let icons: [[String: Any]] = [60, 120, 180].compactMap { size in
