@@ -7,6 +7,7 @@ final class DashCastExperimentViewController: UIViewController {
     private let countLabel = UILabel()
     private let toggle = UIButton(type: .system)
     private let output = UITextView()
+    private let mode = UISegmentedControl(items: ["仅注册回调", "声明支持命令"])
     private var requested = false
     private var count = 0
     private var entries: [String] = []
@@ -25,7 +26,7 @@ final class DashCastExperimentViewController: UIViewController {
         title.text = "媒体按键接收"
         title.font = .preferredFont(forTextStyle: .headline)
         let hint = UILabel()
-        hint.text = "开启后操作仪表或耳机的媒体按键，观察命令记录。可以切换到音乐 App 测试。回调已注册不代表具有全局监听权限；没有记录也不代表设备没有发送。"
+        hint.text = "选择模式后开启，操作仪表或耳机按键。声明模式会临时声明支持播放、暂停和上下曲，停止后恢复。两种模式均不设置 Now Playing；注册成功不代表可以全局监听。"
         hint.font = .preferredFont(forTextStyle: .footnote)
         hint.textColor = .secondaryLabel
         hint.numberOfLines = 0
@@ -44,7 +45,9 @@ final class DashCastExperimentViewController: UIViewController {
         let buttons = UIStackView(arrangedSubviews: [toggle, clear])
         buttons.spacing = 16
         buttons.distribution = .fillEqually
-        let content = UIStackView(arrangedSubviews: [title, hint, status, countLabel, buttons])
+        mode.selectedSegmentIndex = 1
+        mode.accessibilityLabel = "媒体命令接收测试模式"
+        let content = UIStackView(arrangedSubviews: [title, hint, mode, status, countLabel, buttons])
         content.axis = .vertical
         content.spacing = 14
         output.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -74,6 +77,7 @@ final class DashCastExperimentViewController: UIViewController {
             guard let self else { return }
             self.status.text = state
             self.requested = running || state == "正在加载接收接口…"
+            self.mode.isEnabled = !self.requested
             self.toggle.setTitle(self.requested ? "停止测试" : "开启测试", for: .normal)
             RuntimeDiagnostics.shared.record("[媒体命令私有接口测试] " + state)
         }
@@ -85,7 +89,7 @@ final class DashCastExperimentViewController: UIViewController {
     /// 只响应手动操作，测试状态不跨 App 启动保存。
     @objc private func toggleProbe() {
         if requested { probe.stop() }
-        else { probe.start() }
+        else { probe.start(withSupportedCommands: mode.selectedSegmentIndex == 1) }
     }
 
     @objc private func clearEntries() {

@@ -6,7 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MediaRemoteCommandProbe : NSObject
 @property(nonatomic, copy, nullable) void (^onState)(NSString *state, BOOL running);
 @property(nonatomic, copy, nullable) void (^onCommand)(uint32_t command, NSString *options, NSDate *receivedAt);
-- (void)start;
+- (void)startWithSupportedCommands:(BOOL)declareCommands;
 - (void)stop;
 @end
 
