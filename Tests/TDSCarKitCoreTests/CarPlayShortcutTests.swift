@@ -26,7 +26,7 @@ final class CarPlayShortcutTests: XCTestCase {
 
     func testKnobReportsFitDescriptorAndReleaseEveryMomentaryButton() throws {
         XCTAssertEqual(inspect(CarPlayShortcut.knobDescriptor).bits, 32)
-        for shortcut in [CarPlayShortcut.home, .left, .select, .right] {
+        for shortcut in [CarPlayShortcut.home, .previousItem, .select, .nextItem] {
             let commands = shortcut.eventCommands
             XCTAssertEqual(commands.count, 2)
             XCTAssertEqual(commands.first?["uuid"] as? String, CarPlayShortcut.knobUUID)
@@ -36,8 +36,11 @@ final class CarPlayShortcutTests: XCTestCase {
             XCTAssertEqual(release, Data(repeating: 0, count: 4))
             if shortcut == .home { XCTAssertEqual(press[0] & 0x02, 0x02) }
             if shortcut == .select { XCTAssertEqual(press[0] & 0x01, 0x01) }
-            if shortcut == .left { XCTAssertEqual(Int8(bitPattern: press[1]), -127) }
-            if shortcut == .right { XCTAssertEqual(Int8(bitPattern: press[1]), 127) }
+            if shortcut == .previousItem || shortcut == .nextItem {
+                // 旋钮输入只改变相对滚轮；不得混入 X/Y 方向或按键位。
+                XCTAssertEqual(Array(press.prefix(3)), [0, 0, 0])
+                XCTAssertEqual(Int8(bitPattern: press[3]), shortcut == .previousItem ? -1 : 1)
+            }
         }
         XCTAssertNotEqual(CarPlayShortcut.knobUUID, CarPlayShortcut.mediaUUID)
     }

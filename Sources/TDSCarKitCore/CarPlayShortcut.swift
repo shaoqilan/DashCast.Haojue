@@ -4,7 +4,7 @@ import Foundation
 
 /// 投屏页按从左到右、从上到下排列的九个快捷操作。
 public enum CarPlayShortcut: Int, CaseIterable {
-    case home, maps, media, left, select, right, previous, playPause, next
+    case home, maps, media, previousItem, select, nextItem, previous, playPause, next
 
     /// 展示名称不包含协议术语，所有图标由界面统一着色。
     public var title: String {
@@ -12,9 +12,9 @@ public enum CarPlayShortcut: Int, CaseIterable {
         case .home: return "主屏幕"
         case .maps: return "地图"
         case .media: return "媒体"
-        case .left: return "向左"
+        case .previousItem: return "上一项"
         case .select: return "确认"
-        case .right: return "向右"
+        case .nextItem: return "下一项"
         case .previous: return "上一曲"
         case .playPause: return "播放/暂停"
         case .next: return "下一曲"
@@ -27,24 +27,24 @@ public enum CarPlayShortcut: Int, CaseIterable {
         case .home: return "house"
         case .maps: return "map"
         case .media: return "music.note"
-        case .left: return "chevron.left"
+        case .previousItem: return "chevron.left"
         case .select: return "checkmark.circle"
-        case .right: return "chevron.right"
-        case .previous: return "backward.end.fill"
-        case .playPause: return "playpause.fill"
-        case .next: return "forward.end.fill"
+        case .nextItem: return "chevron.right"
+        case .previous: return "backward.end"
+        case .playPause: return "playpause"
+        case .next: return "forward.end"
         }
     }
 
-    /// 生成单次按键的按下和释放报告，或请求手机展示相应的 CarPlay 界面。
+    /// 旋钮逐项切换使用相对滚轮单步增量；其余按键成对按下与释放，入口发送界面请求。
     public var eventCommands: [[String: Any]] {
         switch self {
         case .maps: return [["type": "requestUI", "params": ["url": "maps:"]]]
         case .media: return [["type": "requestUI", "params": ["url": "nowplaying:"]]]
         case .home: return Self.hidClick(uuid: Self.knobUUID, pressed: [2, 0, 0, 0])
-        case .left: return Self.hidClick(uuid: Self.knobUUID, pressed: [0, 129, 0, 0])
+        case .previousItem: return Self.hidClick(uuid: Self.knobUUID, pressed: [0, 0, 0, 255])
         case .select: return Self.hidClick(uuid: Self.knobUUID, pressed: [1, 0, 0, 0])
-        case .right: return Self.hidClick(uuid: Self.knobUUID, pressed: [0, 127, 0, 0])
+        case .nextItem: return Self.hidClick(uuid: Self.knobUUID, pressed: [0, 0, 0, 1])
         case .previous: return Self.hidClick(uuid: Self.mediaUUID, pressed: [5])
         case .playPause: return Self.hidClick(uuid: Self.mediaUUID, pressed: [3])
         case .next: return Self.hidClick(uuid: Self.mediaUUID, pressed: [4])

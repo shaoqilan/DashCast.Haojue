@@ -120,14 +120,23 @@ final class CarPlayDashboardView: UIView {
             }
             let row = UIStackView()
             row.distribution = .fillEqually
+            row.spacing = 6
             for shortcut in CarPlayShortcut.allCases.dropFirst(rowIndex * 3).prefix(3) {
                 let button = UIButton(type: .system)
-                var style = UIButton.Configuration.plain()
+                // 与主操作使用同一原生玻璃交互，按压与松开反馈交给系统处理。
+                var style: UIButton.Configuration
+                if #available(iOS 26.0, macCatalyst 26.0, *) {
+                    style = .glass()
+                } else {
+                    style = .filled()
+                    style.baseBackgroundColor = .white.withAlphaComponent(0.87)
+                }
+                style.cornerStyle = .large
                 style.title = shortcut.title
                 style.image = UIImage(systemName: shortcut.symbolName)
                 style.imagePlacement = .top; style.imagePadding = 8
                 style.baseForegroundColor = .label
-                style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
+                style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
                 style.contentInsets = .init(top: 12, leading: 2, bottom: 12, trailing: 2)
                 style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
                     var result = attributes
