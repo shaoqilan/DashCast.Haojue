@@ -73,7 +73,7 @@ final class UnifiedPlaybackController {
   private let network = NetworkQualityMonitor()
   private let cache: MusicCache
   private let player = AVPlayer()
-  private lazy var nowPlayingSession: MPNowPlayingSession = {
+  @ObservationIgnored private lazy var nowPlayingSession: MPNowPlayingSession = {
     let session = MPNowPlayingSession(players: [player])
     session.automaticallyPublishesNowPlayingInfo = false
     return session
