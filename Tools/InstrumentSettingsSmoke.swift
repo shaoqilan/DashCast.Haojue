@@ -147,7 +147,7 @@ enum InstrumentSettingsSmoke {
             var config = ReceiverConfiguration(address: "127.0.0.1", ssid: "", password: "", deviceID: "02:00:00:00:00:01")
             config.squareCarPlay = square
             let info = CarPlayInfo.build(config)
-            precondition((info["hidDevices"] as? [[String: Any]])?.count == 1)
+            precondition((info["hidDevices"] as? [[String: Any]])?.count == 3, "both display modes must retain touch, knob and media input")
             let display = (info["displays"] as! [[String: Any]])[0]
             let area = (display["viewAreas"] as! [[String: Any]])[0]
             precondition((display["cornerMasks"] as? Bool == true) == square)
