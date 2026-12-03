@@ -42,10 +42,15 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private var volumeObservation: NSKeyValueObservation?
     private var observers: [AudioSessionNotificationObserver] = []
     private var previousInfo: [String: Any]?
+    private var wasOtherAudioPlaying = false
     private var previousVolume: Float = 0
     private var originalVolume: Float?
     private var originalOutputIDs: [String] = []
     private var restoreDeadline: DispatchTime?
+    private var playbackResumeRound: UUID?
+    private var playbackResumeWork: DispatchWorkItem?
+    private var playbackResumeTask: UIBackgroundTaskIdentifier = .invalid
+    private static let maxPlaybackResumeRetries = 5
     private weak var volumeControlHost: UIView?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: 0, width: 120, height: 32))
     private var installedInfo = false
@@ -101,6 +106,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
     /// 重复启动保留当前监听；失败时清理本轮资源并将错误交给调用方。
     func start() throws {
+        cancelPlaybackResume()
         cancelDeferredStart()
         try startPlayback()
     }
@@ -108,6 +114,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     /// 音频暂不可用时只登记一次请求；显式的快捷指令可接管 CarPlay 的待启动请求。
     func startFromAutomation(tiedToCarPlay: Bool = false) throws -> AutomationStartResult {
         if isRunning { return .running }
+        cancelPlaybackResume()
         if isStartPending {
             if !tiedToCarPlay { deferredStart?.tiedToCarPlay = false }
             return .waiting
@@ -252,6 +259,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         RuntimeDiagnostics.shared.record("[按键监听] 申请音频 app=\(applicationState.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
         originalVolume = audioSession.outputVolume
         originalOutputIDs = audioSession.currentRoute.outputs.map(\.uid)
+        wasOtherAudioPlaying = audioSession.isOtherAudioPlaying
         restoreDeadline = nil
         do {
             let candidate = try AVAudioPlayer(data: SilentAudioWave.make())
@@ -288,9 +296,14 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     /// 释放自己的处理器和会话；其他音频使用者仍由共享会话管理。
-    func stop(reason: String = "监听已关闭") {
+    func stop(reason: String = "监听已关闭", resumePreviousAudio: Bool = false) {
+        let shouldResume = resumePreviousAudio && isRunning && wasOtherAudioPlaying &&
+            InstrumentSettings.isPlaybackResumeEnabled()
+        let outputIDs = originalOutputIDs
+        cancelPlaybackResume()
         cancelDeferredStart()
         cleanUpPlayback(reason: reason)
+        if shouldResume && !acquired { schedulePlaybackResume(on: outputIDs) }
     }
 
     private func cleanUpPlayback(reason: String) {
@@ -304,6 +317,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         if wasRunning { restoreOriginalVolume() }
         originalVolume = nil
         originalOutputIDs = []
+        wasOtherAudioPlaying = false
         restoreDeadline = nil
         volumeView.removeFromSuperview()
         for (command, target, enabled) in registrations {
@@ -331,10 +345,67 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     var needsStop: Bool { isRunning || acquired || isStartPending }
 
     /// 设置和自动化共用关闭入口；释放音频失败时把错误返回给调用方。
-    func disable() throws {
+    func disable(resumePreviousAudio: Bool = true) throws {
         guard needsStop else { return }
-        stop(reason: "按键监听已关闭")
+        stop(reason: "按键监听已关闭", resumePreviousAudio: resumePreviousAudio)
         if acquired { throw ConfigurationError("音频会话未能释放，请再次关闭按键监听。") }
+    }
+
+    /// 等系统归还媒体焦点，每秒确认一次；后台执行时间耗尽时取消。
+    private func schedulePlaybackResume(on outputIDs: [String]) {
+        let round = generation
+        playbackResumeRound = round
+        playbackResumeTask = UIApplication.shared.beginBackgroundTask(withName: "DashCastResumePlayback") { [weak self] in
+            guard let self, self.playbackResumeRound == round else { return }
+            self.cancelPlaybackResume()
+        }
+        schedulePlaybackResumeCheck(on: outputIDs, round: round, attempt: 1)
+    }
+
+    private func schedulePlaybackResumeCheck(on outputIDs: [String], round: UUID, attempt: Int) {
+        let work = DispatchWorkItem { [weak self] in
+            self?.checkPlaybackResume(on: outputIDs, round: round, attempt: attempt)
+        }
+        playbackResumeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(1), execute: work)
+    }
+
+    private func checkPlaybackResume(on outputIDs: [String], round: UUID, attempt: Int) {
+        guard playbackResumeRound == round else { return }
+        playbackResumeWork = nil
+        let audio = AVAudioSession.sharedInstance()
+        guard generation == round, !needsStop, InstrumentSettings.isPlaybackResumeEnabled(),
+              audio.currentRoute.outputs.map(\.uid) == outputIDs else {
+            cancelPlaybackResume()
+            return
+        }
+        if audio.isOtherAudioPlaying {
+            RuntimeDiagnostics.shared.record("[按键监听] 音频已恢复播放，停止重试")
+            cancelPlaybackResume()
+            return
+        }
+        guard attempt <= 1 + Self.maxPlaybackResumeRetries else {
+            RuntimeDiagnostics.shared.record("[按键监听] 已达到恢复播放重试上限，未检测到其他音频播放")
+            cancelPlaybackResume()
+            return
+        }
+        let sent = onCarPlayRequest?("恢复播放", CarPlayShortcut.playOnlyCommands) == true
+        RuntimeDiagnostics.shared.record("[按键监听] 恢复播放第 \(attempt) 次：\(sent ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送")")
+        if playbackResumeRound == round {
+            schedulePlaybackResumeCheck(on: outputIDs, round: round, attempt: attempt + 1)
+        }
+    }
+
+    /// 重开监听、关闭偏好或停止当前 CarPlay 时撤销还未发送的播放请求。
+    func cancelPlaybackResume() {
+        playbackResumeRound = nil
+        playbackResumeWork?.cancel()
+        playbackResumeWork = nil
+        if playbackResumeTask != .invalid {
+            let task = playbackResumeTask
+            playbackResumeTask = .invalid
+            UIApplication.shared.endBackgroundTask(task)
+        }
     }
 
     private func registerCommands() {
@@ -404,7 +475,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             let result = onCarPlayRequest?(action.title, commands) == true ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送"
             recordEvent(binding, action: action, result: result)
         } else {
-            stop(reason: "通过「\(binding.title)」关闭按键监听")
+            stop(reason: "通过「\(binding.title)」关闭按键监听", resumePreviousAudio: true)
             recordEvent(binding, action: action, result: acquired ? "监听已关闭，音频会话释放失败" : "监听已关闭")
         }
     }
@@ -529,6 +600,11 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     deinit {
+        playbackResumeWork?.cancel()
+        let playbackTask = playbackResumeTask
+        if playbackTask != .invalid {
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(playbackTask) }
+        }
         deferredStartRetry?.cancel()
         deferredStartTimeout?.cancel()
         deferredStartObservers.forEach { $0.cancel() }

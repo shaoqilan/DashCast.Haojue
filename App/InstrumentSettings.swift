@@ -7,6 +7,7 @@ struct InstrumentSettings: Equatable {
         case ssid, password, host, channel, carPlayPort
     }
     static let resolutionChanged = Notification.Name("DashCastInstrumentResolutionChanged")
+    private static let resumePlaybackKey = "resumePlaybackAfterButtonListening"
     /// 只有已完成视频通道连接的尺寸写入历史；旧手动预设不冒充实机协商结果。
     static var lastConnectedResolution: Resolution? {
         UserDefaults.standard.string(forKey: "lastConnectedInstrumentResolution").flatMap(Resolution.init(rawValue:))
@@ -27,6 +28,7 @@ struct InstrumentSettings: Equatable {
     var autoStopCarPlayOnDisconnect: Bool = false
     var startButtonListeningWithCarPlay = false
     var stopButtonListeningWithCarPlay = false
+    var resumePlaybackAfterButtonListening = false
     var wifiChannel: UInt8 = 36
     var squareCarPlay: Bool = false
     var discoverInstrument: Bool = false
@@ -61,6 +63,7 @@ struct InstrumentSettings: Equatable {
             autoStopCarPlayOnDisconnect: defaults.bool(forKey: "autoStopCarPlayOnDisconnect"),
             startButtonListeningWithCarPlay: defaults.bool(forKey: "startButtonListeningWithCarPlay"),
             stopButtonListeningWithCarPlay: defaults.bool(forKey: "stopButtonListeningWithCarPlay"),
+            resumePlaybackAfterButtonListening: isPlaybackResumeEnabled(in: defaults),
             wifiChannel: UInt8(exactly: defaults.integer(forKey: "wifiChannel")).flatMap { (1...196).contains($0) ? $0 : nil } ?? 36,
             squareCarPlay: defaults.bool(forKey: "squareCarPlay"),
             discoverInstrument: defaults.bool(forKey: "discoverInstrument"),
@@ -73,6 +76,10 @@ struct InstrumentSettings: Equatable {
     }
     static var empty: InstrumentSettings {
         InstrumentSettings(ssid: "", password: "", host: "", keepBackground: false, passwordIsKnown: false)
+    }
+    /// 只读取恢复播放偏好，不重新加载网络或钥匙串配置。
+    static func isPlaybackResumeEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        return defaults.bool(forKey: resumePlaybackKey)
     }
     var canConnect: Bool {
         passwordIsKnown && (try? validated(requireInstrument: true)) != nil
@@ -132,6 +139,7 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
         defaults.set(value.startButtonListeningWithCarPlay, forKey: "startButtonListeningWithCarPlay")
         defaults.set(value.stopButtonListeningWithCarPlay, forKey: "stopButtonListeningWithCarPlay")
+        defaults.set(value.resumePlaybackAfterButtonListening, forKey: Self.resumePlaybackKey)
         defaults.set(value.squareCarPlay, forKey: "squareCarPlay")
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
         return value

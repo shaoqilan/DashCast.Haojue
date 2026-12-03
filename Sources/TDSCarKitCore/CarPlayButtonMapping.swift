@@ -61,9 +61,9 @@ struct CarPlayButtonBinding: Equatable, Codable {
 
 struct CarPlayButtonMapping: Codable {
     private var bindings: [CarPlayButtonAction: CarPlayButtonBinding] = [
-        .previousItem: .init(button: .previousTrack, doubleClick: false),
+        .previousItem: .init(button: .volumeUp, doubleClick: false),
         .select: .init(button: .playPause, doubleClick: false),
-        .nextItem: .init(button: .nextTrack, doubleClick: false)
+        .nextItem: .init(button: .volumeDown, doubleClick: false)
     ]
 
     func binding(for action: CarPlayButtonAction) -> CarPlayButtonBinding? {

@@ -248,7 +248,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let listener = DashCastAutomationAccess.buttonListener
         if settings.stopButtonListeningWithCarPlay {
             do {
-                try listener.disable()
+                try listener.disable(resumePreviousAudio: false)
                 RuntimeDiagnostics.shared.record("CarPlay 停止联动：按键监听已关闭")
             } catch {
                 RuntimeDiagnostics.shared.record("CarPlay 停止联动关闭按键监听失败：\(error.localizedDescription)")
@@ -401,7 +401,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
-        if wasConnected { stopButtonListeningAfterCarPlay() }
+        if wasConnected {
+            DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
+            stopButtonListeningAfterCarPlay()
+        }
         backgroundExperiment.stop()
         updateSilentAudioKeepAlive(reason: "CarPlay 停止")
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
@@ -495,6 +498,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let previous = settings; settings = value
         if previous.startButtonListeningWithCarPlay && !value.startButtonListeningWithCarPlay {
             DashCastAutomationAccess.buttonListener.cancelPendingCarPlayStart()
+        }
+        if previous.resumePlaybackAfterButtonListening && !value.resumePlaybackAfterButtonListening {
+            DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
         }
         if (waitingForWiFi || discoveringInstrument) && (previous.host != value.host || previous.ssid != value.ssid || previous.password != value.password || previous.discoverInstrument != value.discoverInstrument) {
             cancelInstrumentConnection()

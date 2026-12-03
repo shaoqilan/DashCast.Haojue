@@ -51,9 +51,13 @@ final class CarPlayShortcutTests: XCTestCase {
         XCTAssertEqual(descriptor.bits, 8)
         // 第一个 Usage 是 Consumer Control 集合；后面才是报告的数组选项。
         let options = Array(descriptor.usages.dropFirst())
-        let cases: [(CarPlayShortcut, UInt16)] = [(.previous, 0x00b6), (.playPause, 0x00cd), (.next, 0x00b5)]
-        for (shortcut, expectedUsage) in cases {
-            let commands = shortcut.eventCommands
+        let cases: [([[String: Any]], UInt16)] = [
+            (CarPlayShortcut.previous.eventCommands, 0x00b6),
+            (CarPlayShortcut.playPause.eventCommands, 0x00cd),
+            (CarPlayShortcut.next.eventCommands, 0x00b5),
+            (CarPlayShortcut.playOnlyCommands, 0x00b0)
+        ]
+        for (commands, expectedUsage) in cases {
             let report = try XCTUnwrap(commands.first?["hidReport"] as? Data)
             XCTAssertEqual(report.count, 1)
             let index = Int(try XCTUnwrap(report.first))

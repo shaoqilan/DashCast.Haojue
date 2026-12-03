@@ -38,6 +38,7 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let buttonListening = UISwitch()
     private let startButtonListeningWithCarPlay = UISwitch()
     private let stopButtonListeningWithCarPlay = UISwitch()
+    private let resumePlaybackAfterButtonListening = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -75,6 +76,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         buttonListening.addTarget(self, action: #selector(buttonListeningChanged), for: .valueChanged)
         startButtonListeningWithCarPlay.accessibilityLabel = "CarPlay开启自动启用按键监听"
         stopButtonListeningWithCarPlay.accessibilityLabel = "CarPlay停止自动关闭按键监听"
+        resumePlaybackAfterButtonListening.accessibilityLabel = "停止按键监听后恢复播放"
         if purpose == .settings {
             NotificationCenter.default.addObserver(self, selector: #selector(buttonListenerDidChange(_:)),
                 name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
@@ -92,7 +94,8 @@ final class InstrumentSettingsViewController: UITableViewController {
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
         for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop,
-                        squareCarPlay, startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay] {
+                        squareCarPlay, startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay,
+                        resumePlaybackAfterButtonListening] {
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
         }
@@ -133,6 +136,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         autoStop.isOn = value.autoStopCarPlayOnDisconnect
         startButtonListeningWithCarPlay.isOn = value.startButtonListeningWithCarPlay
         stopButtonListeningWithCarPlay.isOn = value.stopButtonListeningWithCarPlay
+        resumePlaybackAfterButtonListening.isOn = value.resumePlaybackAfterButtonListening
         squareCarPlay.isOn = value.squareCarPlay
         drivingSide.selectedSegmentIndex = value.rightHandDrive ? 1 : 0
     }
@@ -159,7 +163,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         case .automatic: return 3
         case .carPlay: return 5
         case .background: return visibleBackgroundRows.count
-        case .buttonMapping: return CarPlayButtonAction.allCases.count + 3
+        case .buttonMapping: return CarPlayButtonAction.allCases.count + 4
         case .about: return 3
         }
     }
@@ -229,7 +233,8 @@ final class InstrumentSettingsViewController: UITableViewController {
                 cell.detailTextLabel?.text = DashCastAutomationAccess.buttonListener.isStartPending ? "等待音频恢复" : nil
                 cell.accessoryView = buttonListening
             } else {
-                let control = indexPath.row == actions.count + 1 ? startButtonListeningWithCarPlay : stopButtonListeningWithCarPlay
+                let controls = [startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay, resumePlaybackAfterButtonListening]
+                let control = controls[indexPath.row - actions.count - 1]
                 cell.textLabel?.text = control.accessibilityLabel
                 cell.textLabel?.numberOfLines = 0
                 cell.accessoryView = control
@@ -383,6 +388,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         config.autoStopCarPlayOnDisconnect = autoStop.isOn
         config.startButtonListeningWithCarPlay = startButtonListeningWithCarPlay.isOn
         config.stopButtonListeningWithCarPlay = stopButtonListeningWithCarPlay.isOn
+        config.resumePlaybackAfterButtonListening = resumePlaybackAfterButtonListening.isOn
         config.squareCarPlay = squareCarPlay.isOn
         config.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         let value = config.saveImmediatePreferences()
@@ -571,7 +577,7 @@ private final class ButtonMappingPicker: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? 1 : CarPlayInputButton.allCases.count + 1
+        return section == 0 ? CarPlayInputButton.allCases.count + 1 : 1
     }
 
     private func button(at indexPath: IndexPath) -> CarPlayInputButton? {
@@ -581,7 +587,7 @@ private final class ButtonMappingPicker: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell()
-        if indexPath.section == 0 {
+        if indexPath.section == 1 {
             cell.textLabel?.text = "双击"
             cell.accessoryView = doubleClick
             cell.selectionStyle = .none
@@ -595,9 +601,9 @@ private final class ButtonMappingPicker: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.section == 1 else { return }
+        guard indexPath.section == 0 else { return }
         selectedButton = button(at: indexPath)
-        tableView.reloadSections(IndexSet(integer: 1), with: .none)
+        tableView.reloadSections(IndexSet(integer: 0), with: .none)
     }
 
     @objc private func saveBinding() {

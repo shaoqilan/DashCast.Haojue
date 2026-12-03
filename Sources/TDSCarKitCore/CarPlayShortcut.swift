@@ -54,6 +54,11 @@ public enum CarPlayShortcut: Int, CaseIterable {
     public static let knobUUID = "2a2a2a2b"
     public static let mediaUUID = "2a2a2a2c"
 
+    /// 恢复播放使用 Consumer Play，重复提交不会切换成暂停。
+    static var playOnlyCommands: [[String: Any]] {
+        return hidClick(uuid: mediaUUID, pressed: [1])
+    }
+
     /// 旋钮描述符中的选择、Home 和返回为三个按键位，随后为有符号方向轴和滚轮。
     public static let knobDescriptor = Data([
         0x05,0x01,0x09,0x08,0xa1,0x01,
@@ -65,7 +70,7 @@ public enum CarPlayShortcut: Int, CaseIterable {
         0x09,0x38,0x15,0x81,0x25,0x7f,0x75,0x08,0x95,0x01,0x81,0x06,0xc0
     ])
 
-    /// 媒体报告为用法数组索引；零表示释放，三、四、五分别为切换播放、下一曲、上一曲。
+    /// 媒体报告为用法数组索引；零为释放，一为播放，三、四、五为切换播放、下一曲、上一曲。
     public static let mediaDescriptor = Data([
         0x05,0x0c,0x09,0x01,0xa1,0x01,
         0x15,0x00,0x25,0x06,0x05,0x0c,
