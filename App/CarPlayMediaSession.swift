@@ -249,15 +249,15 @@ final class CarPlayMediaSession {
     }
 
     /// 在现有加密事件队列中顺序发送快捷操作，不通过手机 App 跳转或视频坐标模拟。
-    func performShortcut(_ shortcut: CarPlayShortcut) {
+    func performCarPlayEvents(_ commands: [[String: Any]], title: String) {
         guard shortcutsAvailable else { return }
         do {
-            for command in shortcut.eventCommands {
+            for command in commands {
                 try sendEventCommand(command)
             }
-            onLog?("CarPlay 快捷操作已排队：\(shortcut.title)；实际执行结果以手机界面为准。")
+            onLog?("CarPlay 快捷操作已排队：\(title)；实际执行结果以手机界面为准。")
         } catch {
-            onLog?("CarPlay 快捷操作发送失败：\(shortcut.title)，\(error)")
+            onLog?("CarPlay 快捷操作发送失败：\(title)，\(error)")
             event?.stop(); event = nil; eventCipher = nil
             onShortcutAvailabilityChanged?()
         }

@@ -125,10 +125,10 @@ final class NativeReceiver {
         queue.async { [weak self] in self?.sessions.values.first(where: { $0.media != nil })?.media?.touch(x: x, y: y, down: down) }
     }
     /// 在接收端串行队列上再次检查就绪状态，拒绝停止或断线后的滞留点击。
-    func performShortcut(_ shortcut: CarPlayShortcut) {
+    func performCarPlayEvents(_ commands: [[String: Any]], title: String) {
         queue.async { [weak self] in
             guard let self, let media = self.sessions.values.compactMap({ $0.media }).first(where: { $0.shortcutsAvailable }) else { return }
-            media.performShortcut(shortcut)
+            media.performCarPlayEvents(commands, title: title)
         }
     }
 

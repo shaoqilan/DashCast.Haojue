@@ -108,11 +108,16 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         dashboard.expand.addTarget(self, action: #selector(showFullscreen), for: .touchUpInside)
         dashboard.pictureInPicture.addTarget(self, action: #selector(togglePictureInPicture), for: .touchUpInside)
     }
-    /// 首页与实验页共用就绪校验；未启动、未出画面或通道断开时拒绝提交。
+    /// 提交首页快捷操作，并复用按键映射的会话就绪校验。
     @discardableResult
     func requestCarPlayShortcut(_ shortcut: CarPlayShortcut) -> Bool {
+        return requestCarPlayEvents(shortcut.eventCommands, title: shortcut.title)
+    }
+
+    /// 未启动、未出画面或通道断开时拒绝提交。
+    func requestCarPlayEvents(_ commands: [[String: Any]], title: String) -> Bool {
         guard running, displayedVideo, shortcutChannelReady else { return false }
-        receiver.performShortcut(shortcut)
+        receiver.performCarPlayEvents(commands, title: title)
         return true
     }
 
@@ -762,13 +767,15 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
 enum DashCastAutomationAccess {
     static let session = DashCastAutomation(makeController: { ReceiverViewController() })
 
-    /// 实验页与快捷指令共享同一轮测试及其事件记录。
-    static let mediaTestController: MediaButtonTestViewController = {
-        let controller = MediaButtonTestViewController()
-        controller.onShortcutRequest = { shortcut in
-            return DashCastAutomationAccess.requestCarPlayShortcut(shortcut)
+    /// 设置和快捷指令共享同一轮按键监听。
+    static let buttonListener: CarPlayButtonListener = {
+        let listener = CarPlayButtonListener()
+        listener.onCarPlayRequest = { title, commands in
+            let activeSession = DashCastAutomationAccess.session
+            guard activeSession.carPlayState != .stopped else { return false }
+            return activeSession.controllerForDisplay().requestCarPlayEvents(commands, title: title)
         }
-        return controller
+        return listener
     }()
 
     /// 只向现有会话提交操作，避免静音测试或快捷指令触发自动连接。

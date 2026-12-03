@@ -27,8 +27,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 }
 
-/// 使用系统标签栏承载三个固定页面，切换页面时保留投屏会话和视频显示层。
+/// 设置可以显示实验标签；切换时保留投屏会话和视频显示层。
 final class DashCastTabBarController: UITabBarController {
+    private static let experimentsKey = "dashCastExperimentsEnabled"
+    static var experimentsEnabled: Bool {
+        get { return UserDefaults.standard.bool(forKey: experimentsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: experimentsKey) }
+    }
+    private var castingPage: UIViewController?
+    private var settingsPage: UIViewController?
+    private let experimentPage = ExperimentViewController()
+
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let presentedViewController { return presentedViewController.supportedInterfaceOrientations }
         return selectedViewController?.supportedInterfaceOrientations ?? .portrait
@@ -46,15 +55,28 @@ final class DashCastTabBarController: UITabBarController {
         let casting = CarPlayNavigationController(rootViewController: receiver)
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
-        let mediaTest = DashCastAutomationAccess.mediaTestController
         // 实验入口名称与图标固定，后续测试仅替换页面内容。
-        mediaTest.tabBarItem = UITabBarItem(title: "实验", image: UIImage(systemName: "flask"), tag: 1)
+        experimentPage.tabBarItem = UITabBarItem(title: "实验", image: UIImage(systemName: "flask"), tag: 1)
 
         let settings = CarPlayNavigationController(rootViewController: receiver.makeSettingsController())
         settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
 
-        // 保留系统标签栏外观与动画，新系统可直接采用 Liquid Glass。
-        setViewControllers([casting, mediaTest, settings], animated: false)
-        selectedIndex = 0
+        castingPage = casting
+        settingsPage = settings
+        refreshExperimentTab()
+        DashCastAutomationAccess.buttonListener.setVolumeControlHost(view)
+    }
+
+    /// 更新标签可见性，保留当前仍可见的页面。
+    func refreshExperimentTab() {
+        guard let castingPage, let settingsPage else { return }
+        let selection = selectedViewController
+        let pages = Self.experimentsEnabled ? [castingPage, experimentPage, settingsPage] : [castingPage, settingsPage]
+        setViewControllers(pages, animated: false)
+        if let selection, pages.contains(where: { $0 === selection }) {
+            selectedViewController = selection
+        } else {
+            selectedViewController = selection === experimentPage ? settingsPage : castingPage
+        }
     }
 }

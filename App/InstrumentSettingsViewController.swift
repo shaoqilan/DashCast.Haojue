@@ -6,7 +6,7 @@ import AVKit
 final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, about
+        case network, instrument, automatic, carPlay, background, buttonMapping, about
         var title: String {
             switch self {
             case .network: return "网络设置"
@@ -14,6 +14,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
             case .background: return "后台保活"
+            case .buttonMapping: return "按键映射"
             case .about: return "关于"
             }
         }
@@ -47,6 +48,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
     private let diagnosticLogging = UISwitch()
+    private let experiments = UISwitch()
+    private let buttonListening = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -100,6 +103,16 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         diagnosticLogging.accessibilityLabel = "诊断日志"
         diagnosticLogging.onTintColor = .systemBlue
         diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
+        experiments.accessibilityLabel = "实验功能"
+        experiments.onTintColor = .systemBlue
+        experiments.addTarget(self, action: #selector(experimentsChanged), for: .valueChanged)
+        buttonListening.accessibilityLabel = "按键监听"
+        buttonListening.onTintColor = .systemBlue
+        buttonListening.addTarget(self, action: #selector(buttonListeningChanged), for: .valueChanged)
+        if purpose == .settings {
+            NotificationCenter.default.addObserver(self, selector: #selector(buttonListenerDidChange(_:)),
+                name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
+        }
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
         residentSilentAudio.accessibilityLabel = "静音音频保活常驻"
@@ -141,6 +154,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             tableView.reloadData()
         }
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
+        if purpose == .settings {
+            experiments.isOn = DashCastTabBarController.experimentsEnabled
+            buttonListening.isOn = DashCastAutomationAccess.buttonListener.needsStop
+        }
         refreshAudioOutput()
         updateResolutionDisplay()
         updateSaveButton()
@@ -221,7 +238,8 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         case .automatic: return 3
         case .carPlay: return 5
         case .background: return visibleBackgroundRows.count
-        case .about: return 2
+        case .buttonMapping: return CarPlayButtonAction.allCases.count + 1
+        case .about: return 3
         }
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -237,7 +255,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .instrument && indexPath.row == 1) || (section == .carPlay && [0,1].contains(indexPath.row)) || section == .about)
+        let detail = purpose == .settings && ((section == .instrument && indexPath.row == 1) || (section == .carPlay && [0,1].contains(indexPath.row)) || section == .buttonMapping || section == .about)
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if purpose == .settings && section == .instrument && indexPath.row == 1 {
@@ -283,8 +301,22 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             let row = visibleBackgroundRows[indexPath.row]
             cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活", "静音音频保活常驻"][row]
             cell.accessoryView = [background, liveActivity, silentAudio, residentSilentAudio][row]
+        } else if section == .buttonMapping {
+            let actions = CarPlayButtonAction.allCases
+            if indexPath.row < actions.count {
+                let action = actions[indexPath.row]
+                cell.textLabel?.text = action.title
+                cell.detailTextLabel?.text = DashCastAutomationAccess.buttonListener.binding(for: action)?.title ?? "未设置"
+                cell.accessoryType = .disclosureIndicator
+                cell.selectionStyle = .default
+            } else {
+                cell.textLabel?.text = "按键监听"
+                cell.accessoryView = buttonListening
+            }
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
+        } else if section == .about && indexPath.row == 1 {
+            cell.textLabel?.text = "实验功能"; cell.accessoryView = experiments
         } else {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
             let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
@@ -295,6 +327,40 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if purpose == .connect { if indexPath.section == 2 { save() }; return }
+        let actions = CarPlayButtonAction.allCases
+        guard indexPath.section == Section.buttonMapping.rawValue, indexPath.row < actions.count else { return }
+        let action = actions[indexPath.row]
+        let listener = DashCastAutomationAccess.buttonListener
+        let picker = ButtonMappingPicker(action: action, binding: listener.binding(for: action)) { [weak self] binding in
+            try listener.assign(binding, to: action)
+            self?.tableView.reloadRows(at: [indexPath], with: .none)
+        }
+        let navigation = UINavigationController(rootViewController: picker)
+        navigation.modalPresentationStyle = .formSheet
+        present(navigation, animated: true)
+    }
+
+    @objc private func experimentsChanged() {
+        DashCastTabBarController.experimentsEnabled = experiments.isOn
+        (tabBarController as? DashCastTabBarController)?.refreshExperimentTab()
+    }
+
+    @objc private func buttonListeningChanged() {
+        let listener = DashCastAutomationAccess.buttonListener
+        do {
+            if buttonListening.isOn {
+                try listener.start()
+            } else {
+                try listener.disable()
+            }
+        } catch {
+            showMessage(error.localizedDescription)
+        }
+        buttonListening.isOn = listener.needsStop
+    }
+
+    @objc private func buttonListenerDidChange(_ notification: Notification) {
+        buttonListening.isOn = DashCastAutomationAccess.buttonListener.needsStop
     }
     /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
     @objc private func showAudioOutputPicker() {
@@ -408,6 +474,77 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     private func showMessage(_ message: String) {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default)); present(alert, animated: true)
+    }
+}
+
+/// 独立编辑一个操作的按键和双击状态，验证通过后才保存。
+private final class ButtonMappingPicker: UITableViewController {
+    private let action: CarPlayButtonAction
+    private let onSave: (CarPlayButtonBinding?) throws -> Void
+    private var selectedButton: CarPlayInputButton?
+    private let doubleClick = UISwitch()
+
+    init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
+        self.action = action
+        self.onSave = onSave
+        selectedButton = binding?.button
+        super.init(style: .insetGrouped)
+        doubleClick.isOn = binding?.doubleClick ?? false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = action.title
+        doubleClick.accessibilityLabel = "双击"
+        doubleClick.isEnabled = selectedButton != nil
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(save))
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return section == 0 ? CarPlayInputButton.allCases.count + 1 : 1
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell()
+        if indexPath.section == 1 {
+            cell.textLabel?.text = "双击"
+            cell.accessoryView = doubleClick
+            cell.selectionStyle = .none
+        } else {
+            let button = indexPath.row == 0 ? nil : CarPlayInputButton.allCases[indexPath.row - 1]
+            cell.textLabel?.text = button?.title ?? "未设置"
+            if button == selectedButton { cell.accessoryType = .checkmark }
+        }
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard indexPath.section == 0 else { return }
+        selectedButton = indexPath.row == 0 ? nil : CarPlayInputButton.allCases[indexPath.row - 1]
+        doubleClick.isEnabled = selectedButton != nil
+        if selectedButton == nil { doubleClick.isOn = false }
+        tableView.reloadData()
+    }
+
+    @objc private func cancel() {
+        dismiss(animated: true)
+    }
+
+    @objc private func save() {
+        let binding = selectedButton.map { CarPlayButtonBinding(button: $0, doubleClick: doubleClick.isOn) }
+        do {
+            try onSave(binding)
+            dismiss(animated: true)
+        } catch {
+            let alert = UIAlertController(title: "按键映射冲突", message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+        }
     }
 }
 

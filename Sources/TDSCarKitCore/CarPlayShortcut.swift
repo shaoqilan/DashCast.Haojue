@@ -51,16 +51,6 @@ public enum CarPlayShortcut: Int, CaseIterable {
         }
     }
 
-    /// 实验页将系统实际分发的媒体按键映射为旋钮操作；其他命令不参与映射。
-    public static func mediaButtonMapping(for action: String) -> CarPlayShortcut? {
-        switch action {
-        case "previous": return .previousItem
-        case "next": return .nextItem
-        case "play", "pause", "toggle": return .select
-        default: return nil
-        }
-    }
-
     public static let knobUUID = "2a2a2a2b"
     public static let mediaUUID = "2a2a2a2c"
 
@@ -93,9 +83,26 @@ public enum CarPlayShortcut: Int, CaseIterable {
     }
 
     /// 同一通道顺序发送按下与归零，避免将单击误解释为持续按住。
-    private static func hidClick(uuid: String, pressed: [UInt8]) -> [[String: Any]] {
+    fileprivate static func hidClick(uuid: String, pressed: [UInt8]) -> [[String: Any]] {
         return [Data(pressed), Data(repeating: 0, count: pressed.count)].map { report in
             return ["type": "hidSendReport", "uuid": uuid, "hidReport": report]
         }
+    }
+}
+
+/// X/Y 为有符号绝对轴，方向用满幅偏转，随后回中；末字节的相对滚轮始终为零。
+enum CarPlayDirection {
+    case up, down, left, right
+
+    var eventCommands: [[String: Any]] {
+        let axes: (x: Int8, y: Int8)
+        switch self {
+        case .up: axes = (0, -127)
+        case .down: axes = (0, 127)
+        case .left: axes = (-127, 0)
+        case .right: axes = (127, 0)
+        }
+        return CarPlayShortcut.hidClick(uuid: CarPlayShortcut.knobUUID,
+            pressed: [0, UInt8(bitPattern: axes.x), UInt8(bitPattern: axes.y), 0])
     }
 }

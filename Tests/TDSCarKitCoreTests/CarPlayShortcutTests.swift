@@ -88,36 +88,40 @@ final class CarPlayShortcutTests: XCTestCase {
         XCTAssertEqual(sequence, 16)
     }
 
-    /// 实验页上下曲应变为旋钮单步移动，不得继续发送媒体切歌报告。
-    func testExperimentalTrackButtonsSendRotarySteps() throws {
-        for (action, delta) in [("previous", Int8(-1)), ("next", Int8(1))] {
-            let shortcut = try XCTUnwrap(CarPlayShortcut.mediaButtonMapping(for: action))
-            let commands = shortcut.eventCommands
+    /// 同一个按键可绑定不同手势；第二个相同手势不能覆盖已有设置。
+    func testButtonMappingAllowsDifferentGesturesAndRejectsDuplicates() throws {
+        let single = CarPlayButtonBinding(button: .playPause, doubleClick: false)
+        let double = CarPlayButtonBinding(button: .playPause, doubleClick: true)
+        var mapping = CarPlayButtonMapping()
+
+        XCTAssertEqual(mapping.action(for: single), .select)
+        XCTAssertFalse(mapping.assign(single, to: .stopListening))
+        XCTAssertNil(mapping.binding(for: .stopListening))
+        XCTAssertTrue(mapping.assign(double, to: .stopListening))
+        XCTAssertEqual(mapping.action(for: double), .stopListening)
+        XCTAssertTrue(mapping.assign(nil, to: .select))
+        XCTAssertTrue(mapping.assign(single, to: .home))
+
+        let data = try JSONEncoder().encode(mapping)
+        let reloaded = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
+        XCTAssertEqual(reloaded.action(for: single), .home)
+        XCTAssertEqual(reloaded.action(for: double), .stopListening)
+        XCTAssertNil(reloaded.binding(for: .select))
+        XCTAssertNil(CarPlayButtonAction.stopListening.eventCommands)
+    }
+
+    /// 四个方向使用 X/Y 绝对轴并回中，不发送滚轮增量。
+    func testDirectionalMappingsMoveAxesWithoutTurningWheel() throws {
+        let expected: [(CarPlayButtonAction, [UInt8])] = [
+            (.up, [0, 0, 129, 0]), (.down, [0, 0, 127, 0]),
+            (.left, [0, 129, 0, 0]), (.right, [0, 127, 0, 0])
+        ]
+        for (action, report) in expected {
+            let commands = try XCTUnwrap(action.eventCommands)
             XCTAssertEqual(commands.count, 2)
             XCTAssertEqual(commands.first?["uuid"] as? String, CarPlayShortcut.knobUUID)
-            let report = try XCTUnwrap(commands.first?["hidReport"] as? Data)
-            XCTAssertEqual(Array(report.prefix(3)), [0, 0, 0])
-            XCTAssertEqual(Int8(bitPattern: report[3]), delta)
+            XCTAssertEqual(commands.first?["hidReport"] as? Data, Data(report))
             XCTAssertEqual(commands.last?["hidReport"] as? Data, Data(repeating: 0, count: 4))
-        }
-    }
-
-    /// 系统对同一个播放键的三种分发方式均只确认一次，不输出媒体播放命令。
-    func testExperimentalPlaybackVariantsSendSelect() throws {
-        for action in ["play", "pause", "toggle"] {
-            let shortcut = try XCTUnwrap(CarPlayShortcut.mediaButtonMapping(for: action))
-            let commands = shortcut.eventCommands
-            XCTAssertEqual(commands.count, 2)
-            XCTAssertEqual(commands.first?["uuid"] as? String, CarPlayShortcut.knobUUID)
-            XCTAssertEqual(commands.first?["hidReport"] as? Data, Data([1, 0, 0, 0]))
-            XCTAssertEqual(commands.last?["hidReport"] as? Data, Data([0, 0, 0, 0]))
-        }
-    }
-
-    /// 停止、快进、跳转及未知命令不能意外成为导航确认或焦点移动。
-    func testOtherExperimentalCommandsRemainUnmapped() {
-        for action in ["stop", "seekForward", "seekBackward", "skipForward", "skipBackward", "position", "rate", "volume", "", "unknown"] {
-            XCTAssertNil(CarPlayShortcut.mediaButtonMapping(for: action))
         }
     }
 

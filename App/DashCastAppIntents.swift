@@ -154,18 +154,35 @@ struct PerformDashCastCarPlayShortcutIntent: AppIntent {
     }
 }
 
-/// 启动与实验页共用的媒体按键和音量测试。
+/// 启动设置中的按键监听；保留原 Intent 标识以兼容已有快捷指令。
 struct StartDashCastMediaButtonTestIntent: AppIntent {
-    static var title: LocalizedStringResource = "开启媒体按键测试"
-    static var description = IntentDescription("开启实验页的媒体按键和音量测试。测试会播放静音，可能暂停其他音乐。")
+    static var title: LocalizedStringResource = "开启按键监听"
+    static var description = IntentDescription("按设置中的绑定监听媒体键和音量键。会播放静音，可能暂停其他音乐。")
     static var openAppWhenRun: Bool = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        _ = try runDashCastAutomation("开启媒体按键测试") {
-            try DashCastAutomationAccess.mediaTestController.startTest()
+        _ = try runDashCastAutomation("开启按键监听") {
+            try DashCastAutomationAccess.buttonListener.start()
             return "监听已开启"
+        }
+        return .result()
+    }
+}
+
+/// 关闭设置中的按键监听并清理测试音频资源。
+struct StopDashCastButtonListeningIntent: AppIntent {
+    static var title: LocalizedStringResource = "关闭按键监听"
+    static var description = IntentDescription("停止按键映射、释放监听的音频会话，并尝试恢复原音量。")
+    static var openAppWhenRun: Bool = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        _ = try runDashCastAutomation("关闭按键监听") {
+            try DashCastAutomationAccess.buttonListener.disable()
+            return "监听已关闭"
         }
         return .result()
     }
@@ -190,7 +207,10 @@ struct DashCastAppShortcuts: AppShortcutsProvider {
                     phrases: ["执行 \(.applicationName) 的 \(\.$shortcut)"],
                     shortTitle: "CarPlay 快捷操作", systemImageName: "car")
         AppShortcut(intent: StartDashCastMediaButtonTestIntent(),
-                    phrases: ["开启 \(.applicationName) 的媒体按键测试"],
-                    shortTitle: "开启媒体按键测试", systemImageName: "flask")
+                    phrases: ["开启 \(.applicationName) 的按键监听"],
+                    shortTitle: "开启按键监听", systemImageName: "waveform")
+        AppShortcut(intent: StopDashCastButtonListeningIntent(),
+                    phrases: ["关闭 \(.applicationName) 的按键监听"],
+                    shortTitle: "关闭按键监听", systemImageName: "stop.circle")
     }
 }
