@@ -114,9 +114,17 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         return requestCarPlayEvents(shortcut.eventCommands, title: shortcut.title)
     }
 
-    /// 未启动、未出画面或通道断开时拒绝提交。
+    /// 收到有效的 CarPlay 视频帧且事件通道已就绪即可操作，独立于本机预览。
+    private var carPlayEventsReady: Bool {
+        return running && lastVideoTime > 0 && shortcutChannelReady
+    }
+
+    /// 未收到视频帧或通道断开时拒绝提交，并记录缺少的条件。
     func requestCarPlayEvents(_ commands: [[String: Any]], title: String) -> Bool {
-        guard running, displayedVideo, shortcutChannelReady else { return false }
+        guard carPlayEventsReady else {
+            RuntimeDiagnostics.shared.record("CarPlay 快捷操作未发送：\(title) · 运行=\(running) 收到视频=\(lastVideoTime > 0) 事件通道=\(shortcutChannelReady)")
+            return false
+        }
         receiver.performCarPlayEvents(commands, title: title)
         return true
     }
@@ -125,7 +133,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         receiver.onShortcutAvailabilityChanged = { [weak self] ready in
             guard let self else { return }
             self.shortcutChannelReady = ready
-            self.dashboard.setShortcutsEnabled(self.running && self.displayedVideo && ready)
+            self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
         }
         receiver.onLog = { [weak self] in self?.log($0) }
         receiver.onFailure = { [weak self] in self?.sessionFailed($0) }
@@ -168,8 +176,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         video.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
         video.onSampleBuffer = { [weak self] sample, keyframe in
             guard let self, self.running else { return }
+            let firstSample = self.lastVideoTime == 0
             self.lastVideoTime = ProcessInfo.processInfo.systemUptime; self.videoCount &+= 1
             self.easyConn.enqueue(sample, keyframe: keyframe)
+            if firstSample {
+                self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
+                self.startButtonListeningIfEnabled()
+            }
         }
         video.onTouch = { [weak self] point, down in self?.receiver.touch(x: UInt16(clamping: Int(point.x)), y: UInt16(clamping: Int(point.y)), down: down) }
         sameDevice.onLog = { [weak self] in self?.log($0) }
@@ -219,9 +232,34 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             if state == .connected { self.instrumentOperation.finish(.success(())) }
         }
     }
+
+    /// 只在 CarPlay 建立后执行联动，监听启动失败不影响投屏。
+    private func startButtonListeningIfEnabled() {
+        guard settings.startButtonListeningWithCarPlay else { return }
+        do {
+            let state = try DashCastAutomationAccess.buttonListener.startFromAutomation(tiedToCarPlay: true)
+            RuntimeDiagnostics.shared.record("CarPlay 开启联动按键监听：\(state.rawValue)")
+        } catch {
+            RuntimeDiagnostics.shared.record("CarPlay 开启联动按键监听失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func stopButtonListeningAfterCarPlay() {
+        let listener = DashCastAutomationAccess.buttonListener
+        if settings.stopButtonListeningWithCarPlay {
+            do {
+                try listener.disable()
+                RuntimeDiagnostics.shared.record("CarPlay 停止联动：按键监听已关闭")
+            } catch {
+                RuntimeDiagnostics.shared.record("CarPlay 停止联动关闭按键监听失败：\(error.localizedDescription)")
+            }
+        } else {
+            listener.cancelPendingCarPlayStart()
+        }
+    }
     private func refreshButtons() {
         dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
-        dashboard.setShortcutsEnabled(running && displayedVideo && shortcutChannelReady)
+        dashboard.setShortcutsEnabled(carPlayEventsReady)
         dashboard.start.configuration?.title = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
             : carPlayControlConnected ? "等待画面·取消" : "连接中·取消"
         dashboard.placeholder.setConnectionStatus(starting: running, controlConnected: carPlayControlConnected)
@@ -342,10 +380,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
+        displayedVideo = false; lastVideoTime = 0
         easyConn.resetVideo()
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(previous: nil)
-        displayedVideo = false; lastVideoTime = 0
         pipPlaybackAllowed = true
         pictureInPicture.configure(enabled: true)
         updateLocalVideoRendering(reason: "启动 CarPlay")
@@ -357,11 +395,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         receiver.start(configuration: config, identity: identity)
     }
     private func stopCarPlay(reason: String) {
+        let wasConnected = running && lastVideoTime > 0
         shortcutChannelReady = false
         dashboard.setShortcutsEnabled(false)
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
+        if wasConnected { stopButtonListeningAfterCarPlay() }
         backgroundExperiment.stop()
         updateSilentAudioKeepAlive(reason: "CarPlay 停止")
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
@@ -453,6 +493,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func applySettings(_ value: InstrumentSettings) {
         let previous = settings; settings = value
+        if previous.startButtonListeningWithCarPlay && !value.startButtonListeningWithCarPlay {
+            DashCastAutomationAccess.buttonListener.cancelPendingCarPlayStart()
+        }
         if (waitingForWiFi || discoveringInstrument) && (previous.host != value.host || previous.ssid != value.ssid || previous.password != value.password || previous.discoverInstrument != value.discoverInstrument) {
             cancelInstrumentConnection()
         }

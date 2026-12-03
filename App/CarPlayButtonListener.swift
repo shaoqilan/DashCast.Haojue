@@ -13,6 +13,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private struct DeferredStart {
         let id = UUID()
         let deadline = DispatchTime.now() + .seconds(20)
+        var tiedToCarPlay: Bool
         var remainingAttempts = 2
     }
 
@@ -104,10 +105,13 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         try startPlayback()
     }
 
-    /// 快捷指令不等待 Siri 结束；仅在音频暂不可用时登记一次延后请求。
-    func startFromAutomation() throws -> AutomationStartResult {
+    /// 音频暂不可用时只登记一次请求；显式的快捷指令可接管 CarPlay 的待启动请求。
+    func startFromAutomation(tiedToCarPlay: Bool = false) throws -> AutomationStartResult {
         if isRunning { return .running }
-        if isStartPending { return .waiting }
+        if isStartPending {
+            if !tiedToCarPlay { deferredStart?.tiedToCarPlay = false }
+            return .waiting
+        }
         guard !acquired else {
             throw ConfigurationError("上次监听的音频会话尚未释放，请先关闭按键监听再重试。")
         }
@@ -119,8 +123,14 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                 guard Self.canWaitForAudio(after: error), !acquired else { throw error }
             }
         }
-        waitForAudio()
+        waitForAudio(tiedToCarPlay: tiedToCarPlay)
         return .waiting
+    }
+
+    /// CarPlay 停止或关闭启动联动时，撤销尚未启动的 CarPlay 请求。
+    func cancelPendingCarPlayStart() {
+        guard let request = deferredStart, request.tiedToCarPlay else { return }
+        finishWaiting(id: request.id, reason: "已取消随 CarPlay 开启按键监听的等待")
     }
 
     /// 保活恢复可能晚于路由通知，待启动时也接收这一信号。
@@ -143,8 +153,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         return (error as? PlaybackAudioSession.AcquisitionError) == .existingSessionUnavailable
     }
 
-    private func waitForAudio() {
-        let request = DeferredStart()
+    private func waitForAudio(tiedToCarPlay: Bool) {
+        let request = DeferredStart(tiedToCarPlay: tiedToCarPlay)
         deferredStart = request
         deferredStartObservers = [
             AudioSessionNotificationObserver(AVAudioSession.interruptionNotification) { [weak self] note in
@@ -402,9 +412,9 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private func recordEvent(_ binding: CarPlayButtonBinding, action: CarPlayButtonAction?, result: String) {
         events.insert(Event(time: Date(), binding: binding, action: action, result: result), at: 0)
         if events.count > 100 { events.removeLast() }
-        if let action {
-            RuntimeDiagnostics.shared.record("[按键监听] \(binding.title) → \(action.title) · \(result)")
-        }
+        let gesture = binding.doubleClick ? "双击" : "单击"
+        let appState = UIApplication.shared.applicationState.rawValue
+        RuntimeDiagnostics.shared.record("[按键监听] 收到 \(binding.button.title) · \(gesture) · app=\(appState) · \(action?.title ?? "无映射") · \(result)")
         NotificationCenter.default.post(name: Self.eventsChanged, object: self)
     }
 

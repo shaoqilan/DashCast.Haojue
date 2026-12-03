@@ -307,6 +307,8 @@ enum InstrumentSettingsSmoke {
         defaults.set("192.168.1.1", forKey: "easyConnHost")
         defaults.set(7000, forKey: "carPlayPort")
         var value = InstrumentSettings.empty
+        precondition(!value.startButtonListeningWithCarPlay && !value.stopButtonListeningWithCarPlay)
+        value.startButtonListeningWithCarPlay = true
         value.ssid = "OldNetwork"
         value.password = "fixture-old-password"
         value.passwordIsKnown = true
@@ -316,6 +318,12 @@ enum InstrumentSettingsSmoke {
         value.residentSilentAudioKeepAlive = true
         value.rightHandDrive = true
         let updated = value.saveImmediatePreferences(in: defaults)
+        precondition(defaults.bool(forKey: "startButtonListeningWithCarPlay") && !defaults.bool(forKey: "stopButtonListeningWithCarPlay"))
+        var stopOnly = updated
+        stopOnly.startButtonListeningWithCarPlay = false
+        stopOnly.stopButtonListeningWithCarPlay = true
+        _ = stopOnly.saveImmediatePreferences(in: defaults)
+        precondition(!defaults.bool(forKey: "startButtonListeningWithCarPlay") && defaults.bool(forKey: "stopButtonListeningWithCarPlay"))
         precondition(defaults.bool(forKey: "rightHandDrive") && !updated.residentSilentAudioKeepAlive)
         precondition(defaults.string(forKey: "easyConnHost") == "192.168.1.1" && defaults.integer(forKey: "carPlayPort") == 7000)
 

@@ -36,6 +36,8 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let diagnosticLogging = UISwitch()
     private let experiments = UISwitch()
     private let buttonListening = UISwitch()
+    private let startButtonListeningWithCarPlay = UISwitch()
+    private let stopButtonListeningWithCarPlay = UISwitch()
     private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -71,6 +73,8 @@ final class InstrumentSettingsViewController: UITableViewController {
         buttonListening.accessibilityLabel = "按键监听"
         buttonListening.onTintColor = .systemBlue
         buttonListening.addTarget(self, action: #selector(buttonListeningChanged), for: .valueChanged)
+        startButtonListeningWithCarPlay.accessibilityLabel = "CarPlay开启自动启用按键监听"
+        stopButtonListeningWithCarPlay.accessibilityLabel = "CarPlay停止自动关闭按键监听"
         if purpose == .settings {
             NotificationCenter.default.addObserver(self, selector: #selector(buttonListenerDidChange(_:)),
                 name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
@@ -87,7 +91,8 @@ final class InstrumentSettingsViewController: UITableViewController {
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
-        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay] {
+        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop,
+                        squareCarPlay, startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay] {
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
         }
@@ -126,6 +131,8 @@ final class InstrumentSettingsViewController: UITableViewController {
         residentSilentAudio.isEnabled = silentAudio.isOn
         autoConnect.isOn = value.autoConnectInstrument; autoStart.isOn = value.autoStartCarPlay
         autoStop.isOn = value.autoStopCarPlayOnDisconnect
+        startButtonListeningWithCarPlay.isOn = value.startButtonListeningWithCarPlay
+        stopButtonListeningWithCarPlay.isOn = value.stopButtonListeningWithCarPlay
         squareCarPlay.isOn = value.squareCarPlay
         drivingSide.selectedSegmentIndex = value.rightHandDrive ? 1 : 0
     }
@@ -140,24 +147,23 @@ final class InstrumentSettingsViewController: UITableViewController {
         if let resolutionObserver { NotificationCenter.default.removeObserver(resolutionObserver) }
         routeObserver?.cancel()
     }
-    // 两个入口共用网络分组；连接页另外显示仪表 IP 和连接操作。
-    override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? Section.allCases.count : 3 }
+    // 手动连接使用顶部连接按钮，表格只保留网络和仪表输入。
+    override func numberOfSections(in tableView: UITableView) -> Int { purpose == .settings ? Section.allCases.count : 2 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if section == Section.network.rawValue { return 3 }
         if section == Section.instrument.rawValue { return purpose == .settings ? 2 : 1 }
-        guard purpose == .settings, let group = Section(rawValue: section) else { return 1 }
+        guard purpose == .settings, let group = Section(rawValue: section) else { return 0 }
         switch group {
         case .network: return 3
         case .instrument: return 2
         case .automatic: return 3
         case .carPlay: return 5
         case .background: return visibleBackgroundRows.count
-        case .buttonMapping: return CarPlayButtonAction.allCases.count + 1
+        case .buttonMapping: return CarPlayButtonAction.allCases.count + 3
         case .about: return 3
         }
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if purpose == .connect && section == 2 { return nil }
         return Section(rawValue: section)?.title
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -187,9 +193,6 @@ final class InstrumentSettingsViewController: UITableViewController {
             cell.detailTextLabel?.lineBreakMode = .byTruncatingMiddle
             cell.selectionStyle = .default
             cell.accessoryType = .disclosureIndicator
-        } else if purpose == .connect {
-            cell.textLabel?.text = "连接仪表"; cell.textLabel?.textColor = .systemBlue
-            cell.textLabel?.textAlignment = .center; cell.selectionStyle = .default
         } else if section == .automatic {
             cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay"][indexPath.row]
             cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop][indexPath.row]
@@ -221,10 +224,15 @@ final class InstrumentSettingsViewController: UITableViewController {
                 cell.detailTextLabel?.text = DashCastAutomationAccess.buttonListener.binding(for: action)?.title ?? "未设置"
                 cell.accessoryType = .disclosureIndicator
                 cell.selectionStyle = .default
-            } else {
+            } else if indexPath.row == actions.count {
                 cell.textLabel?.text = "按键监听"
                 cell.detailTextLabel?.text = DashCastAutomationAccess.buttonListener.isStartPending ? "等待音频恢复" : nil
                 cell.accessoryView = buttonListening
+            } else {
+                let control = indexPath.row == actions.count + 1 ? startButtonListeningWithCarPlay : stopButtonListeningWithCarPlay
+                cell.textLabel?.text = control.accessibilityLabel
+                cell.textLabel?.numberOfLines = 0
+                cell.accessoryView = control
             }
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
@@ -243,7 +251,7 @@ final class InstrumentSettingsViewController: UITableViewController {
             showInputEditor(for: input)
             return
         }
-        if purpose == .connect { if indexPath.section == 2 { connect() }; return }
+        guard purpose == .settings else { return }
         let actions = CarPlayButtonAction.allCases
         guard indexPath.section == Section.buttonMapping.rawValue, indexPath.row < actions.count else { return }
         let action = actions[indexPath.row]
@@ -373,6 +381,8 @@ final class InstrumentSettingsViewController: UITableViewController {
         config.autoConnectInstrument = autoConnect.isOn
         config.autoStartCarPlay = autoStart.isOn
         config.autoStopCarPlayOnDisconnect = autoStop.isOn
+        config.startButtonListeningWithCarPlay = startButtonListeningWithCarPlay.isOn
+        config.stopButtonListeningWithCarPlay = stopButtonListeningWithCarPlay.isOn
         config.squareCarPlay = squareCarPlay.isOn
         config.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         let value = config.saveImmediatePreferences()
@@ -529,16 +539,19 @@ private final class SettingsInputEditor: UITableViewController {
     }
 }
 
-/// 每行代表完整的按键和手势，选中并通过冲突校验后立即应用。
+/// 按键和双击开关保留在弹窗草稿中，点勾后才保存。
 private final class ButtonMappingPicker: UITableViewController {
     private let action: CarPlayButtonAction
     private let currentBinding: CarPlayButtonBinding?
-    private let onSelection: (CarPlayButtonBinding?) throws -> Void
+    private let onSave: (CarPlayButtonBinding?) throws -> Void
+    private var selectedButton: CarPlayInputButton?
+    private let doubleClick = UISwitch()
 
-    init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSelection: @escaping (CarPlayButtonBinding?) throws -> Void) {
+    init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
         self.action = action
         currentBinding = binding
-        self.onSelection = onSelection
+        selectedButton = binding?.button
+        self.onSave = onSave
         super.init(style: .insetGrouped)
     }
 
@@ -548,40 +561,49 @@ private final class ButtonMappingPicker: UITableViewController {
         super.viewDidLoad()
         title = action.title
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveBinding))
+        save.accessibilityLabel = "保存按键映射"
+        navigationItem.rightBarButtonItem = save
+        doubleClick.isOn = currentBinding?.doubleClick ?? false
+        doubleClick.accessibilityLabel = "双击"
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { return 3 }
+    override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 2 ? 1 : CarPlayInputButton.allCases.count
+        return section == 0 ? 1 : CarPlayInputButton.allCases.count + 1
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch section {
-        case 0: return "单击"
-        case 1: return "双击"
-        default: return nil
-        }
-    }
-
-    private func binding(at indexPath: IndexPath) -> CarPlayButtonBinding? {
-        guard indexPath.section < 2 else { return nil }
-        return CarPlayButtonBinding(button: CarPlayInputButton.allCases[indexPath.row], doubleClick: indexPath.section == 1)
+    private func button(at indexPath: IndexPath) -> CarPlayInputButton? {
+        guard indexPath.row > 0 else { return nil }
+        return CarPlayInputButton.allCases[indexPath.row - 1]
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell()
-        let item = binding(at: indexPath)
-        cell.textLabel?.text = item?.button.title ?? "未设置"
-        if item == currentBinding { cell.accessoryType = .checkmark }
+        if indexPath.section == 0 {
+            cell.textLabel?.text = "双击"
+            cell.accessoryView = doubleClick
+            cell.selectionStyle = .none
+            return cell
+        }
+        let item = button(at: indexPath)
+        cell.textLabel?.text = item?.title ?? "未设置"
+        if item == selectedButton { cell.accessoryType = .checkmark }
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let item = binding(at: indexPath)
+        guard indexPath.section == 1 else { return }
+        selectedButton = button(at: indexPath)
+        tableView.reloadSections(IndexSet(integer: 1), with: .none)
+    }
+
+    @objc private func saveBinding() {
+        let item = selectedButton.map { CarPlayButtonBinding(button: $0, doubleClick: doubleClick.isOn) }
         do {
-            if item != currentBinding { try onSelection(item) }
+            if item != currentBinding { try onSave(item) }
             dismiss(animated: true)
         } catch {
             let alert = UIAlertController(title: "按键映射冲突", message: error.localizedDescription, preferredStyle: .alert)
