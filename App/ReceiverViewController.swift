@@ -142,6 +142,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         silentKeepAlive.onLog = { message in
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
         }
+        silentKeepAlive.shouldBridgeInterruption = { [weak self] in
+            guard let self else { return false }
+            return self.running && self.settings.allowsBackgroundConnection
+        }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
             self.musicPlayback = state
@@ -715,6 +719,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     @objc private func becameActive() {
         previewLeavingForeground = false
         updateSilentAudioKeepAlive(reason: "进入前台")
+        silentKeepAlive.recoverAfterForegrounding()
         do { try reloadSavedCredentialsIfNeeded(reason: "恢复前台") }
         catch { /* 原因已写入日志，不弹出重新输入密码提示。 */ }
         loadIdentityIfNeeded()

@@ -81,6 +81,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
         generation = UUID()
         let audioSession = AVAudioSession.sharedInstance()
+        let applicationState = UIApplication.shared.applicationState
+        RuntimeDiagnostics.shared.record("[按键监听] 申请音频 app=\(applicationState.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
         originalVolume = audioSession.outputVolume
         originalOutputIDs = audioSession.currentRoute.outputs.map(\.uid)
         restoreDeadline = nil
@@ -89,7 +91,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             candidate.numberOfLoops = -1
             candidate.volume = 0
             candidate.delegate = self
-            try PlaybackAudioSession.shared.acquire(token, owner: .mediaCommandTest)
+            try PlaybackAudioSession.shared.acquire(token, owner: .mediaCommandTest,
+                requiresExistingSession: applicationState != .active)
             acquired = true
             player = candidate
             previousInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
@@ -101,8 +104,19 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             observeAudio()
             publish("监听已开启 · 静音播放中 · 已设置 Now Playing")
         } catch {
-            stop(reason: "启动失败：\(error.localizedDescription)")
-            throw error
+            let failure = error as NSError
+            let permissionError = failure.domain == NSOSStatusErrorDomain &&
+                [AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue,
+                 AVAudioSession.ErrorCode.cannotStartPlaying.rawValue,
+                 AVAudioSession.ErrorCode.insufficientPriority.rawValue].contains(failure.code)
+            let reportedError: Error
+            if permissionError {
+                reportedError = ConfigurationError("系统当前不允许启动按键监听（\(failure.code)）。请结束通话或 Siri 后，回到仪表投屏开启监听。")
+            } else {
+                reportedError = error
+            }
+            stop(reason: "启动失败：\(reportedError.localizedDescription)")
+            throw reportedError
         }
     }
 
@@ -110,11 +124,12 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     func stop(reason: String = "监听已关闭") {
         dispatchPrecondition(condition: .onQueue(.main))
         generation = UUID()
+        let wasRunning = isRunning
         isRunning = false
         pendingClicks.removeAll()
         volumeObservation?.invalidate(); volumeObservation = nil
         observers.forEach { $0.cancel() }; observers = []
-        restoreOriginalVolume()
+        if wasRunning { restoreOriginalVolume() }
         originalVolume = nil
         originalOutputIDs = []
         restoreDeadline = nil

@@ -72,8 +72,45 @@ enum PlaybackAudioSessionSmoke {
         rejectRelease = false
         try retryRelease.release(audio)
         precondition(!retryRelease.diagnosticSummary().contains("playback"))
+        try checkBackgroundListenerAcquisition()
         print("PASS: PiP/silent keep-alive/audio ownership, microphone transitions, final release and activation/release retry")
         try checkNotificationHandoff()
+    }
+
+    /// 后台监听不能在冷启动或音频中断后尝试独占激活。
+    private static func checkBackgroundListenerAcquisition() throws {
+        var effects: [PlaybackAudioSession.Configuration?] = []
+        let session = PlaybackAudioSession(apply: { effects.append($0) })
+        let listener = UUID(), keepAlive = UUID()
+        func expectUnavailable() throws {
+            do {
+                try session.acquire(listener, owner: .mediaCommandTest, requiresExistingSession: true)
+                preconditionFailure("background listener acquired without valid audio")
+            } catch PlaybackAudioSession.AcquisitionError.existingSessionUnavailable {
+                precondition(!session.diagnosticSummary().contains("mediaCommandTest"))
+            }
+        }
+
+        try expectUnavailable()
+        precondition(effects.isEmpty)
+        try session.acquire(keepAlive, owner: .silentKeepAlive)
+        session.invalidate()
+        try expectUnavailable()
+        precondition(effects.count == 1, "rejected acquisition changed existing audio")
+        try session.acquire(keepAlive, owner: .silentKeepAlive)
+        try session.acquire(listener, owner: .mediaCommandTest, requiresExistingSession: true)
+        precondition(effects.count == 3 && effects.last!!.exclusiveMediaControl)
+        session.invalidate()
+        do {
+            try session.acquire(keepAlive, owner: .silentKeepAlive, mixOnly: true)
+            preconditionFailure("interruption recovery attempted exclusive audio")
+        } catch PlaybackAudioSession.AcquisitionError.wouldInterfereWithOtherAudio { }
+        try session.release(listener)
+        precondition(effects.count == 3, "releasing an interrupted listener reactivated audio")
+        try session.acquire(keepAlive, owner: .silentKeepAlive, mixOnly: true)
+        precondition(effects.count == 4 && !effects.last!!.exclusiveMediaControl)
+        try session.release(keepAlive)
+        precondition(effects.count == 5 && effects.last! == nil)
     }
 
     /// 模拟主线程申请音频期间系统线程发通知，验证通知不等待主线程且不会重入会话锁。
