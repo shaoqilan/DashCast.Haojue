@@ -3,6 +3,9 @@ import Foundation
 /// 手动连接、设置和扫码共用的配置；密码单独保存到钥匙串。
 struct InstrumentSettings: Equatable {
     typealias Resolution = InstrumentVideoProfile.Size
+    enum Input {
+        case ssid, password, host, channel, carPlayPort
+    }
     static let resolutionChanged = Notification.Name("DashCastInstrumentResolutionChanged")
     /// 只有已完成视频通道连接的尺寸写入历史；旧手动预设不冒充实机协商结果。
     static var lastConnectedResolution: Resolution? {
@@ -99,10 +102,23 @@ struct InstrumentSettings: Equatable {
             try WiFiCredentials.save(value.password, for: value.ssid)
             value.passwordIsKnown = true
         } else { value.passwordIsKnown = false }
+        value = value.saveImmediatePreferences()
         let defaults = UserDefaults.standard
         InstrumentVideoProfile.removeLegacyExperimentPreferences(from: defaults)
         defaults.set(value.ssid, forKey: "wifiSSID")
         defaults.set(value.host, forKey: "easyConnHost")
+        defaults.set(Int(value.wifiChannel), forKey: "wifiChannel")
+        defaults.set(value.discoverInstrument, forKey: "discoverInstrument")
+        defaults.set(value.instrumentName, forKey: "instrumentName")
+        defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
+        defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
+        return value
+    }
+
+    /// 即时设置独立于待保存的网络输入，不读取、校验或写入 Wi-Fi 凭据。
+    func saveImmediatePreferences(in defaults: UserDefaults = .standard) -> InstrumentSettings {
+        var value = self
+        if !value.silentAudioKeepAlive { value.residentSilentAudioKeepAlive = false }
         defaults.set(value.keepBackground, forKey: "keepLocalConnectionInBackground")
         defaults.set(value.liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
         defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
@@ -110,13 +126,52 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
         defaults.set(value.autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
-        defaults.set(Int(value.wifiChannel), forKey: "wifiChannel")
         defaults.set(value.squareCarPlay, forKey: "squareCarPlay")
-        defaults.set(value.discoverInstrument, forKey: "discoverInstrument")
-        defaults.set(value.instrumentName, forKey: "instrumentName")
         defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
-        defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
-        defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
+        return value
+    }
+
+    /// 只验证和保存弹窗正在编辑的输入。Wi-Fi 密码始终按该网络名称保存到钥匙串。
+    func saveInput(_ input: Input, text: String, defaults: UserDefaults = .standard,
+                   credentials: WiFiCredentials.Access = .system) throws -> InstrumentSettings {
+        var value = self
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch input {
+        case .ssid:
+            guard text.isEmpty || ((1...32).contains(text.utf8.count) && !text.contains("\0")) else {
+                throw ConfigurationError("Wi-Fi 名称必须是 1～32 字节。")
+            }
+            let savedPassword = try WiFiCredentials.password(for: text, access: credentials)
+            value.ssid = text
+            value.password = savedPassword ?? ""
+            value.passwordIsKnown = savedPassword != nil
+            defaults.set(text, forKey: "wifiSSID")
+        case .password:
+            guard !ssid.isEmpty else { throw ConfigurationError("请先设置 Wi-Fi 名称。") }
+            guard text.isEmpty || ((8...63).contains(text.utf8.count) && !text.contains("\0")) else {
+                throw ConfigurationError("Wi-Fi 密码必须是 8～63 字节。开放网络可留空。")
+            }
+            try WiFiCredentials.save(text, for: ssid, access: credentials)
+            value.password = text
+            value.passwordIsKnown = true
+        case .host:
+            value.host = trimmed.isEmpty ? "" : try EasyConnInvitation.ipv4(trimmed)
+            value.discoverInstrument = value.host.isEmpty
+            defaults.set(value.host, forKey: "easyConnHost")
+            defaults.set(value.discoverInstrument, forKey: "discoverInstrument")
+        case .channel:
+            guard let number = UInt8(trimmed), (1...196).contains(number) else {
+                throw ConfigurationError("Wi-Fi 信道必须是 1～196 的整数。")
+            }
+            value.wifiChannel = number
+            defaults.set(Int(number), forKey: "wifiChannel")
+        case .carPlayPort:
+            guard let number = UInt16(trimmed), number > 0 else {
+                throw ConfigurationError("CarPlay 控制端口必须是 1～65535 的整数。")
+            }
+            value.carPlayPort = number
+            defaults.set(Int(number), forKey: "carPlayPort")
+        }
         return value
     }
     func applying(_ invitation: EasyConnInvitation) -> InstrumentSettings {

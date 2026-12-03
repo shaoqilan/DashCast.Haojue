@@ -92,9 +92,11 @@ enum PlaybackAudioSessionSmoke {
         }
 
         try expectUnavailable()
-        precondition(effects.isEmpty)
+        precondition(effects.isEmpty && !session.hasUsablePlaybackConfiguration)
         try session.acquire(keepAlive, owner: .silentKeepAlive)
+        precondition(session.hasUsablePlaybackConfiguration)
         session.invalidate()
+        precondition(!session.hasUsablePlaybackConfiguration)
         try expectUnavailable()
         precondition(effects.count == 1, "rejected acquisition changed existing audio")
         try session.acquire(keepAlive, owner: .silentKeepAlive)
@@ -110,7 +112,7 @@ enum PlaybackAudioSessionSmoke {
         try session.acquire(keepAlive, owner: .silentKeepAlive, mixOnly: true)
         precondition(effects.count == 4 && !effects.last!!.exclusiveMediaControl)
         try session.release(keepAlive)
-        precondition(effects.count == 5 && effects.last! == nil)
+        precondition(effects.count == 5 && effects.last! == nil && !session.hasUsablePlaybackConfiguration)
     }
 
     /// 模拟主线程申请音频期间系统线程发通知，验证通知不等待主线程且不会重入会话锁。

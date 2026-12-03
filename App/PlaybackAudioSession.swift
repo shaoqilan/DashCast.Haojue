@@ -45,7 +45,7 @@ final class PlaybackAudioSession {
     /// 路由切换时系统查询可能等待音频服务，诊断和界面采样不得占用主线程。
     static let inspectionQueue = DispatchQueue(label: "DashCast.audio-session-inspection", qos: .utility)
     enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive, mediaCommandTest }
-    enum AcquisitionError: LocalizedError {
+    enum AcquisitionError: LocalizedError, Equatable {
         case existingSessionUnavailable
         case wouldInterfereWithOtherAudio
 
@@ -100,6 +100,11 @@ final class PlaybackAudioSession {
     private let onEvent: ((String) -> Void)?
     init(apply: @escaping (Configuration?) throws -> Void, onEvent: ((String) -> Void)? = nil) {
         self.apply = apply; self.onEvent = onEvent
+    }
+    /// 缓存仅用于避免已知失效时申请音频，实际激活仍由系统决定。
+    var hasUsablePlaybackConfiguration: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return applied != nil && !owners.isEmpty
     }
     /// 后台按键监听只在已有音频配置未失效时尝试申请独占音频。
     func acquire(_ token: UUID, owner: Owner, requiresExistingSession: Bool = false, mixOnly: Bool = false) throws {

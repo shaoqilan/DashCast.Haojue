@@ -5,6 +5,26 @@ import UIKit
 /// 在设置和快捷指令之间共享按键监听及其音频会话。
 @MainActor
 final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
+    enum AutomationStartResult: String {
+        case running = "监听已开启"
+        case waiting = "等待系统音频恢复后开启监听"
+    }
+
+    private struct DeferredStart {
+        let id = UUID()
+        let deadline = DispatchTime.now() + .seconds(20)
+        var remainingAttempts = 2
+    }
+
+    private struct AudioUnavailable: LocalizedError {
+        let code: Int?
+
+        var errorDescription: String? {
+            let detail = code.map { "（\($0)）" } ?? ""
+            return "系统当前不允许启动按键监听\(detail)。请结束通话或 Siri 后，回到仪表投屏开启监听。"
+        }
+    }
+
     /// 已判定点击方式的输入及处理结果。
     struct Event {
         let time: Date
@@ -28,6 +48,12 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private weak var volumeControlHost: UIView?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: 0, width: 120, height: 32))
     private var installedInfo = false
+    private var deferredStart: DeferredStart?
+    private var deferredStartObservers: [AudioSessionNotificationObserver] = []
+    private var deferredStartRetry: DispatchWorkItem?
+    private var deferredStartTimeout: DispatchWorkItem?
+    private var deferredStartTask: UIBackgroundTaskIdentifier = .invalid
+    var isStartPending: Bool { return deferredStart != nil }
     private(set) var isRunning = false
     static let stateChanged = Notification.Name("DashCastButtonListenerStateChanged")
     static let eventsChanged = Notification.Name("DashCastButtonListenerEventsChanged")
@@ -74,6 +100,137 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
     /// 重复启动保留当前监听；失败时清理本轮资源并将错误交给调用方。
     func start() throws {
+        cancelDeferredStart()
+        try startPlayback()
+    }
+
+    /// 快捷指令不等待 Siri 结束；仅在音频暂不可用时登记一次延后请求。
+    func startFromAutomation() throws -> AutomationStartResult {
+        if isRunning { return .running }
+        if isStartPending { return .waiting }
+        guard !acquired else {
+            throw ConfigurationError("上次监听的音频会话尚未释放，请先关闭按键监听再重试。")
+        }
+        if !isUsingBackgroundVoiceRoute && hasAudioConfigurationForStart {
+            do {
+                try startPlayback()
+                return .running
+            } catch {
+                guard Self.canWaitForAudio(after: error), !acquired else { throw error }
+            }
+        }
+        waitForAudio()
+        return .waiting
+    }
+
+    /// 保活恢复可能晚于路由通知，待启动时也接收这一信号。
+    func audioBecameAvailable() {
+        scheduleDeferredStart(after: .milliseconds(650))
+    }
+
+    private var isUsingBackgroundVoiceRoute: Bool {
+        return UIApplication.shared.applicationState != .active &&
+            AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .bluetoothHFP }
+    }
+
+    private var hasAudioConfigurationForStart: Bool {
+        return UIApplication.shared.applicationState == .active ||
+            PlaybackAudioSession.shared.hasUsablePlaybackConfiguration
+    }
+
+    private static func canWaitForAudio(after error: Error) -> Bool {
+        if error is AudioUnavailable { return true }
+        return (error as? PlaybackAudioSession.AcquisitionError) == .existingSessionUnavailable
+    }
+
+    private func waitForAudio() {
+        let request = DeferredStart()
+        deferredStart = request
+        deferredStartObservers = [
+            AudioSessionNotificationObserver(AVAudioSession.interruptionNotification) { [weak self] note in
+                guard let self,
+                      let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
+                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                if type == .ended {
+                    self.audioBecameAvailable()
+                } else {
+                    self.deferredStartRetry?.cancel()
+                    self.deferredStartRetry = nil
+                }
+            },
+            AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] note in
+                let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                if previous?.outputs.contains(where: { $0.portType == .bluetoothHFP }) == true {
+                    self?.audioBecameAvailable()
+                }
+            },
+            AudioSessionNotificationObserver(UIApplication.didBecomeActiveNotification) { [weak self] _ in
+                self?.audioBecameAvailable()
+            }
+        ]
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.finishWaiting(id: request.id, reason: "等待系统音频恢复超时，监听未开启")
+        }
+        deferredStartTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: request.deadline, execute: timeout)
+        deferredStartTask = UIApplication.shared.beginBackgroundTask(withName: "DashCastDeferredButtonListening") { [weak self] in
+            self?.finishWaiting(id: request.id, reason: "系统后台时间已用完，监听未开启")
+        }
+        publish(AutomationStartResult.waiting.rawValue)
+        // 无结束通知时只做一次短延时检查，后续重试由恢复信号触发。
+        scheduleDeferredStart(after: .seconds(2))
+    }
+
+    private func scheduleDeferredStart(after delay: DispatchTimeInterval) {
+        guard let request = deferredStart else { return }
+        deferredStartRetry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.retryDeferredStart(id: request.id)
+        }
+        deferredStartRetry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func retryDeferredStart(id: UUID) {
+        guard var request = deferredStart, request.id == id else { return }
+        deferredStartRetry = nil
+        guard DispatchTime.now() < request.deadline else {
+            finishWaiting(id: id, reason: "等待系统音频恢复超时，监听未开启")
+            return
+        }
+        guard !isUsingBackgroundVoiceRoute, hasAudioConfigurationForStart else { return }
+        request.remainingAttempts -= 1
+        deferredStart = request
+        do {
+            try startPlayback()
+            finishWaiting(id: id, reason: "等待期间音频已恢复，监听已开启")
+        } catch {
+            if !Self.canWaitForAudio(after: error) || acquired || request.remainingAttempts <= 0 {
+                finishWaiting(id: id, reason: "延后启动失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func finishWaiting(id: UUID, reason: String) {
+        guard deferredStart?.id == id else { return }
+        cancelDeferredStart()
+        publish(reason)
+    }
+
+    private func cancelDeferredStart() {
+        deferredStart = nil
+        deferredStartRetry?.cancel(); deferredStartRetry = nil
+        deferredStartTimeout?.cancel(); deferredStartTimeout = nil
+        deferredStartObservers.forEach { $0.cancel() }
+        deferredStartObservers = []
+        if deferredStartTask != .invalid {
+            let task = deferredStartTask
+            deferredStartTask = .invalid
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+
+    private func startPlayback() throws {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !isRunning else { return }
         guard !acquired else {
@@ -97,7 +254,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             player = candidate
             previousInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
             registerCommands()
-            guard candidate.play() else { throw ConfigurationError("系统未启动监听静音播放器") }
+            guard candidate.play() else { throw AudioUnavailable(code: nil) }
             isRunning = true
             updateNowPlaying()
             attachVolumeControl()
@@ -111,17 +268,22 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                  AVAudioSession.ErrorCode.insufficientPriority.rawValue].contains(failure.code)
             let reportedError: Error
             if permissionError {
-                reportedError = ConfigurationError("系统当前不允许启动按键监听（\(failure.code)）。请结束通话或 Siri 后，回到仪表投屏开启监听。")
+                reportedError = AudioUnavailable(code: failure.code)
             } else {
                 reportedError = error
             }
-            stop(reason: "启动失败：\(reportedError.localizedDescription)")
+            cleanUpPlayback(reason: "启动失败：\(reportedError.localizedDescription)")
             throw reportedError
         }
     }
 
     /// 释放自己的处理器和会话；其他音频使用者仍由共享会话管理。
     func stop(reason: String = "监听已关闭") {
+        cancelDeferredStart()
+        cleanUpPlayback(reason: reason)
+    }
+
+    private func cleanUpPlayback(reason: String) {
         dispatchPrecondition(condition: .onQueue(.main))
         generation = UUID()
         let wasRunning = isRunning
@@ -156,7 +318,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     /// 会话释放失败时保留停止入口，不能开始下一轮。
-    var needsStop: Bool { isRunning || acquired }
+    var needsStop: Bool { isRunning || acquired || isStartPending }
 
     /// 设置和自动化共用关闭入口；释放音频失败时把错误返回给调用方。
     func disable() throws {
@@ -357,6 +519,13 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     deinit {
+        deferredStartRetry?.cancel()
+        deferredStartTimeout?.cancel()
+        deferredStartObservers.forEach { $0.cancel() }
+        let task = deferredStartTask
+        if task != .invalid {
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
+        }
         volumeObservation?.invalidate()
         observers.forEach { $0.cancel() }
         for (command, target, enabled) in registrations { command.removeTarget(target); command.isEnabled = enabled }

@@ -14,6 +14,16 @@ extension DashCastProjectionState: AppEnum {
     ]
 }
 
+/// 快捷指令可用此状态区分排队中的请求和已启动的监听。
+enum DashCastButtonListeningState: String, AppEnum {
+    case stopped, waiting, running
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "按键监听状态"
+    static var caseDisplayRepresentations: [DashCastButtonListeningState: DisplayRepresentation] = [
+        .stopped: "未开启", .waiting: "等待音频恢复", .running: "已开启"
+    ]
+}
+
 extension CarPlayShortcut: AppEnum {
     public static var typeDisplayRepresentation: TypeDisplayRepresentation { "CarPlay 快捷操作" }
     public static var caseDisplayRepresentations: [CarPlayShortcut: DisplayRepresentation] {
@@ -157,17 +167,16 @@ struct PerformDashCastCarPlayShortcutIntent: AppIntent {
 /// 启动设置中的按键监听；保留原 Intent 标识以兼容已有快捷指令。
 struct StartDashCastMediaButtonTestIntent: AppIntent {
     static var title: LocalizedStringResource = "开启按键监听"
-    static var description = IntentDescription("按设置中的绑定监听媒体键和音量键。会播放静音，可能暂停其他音乐。")
+    static var description = IntentDescription("按设置中的绑定监听媒体键和音量键。系统音频暂不可用时会等待恢复再尝试开启。")
     static var openAppWhenRun: Bool = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try runDashCastAutomation("开启按键监听") {
-            try DashCastAutomationAccess.buttonListener.start()
-            return "监听已开启"
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let status = try runDashCastAutomation("开启按键监听") {
+            return try DashCastAutomationAccess.buttonListener.startFromAutomation().rawValue
         }
-        return .result()
+        return .result(value: status)
     }
 }
 
@@ -185,6 +194,24 @@ struct StopDashCastButtonListeningIntent: AppIntent {
             return "监听已关闭"
         }
         return .result()
+    }
+}
+
+/// 查询本进程的按键监听状态，不申请音频或启动监听。
+struct GetDashCastButtonListeningStateIntent: AppIntent {
+    static var title: LocalizedStringResource = "获取按键监听状态"
+    static var description = IntentDescription("返回未开启、等待音频恢复或已开启，可在快捷指令中作为判断条件。")
+    static var openAppWhenRun: Bool = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<DashCastButtonListeningState> {
+        let state = try runDashCastAutomation("获取按键监听状态") {
+            let listener = DashCastAutomationAccess.buttonListener
+            if listener.isRunning { return DashCastButtonListeningState.running }
+            return listener.isStartPending ? .waiting : .stopped
+        }
+        return .result(value: state)
     }
 }
 
@@ -212,5 +239,8 @@ struct DashCastAppShortcuts: AppShortcutsProvider {
         AppShortcut(intent: StopDashCastButtonListeningIntent(),
                     phrases: ["关闭 \(.applicationName) 的按键监听"],
                     shortTitle: "关闭按键监听", systemImageName: "stop.circle")
+        AppShortcut(intent: GetDashCastButtonListeningStateIntent(),
+                    phrases: ["查询 \(.applicationName) 的按键监听状态"],
+                    shortTitle: "获取按键监听状态", systemImageName: "waveform")
     }
 }

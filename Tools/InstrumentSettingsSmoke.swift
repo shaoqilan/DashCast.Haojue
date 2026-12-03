@@ -1,8 +1,10 @@
 import Foundation
+import Security
 
 /// 验证分辨率保存、扫码保留，以及实际 CarPlay 显示配置。
 enum InstrumentSettingsSmoke {
     static func run() throws {
+        try verifyIndependentSettingWrites()
         let defaults = UserDefaults.standard
         let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let retiredVideoKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither", "videoExperimentPassthrough"]
@@ -292,5 +294,44 @@ enum InstrumentSettingsSmoke {
         defaults.set("801x384", forKey: "lastConnectedInstrumentResolution")
         precondition(InstrumentSettings.lastConnectedResolution == nil && InstrumentSettings.preferences().resolution == .haojueInstrument)
         print("PASS: keep-alive defaults/persistence/QR preservation, video-only audio capability and connected instrument size history")
+    }
+
+    /// 即时偏好不写网络表单；逐项修改时，密码写往当前选定的网络。
+    private static func verifyIndependentSettingWrites() throws {
+        let suite = "DashCastSettingsSmoke." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw ConfigurationError("无法创建设置测试域")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("OldNetwork", forKey: "wifiSSID")
+        defaults.set("192.168.1.1", forKey: "easyConnHost")
+        defaults.set(7000, forKey: "carPlayPort")
+        var value = InstrumentSettings.empty
+        value.ssid = "OldNetwork"
+        value.password = "fixture-old-password"
+        value.passwordIsKnown = true
+        value.host = "unsaved input"
+        value.carPlayPort = 0
+        value.silentAudioKeepAlive = false
+        value.residentSilentAudioKeepAlive = true
+        value.rightHandDrive = true
+        let updated = value.saveImmediatePreferences(in: defaults)
+        precondition(defaults.bool(forKey: "rightHandDrive") && !updated.residentSilentAudioKeepAlive)
+        precondition(defaults.string(forKey: "easyConnHost") == "192.168.1.1" && defaults.integer(forKey: "carPlayPort") == 7000)
+
+        var wroteNetwork: String?
+        let access = WiFiCredentials.Access(read: { _ in (errSecItemNotFound, nil) },
+            update: { query, _ in
+                wroteNetwork = query[kSecAttrAccount as String] as? String
+                return errSecSuccess
+            }, add: { _ in errSecSuccess }, delete: { _ in errSecSuccess })
+        value = try updated.saveInput(.ssid, text: "NewNetwork", defaults: defaults, credentials: access)
+        precondition(value.ssid == "NewNetwork" && !value.passwordIsKnown && value.password.isEmpty)
+        precondition(wroteNetwork == nil && defaults.string(forKey: "wifiSSID") == "NewNetwork")
+        value = try value.saveInput(.password, text: "", defaults: defaults, credentials: access)
+        precondition(wroteNetwork == "NewNetwork" && value.passwordIsKnown)
+        value = try value.saveInput(.carPlayPort, text: "7002", defaults: defaults, credentials: access)
+        precondition(value.carPlayPort == 7002 && defaults.integer(forKey: "carPlayPort") == 7002)
+        precondition(defaults.string(forKey: "easyConnHost") == "192.168.1.1")
     }
 }

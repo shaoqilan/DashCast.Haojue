@@ -138,6 +138,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         backgroundExperiment.onLog = { RuntimeDiagnostics.shared.record("[后台实验] " + $0) }
         silentKeepAlive.onRunningChanged = { [weak self] running in
             self?.dashboard.setSilentKeepAliveRunning(running)
+            if running { DashCastAutomationAccess.buttonListener.audioBecameAvailable() }
         }
         silentKeepAlive.onLog = { message in
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
@@ -445,6 +446,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func presentForm(_ purpose: InstrumentSettingsViewController.Purpose) {
         let form = InstrumentSettingsViewController(settings: settings, purpose: purpose)
+        form.settingsProvider = { [weak self] in self?.settings }
         form.onSaved = { [weak self] in self?.applySettings($0) }
         form.onConnect = { [weak self] in self?.joinAndConnect($0) }
         present(CarPlayNavigationController(rootViewController: form), animated: true)

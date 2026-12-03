@@ -3,7 +3,7 @@ import AVFoundation
 import AVKit
 
 /// 与 iPhone 设置一致的系统分组表单；连接页和设置页写入同一份配置。
-final class InstrumentSettingsViewController: UITableViewController, UITextFieldDelegate {
+final class InstrumentSettingsViewController: UITableViewController {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
         case network, instrument, automatic, carPlay, background, buttonMapping, about
@@ -19,23 +19,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             }
         }
     }
-    /// 仅记录需要点击保存的表单值；分辨率和即时生效的系统状态不参与比较。
-    private struct FormState: Equatable {
-        let textValues: [String]
-        let switches: [Bool]
-        let drivingSide: Int
-    }
-    private var savedFormState: FormState?
-    private let saveButton = UIButton(type: .system)
     private let purpose: Purpose
     private let embedded: Bool
     private var lastLoadedSettings: InstrumentSettings
-    private var draft: InstrumentSettings
-    private let ssid = UITextField()
-    private let password = UITextField()
-    private let host = UITextField()
-    private let channel = UITextField()
-    private let carPlayPort = UITextField()
     private lazy var audioRoutePicker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
     private var audioOutputTitle = "正在读取"
     private let background = UISwitch()
@@ -60,7 +46,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     var onConnect: ((InstrumentSettings) -> Void)?
 
     init(settings: InstrumentSettings, purpose: Purpose, embedded: Bool = false) {
-        draft = settings; self.purpose = purpose; self.embedded = embedded
+        self.purpose = purpose; self.embedded = embedded
         lastLoadedSettings = settings
         super.init(style: .insetGrouped)
     }
@@ -73,33 +59,9 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if !embedded {
             navigationItem.leftBarButtonItem = UIBarButtonItem(title: "取消", style: .plain, target: self, action: #selector(cancel))
         }
-        if purpose == .settings {
-            DashCastPageHeader.configureActionButton(saveButton, icon: .save, prominent: true)
-            saveButton.accessibilityLabel = "保存设置"
-            saveButton.addTarget(self, action: #selector(save), for: .touchUpInside)
-        }
         if purpose == .connect {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "连接", style: .done, target: self, action: #selector(save))
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "连接", style: .done, target: self, action: #selector(connect))
         }
-        ssid.placeholder = "输入 Wi-Fi 名称"; password.placeholder = "开放网络可留空"
-        host.placeholder = "留空自动发现仪表"
-        for field in [ssid, password, host, channel] {
-            field.font = .preferredFont(forTextStyle: .body); field.textAlignment = .right
-            field.autocorrectionType = .no; field.autocapitalizationType = .none
-            field.clearButtonMode = .whileEditing; field.delegate = self
-            field.accessibilityLabel = field === ssid ? "Wi-Fi 名称" : field === password ? "Wi-Fi 密码" : field === host ? "仪表 IP 地址" : "Wi-Fi 信道"
-        }
-        password.isSecureTextEntry = true; host.keyboardType = .decimalPad; channel.keyboardType = .numberPad
-        channel.placeholder = "36"
-        carPlayPort.placeholder = "7000"
-        carPlayPort.keyboardType = .numberPad; carPlayPort.textAlignment = .right
-        carPlayPort.font = .preferredFont(forTextStyle: .body)
-        carPlayPort.accessibilityLabel = "CarPlay 控制端口"
-        carPlayPort.frame = CGRect(x: 0, y: 0, width: 110, height: 32)
-
-        ssid.returnKeyType = .next; password.returnKeyType = .next
-        ssid.addTarget(self, action: #selector(networkEditingEnded), for: .editingDidEnd)
-        password.addTarget(self, action: #selector(passwordEdited), for: .editingChanged)
         diagnosticLogging.accessibilityLabel = "诊断日志"
         diagnosticLogging.onTintColor = .systemBlue
         diagnosticLogging.addTarget(self, action: #selector(diagnosticLoggingChanged), for: .valueChanged)
@@ -116,7 +78,6 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
         residentSilentAudio.accessibilityLabel = "静音音频保活常驻"
-        silentAudio.addTarget(self, action: #selector(silentAudioChanged), for: .valueChanged)
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
         autoStop.accessibilityLabel = "仪表断开后自动停止 CarPlay"
@@ -126,18 +87,12 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
-        for field in [ssid, password, host, channel, carPlayPort] {
-            field.addTarget(self, action: #selector(formEdited), for: .editingChanged)
-        }
         for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay] {
             control.onTintColor = .systemBlue
-            control.addTarget(self, action: #selector(formEdited), for: .valueChanged)
+            control.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
         }
-        drivingSide.addTarget(self, action: #selector(formEdited), for: .valueChanged)
-        loadDraftIntoControls()
-        savedFormState = currentFormState()
-        updateSaveButton()
-        tableView.keyboardDismissMode = .interactive
+        drivingSide.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
+        loadImmediateControls(from: lastLoadedSettings)
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
         routeObserver = AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
             guard let self, self.purpose == .settings else { return }
@@ -146,78 +101,37 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if embedded, let latest = settingsProvider?(), latest != lastLoadedSettings {
-            draft = latest
+        if let latest = settingsProvider?(), latest != lastLoadedSettings {
             lastLoadedSettings = latest
-            loadDraftIntoControls()
-            savedFormState = currentFormState()
+            loadImmediateControls(from: latest)
             tableView.reloadData()
         }
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
         if purpose == .settings {
             experiments.isOn = DashCastTabBarController.experimentsEnabled
-            buttonListening.isOn = DashCastAutomationAccess.buttonListener.needsStop
+            refreshButtonListening()
         }
         refreshAudioOutput()
         updateResolutionDisplay()
-        updateSaveButton()
         if resolutionObserver == nil {
             resolutionObserver = NotificationCenter.default.addObserver(forName: InstrumentSettings.resolutionChanged, object: nil, queue: .main) { [weak self] _ in
                 self?.updateResolutionDisplay()
             }
         }
     }
-    /// 为设置容器提供独立标题，位置不再受表格滚动页头及自动缩进影响。
-    func makePageHeader() -> DashCastPageHeader {
-        return DashCastPageHeader(title: "设置", trailingView: saveButton)
-    }
-
-    /// 使用原始输入值比较编辑状态，输入暂时不合法时仍显示保存入口并由保存操作校验。
-    private func currentFormState() -> FormState {
-        return FormState(
-            textValues: [ssid, password, host, channel, carPlayPort].map { $0.text ?? "" },
-            switches: [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop, squareCarPlay].map { $0.isOn },
-            drivingSide: drivingSide.selectedSegmentIndex)
-    }
-
-    /// 有未保存改动时突出保存图标；保存或恢复原值后使用无强调色的禁用状态。
-    private func updateSaveButton() {
-        guard purpose == .settings else { return }
-        let changed = savedFormState.map { currentFormState() != $0 } ?? false
-        var configuration = DashCastPageHeader.actionButtonConfiguration(icon: .save, prominent: changed)
-        if !changed { configuration.baseForegroundColor = .tertiaryLabel }
-        saveButton.tintColor = changed ? .systemBlue : .tertiaryLabel
-        saveButton.isEnabled = changed
-        saveButton.configuration = configuration
-        saveButton.accessibilityValue = changed ? "有未保存的修改" : "没有未保存的修改"
-        if !embedded, navigationItem.rightBarButtonItem == nil {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(customView: saveButton)
-        }
-    }
-
-    /// 文本、开关或分段选项改变时重新比较完整表单。
-    @objc private func formEdited() {
-        updateSaveButton()
-    }
-
-    /// 初次加载或外部配置发生变化时同步表单；普通标签切换保留尚未保存的编辑。
-    private func loadDraftIntoControls() {
-        ssid.text = draft.ssid; password.text = draft.password; host.text = draft.host
-        channel.text = String(draft.wifiChannel); carPlayPort.text = String(draft.carPlayPort)
-        diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
-        background.isOn = draft.keepBackground
-        liveActivity.isOn = draft.liveActivityKeepAlive; silentAudio.isOn = draft.silentAudioKeepAlive
-        residentSilentAudio.isOn = draft.silentAudioKeepAlive && draft.residentSilentAudioKeepAlive
+    private func loadImmediateControls(from value: InstrumentSettings) {
+        background.isOn = value.keepBackground
+        liveActivity.isOn = value.liveActivityKeepAlive; silentAudio.isOn = value.silentAudioKeepAlive
+        residentSilentAudio.isOn = value.silentAudioKeepAlive && value.residentSilentAudioKeepAlive
         residentSilentAudio.isEnabled = silentAudio.isOn
-        autoConnect.isOn = draft.autoConnectInstrument; autoStart.isOn = draft.autoStartCarPlay
-        autoStop.isOn = draft.autoStopCarPlayOnDisconnect
-        squareCarPlay.isOn = draft.squareCarPlay
-        drivingSide.selectedSegmentIndex = draft.rightHandDrive ? 1 : 0
+        autoConnect.isOn = value.autoConnectInstrument; autoStart.isOn = value.autoStartCarPlay
+        autoStop.isOn = value.autoStopCarPlayOnDisconnect
+        squareCarPlay.isOn = value.squareCarPlay
+        drivingSide.selectedSegmentIndex = value.rightHandDrive ? 1 : 0
     }
     private func updateResolutionDisplay() {
-        draft.resolution = InstrumentSettings.lastConnectedResolution ?? .haojueInstrument
         // 实机协商尺寸属于只读状态，更新比较基准，避免切换标签时误清空尚未保存的编辑。
-        lastLoadedSettings.resolution = draft.resolution
+        lastLoadedSettings.resolution = InstrumentSettings.lastConnectedResolution ?? .haojueInstrument
         if purpose == .settings {
             tableView.reloadRows(at: [IndexPath(row: 1, section: Section.instrument.rawValue)], with: .none)
         }
@@ -246,6 +160,10 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         if purpose == .connect && section == 2 { return nil }
         return Section(rawValue: section)?.title
     }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard purpose == .settings, section == Section.carPlay.rawValue else { return nil }
+        return "左右舵和方角画面在下次开启 CarPlay 时使用。"
+    }
     /// 首个分组名保留独立行高，标题与正文的留白由外层容器提供。
     override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
         if embedded && section == Section.network.rawValue {
@@ -255,26 +173,20 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
-        let detail = purpose == .settings && ((section == .instrument && indexPath.row == 1) || (section == .carPlay && [0,1].contains(indexPath.row)) || section == .buttonMapping || section == .about)
+        let input = settingInput(at: indexPath)
+        let detail = input != nil || (purpose == .settings && (section == .instrument || section == .carPlay || section == .buttonMapping || section == .about))
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if purpose == .settings && section == .instrument && indexPath.row == 1 {
             cell.textLabel?.text = "仪表分辨率"
             cell.detailTextLabel?.text = InstrumentSettings.lastConnectedResolution?.title ?? "未连接（默认 800 × 384）"
             cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
-        } else if section == .network || section == .instrument {
-            let fields = section == .network ? [ssid, password, channel] : [host]
-            let titles = section == .network ? ["Wi-Fi 名称", "密码", "Wi-Fi 信道"] : ["仪表 IP 地址"]
-            let title = UILabel(); title.font = .preferredFont(forTextStyle: .body)
-            title.text = titles[indexPath.row]
-            title.setContentHuggingPriority(.required, for: .horizontal)
-            title.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let row = UIStackView(arrangedSubviews: [title, fields[indexPath.row]]); row.spacing = 16; row.translatesAutoresizingMaskIntoConstraints = false
-            cell.contentView.addSubview(row)
-            NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
-                row.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
-                row.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 13), row.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -13),
-                row.heightAnchor.constraint(greaterThanOrEqualToConstant: 26)])
+        } else if let input {
+            cell.textLabel?.text = input.title
+            cell.detailTextLabel?.text = input.displayValue(in: lastLoadedSettings)
+            cell.detailTextLabel?.lineBreakMode = .byTruncatingMiddle
+            cell.selectionStyle = .default
+            cell.accessoryType = .disclosureIndicator
         } else if purpose == .connect {
             cell.textLabel?.text = "连接仪表"; cell.textLabel?.textColor = .systemBlue
             cell.textLabel?.textAlignment = .center; cell.selectionStyle = .default
@@ -295,7 +207,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.detailTextLabel?.accessibilityLabel = "选择音频输出，当前" + currentAudioOutput()
             case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
             case 3: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
-            default: cell.textLabel?.text = "CarPlay 控制端口"; cell.accessoryView = carPlayPort
+            default: break
             }
         } else if section == .background {
             let row = visibleBackgroundRows[indexPath.row]
@@ -311,6 +223,7 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
                 cell.selectionStyle = .default
             } else {
                 cell.textLabel?.text = "按键监听"
+                cell.detailTextLabel?.text = DashCastAutomationAccess.buttonListener.isStartPending ? "等待音频恢复" : nil
                 cell.accessoryView = buttonListening
             }
         } else if section == .about && indexPath.row == 0 {
@@ -326,7 +239,11 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if purpose == .connect { if indexPath.section == 2 { save() }; return }
+        if let input = settingInput(at: indexPath) {
+            showInputEditor(for: input)
+            return
+        }
+        if purpose == .connect { if indexPath.section == 2 { connect() }; return }
         let actions = CarPlayButtonAction.allCases
         guard indexPath.section == Section.buttonMapping.rawValue, indexPath.row < actions.count else { return }
         let action = actions[indexPath.row]
@@ -336,6 +253,30 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
             self?.tableView.reloadRows(at: [indexPath], with: .none)
         }
         let navigation = UINavigationController(rootViewController: picker)
+        navigation.modalPresentationStyle = .formSheet
+        present(navigation, animated: true)
+    }
+
+    private func settingInput(at indexPath: IndexPath) -> InstrumentSettings.Input? {
+        switch Section(rawValue: indexPath.section) {
+        case .network: return [.ssid, .password, .channel][indexPath.row]
+        case .instrument: return indexPath.row == 0 ? .host : nil
+        case .carPlay: return indexPath.row == 4 ? .carPlayPort : nil
+        default: return nil
+        }
+    }
+
+    private func showInputEditor(for input: InstrumentSettings.Input) {
+        let settings = settingsProvider?() ?? lastLoadedSettings
+        let editor = SettingsInputEditor(input: input, text: input.value(in: settings)) { [weak self] text in
+            guard let self else { return }
+            let current = self.settingsProvider?() ?? self.lastLoadedSettings
+            let saved = try current.saveInput(input, text: text)
+            self.lastLoadedSettings = saved
+            self.onSaved?(saved)
+            self.tableView.reloadData()
+        }
+        let navigation = UINavigationController(rootViewController: editor)
         navigation.modalPresentationStyle = .formSheet
         present(navigation, animated: true)
     }
@@ -356,11 +297,19 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         } catch {
             showMessage(error.localizedDescription)
         }
-        buttonListening.isOn = listener.needsStop
+        refreshButtonListening()
     }
 
     @objc private func buttonListenerDidChange(_ notification: Notification) {
-        buttonListening.isOn = DashCastAutomationAccess.buttonListener.needsStop
+        refreshButtonListening()
+    }
+
+    /// 排队时允许通过同一个开关取消，并显示当前仍在等待。
+    private func refreshButtonListening() {
+        let listener = DashCastAutomationAccess.buttonListener
+        buttonListening.isOn = listener.needsStop
+        let index = IndexPath(row: CarPlayButtonAction.allCases.count, section: Section.buttonMapping.rawValue)
+        tableView.cellForRow(at: index)?.detailTextLabel?.text = listener.isStartPending ? "等待音频恢复" : nil
     }
     /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
     @objc private func showAudioOutputPicker() {
@@ -408,67 +357,41 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
         }
         return names.isEmpty ? "未激活" : names.joined(separator: "、")
     }
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        if textField === ssid { password.becomeFirstResponder() }
-        else if textField === password { channel.becomeFirstResponder() }
-        else { textField.resignFirstResponder() }
-        return true
-    }
     /// 诊断开关即时保存，不依赖网络配置校验或“完成”操作。
     @objc private func diagnosticLoggingChanged() {
         DiagnosticFileLog.shared.isEnabled = diagnosticLogging.isOn
         if diagnosticLogging.isOn { RuntimeDiagnostics.shared.record("诊断日志已开启。") }
     }
-    @objc private func silentAudioChanged() {
-        residentSilentAudio.isEnabled = silentAudio.isOn
-        if !silentAudio.isOn { residentSilentAudio.isOn = false }
-        updateSaveButton()
+    /// 开关和选项只写入自己的偏好，并通知当前会话应用改动。
+    @objc private func applyImmediateSettings() {
+        guard purpose == .settings else { return }
+        var config = settingsProvider?() ?? lastLoadedSettings
+        config.keepBackground = background.isOn
+        config.liveActivityKeepAlive = liveActivity.isOn
+        config.silentAudioKeepAlive = silentAudio.isOn
+        config.residentSilentAudioKeepAlive = residentSilentAudio.isOn
+        config.autoConnectInstrument = autoConnect.isOn
+        config.autoStartCarPlay = autoStart.isOn
+        config.autoStopCarPlayOnDisconnect = autoStop.isOn
+        config.squareCarPlay = squareCarPlay.isOn
+        config.rightHandDrive = drivingSide.selectedSegmentIndex == 1
+        let value = config.saveImmediatePreferences()
+        lastLoadedSettings = value
+        loadImmediateControls(from: value)
+        onSaved?(value)
     }
-    @objc private func passwordEdited() { draft.password = password.text ?? "" }
-    @objc private func networkEditingEnded() {
-        let name = ssid.text ?? ""
-        guard name != draft.ssid else { return }
-        draft.ssid = name
-        do { password.text = try WiFiCredentials.password(for: name) ?? "" }
-        catch { password.text = ""; showMessage("无法读取已保存的密码，请重新输入。") }
-        updateSaveButton()
-    }
-    private func current() throws -> InstrumentSettings {
-        var value = draft
-        value.ssid = ssid.text ?? ""; value.password = password.text ?? ""; value.host = host.text ?? ""
-        guard let number = Int((channel.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)), (1...196).contains(number) else {
-            throw ConfigurationError("Wi-Fi 信道必须是 1～196 的整数。")
-        }
-        value.wifiChannel = UInt8(number)
-        guard let portNumber = UInt16((carPlayPort.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)), portNumber > 0 else {
-            throw ConfigurationError("CarPlay 控制端口必须是 1～65535 的整数。")
-        }
-        value.carPlayPort = portNumber
-        value.keepBackground = background.isOn; value.passwordIsKnown = true
-        value.liveActivityKeepAlive = liveActivity.isOn; value.silentAudioKeepAlive = silentAudio.isOn
-        value.residentSilentAudioKeepAlive = silentAudio.isOn && residentSilentAudio.isOn
-        value.autoConnectInstrument = autoConnect.isOn; value.autoStartCarPlay = autoStart.isOn
-        value.autoStopCarPlayOnDisconnect = autoStop.isOn
-        value.squareCarPlay = squareCarPlay.isOn
-        value.rightHandDrive = drivingSide.selectedSegmentIndex == 1
-        return value
-    }
-    @objc private func save() {
-        view.endEditing(true)
+
+    @objc private func connect() {
         do {
-            let value = try current().save(requireInstrument: purpose == .connect)
-            draft = value; lastLoadedSettings = value
-            loadDraftIntoControls()
-            savedFormState = currentFormState()
-            updateSaveButton()
-            onSaved?(value)
-            if embedded {
-                tableView.reloadData()
-                return
+            let value = try (settingsProvider?() ?? lastLoadedSettings).validated(requireInstrument: true)
+            guard value.passwordIsKnown else {
+                throw ConfigurationError("请先在密码弹窗确认 Wi-Fi 密码。开放网络可留空后点勾。")
             }
-            let callback = onConnect, shouldConnect = purpose == .connect
-            dismiss(animated: true) { if shouldConnect { callback?(value) } }
-        } catch { showMessage(error.localizedDescription) }
+            let callback = onConnect
+            dismiss(animated: true) { callback?(value) }
+        } catch {
+            showMessage(error.localizedDescription)
+        }
     }
     @objc private func cancel() { dismiss(animated: true) }
     private func showMessage(_ message: String) {
@@ -477,19 +400,146 @@ final class InstrumentSettingsViewController: UITableViewController, UITextField
     }
 }
 
-/// 独立编辑一个操作的按键和双击状态，验证通过后才保存。
+private extension InstrumentSettings.Input {
+    var title: String {
+        switch self {
+        case .ssid: return "Wi-Fi 名称"
+        case .password: return "Wi-Fi 密码"
+        case .host: return "仪表 IP 地址"
+        case .channel: return "Wi-Fi 信道"
+        case .carPlayPort: return "CarPlay 控制端口"
+        }
+    }
+
+    var keyboard: UIKeyboardType {
+        switch self {
+        case .host: return .decimalPad
+        case .channel, .carPlayPort: return .numberPad
+        case .ssid, .password: return .default
+        }
+    }
+
+    var placeholder: String {
+        switch self {
+        case .ssid: return "输入 Wi-Fi 名称"
+        case .password: return "开放网络可留空"
+        case .host: return "留空自动发现仪表"
+        case .channel: return "36"
+        case .carPlayPort: return "7000"
+        }
+    }
+
+    func value(in settings: InstrumentSettings) -> String {
+        switch self {
+        case .ssid: return settings.ssid
+        case .password: return settings.password
+        case .host: return settings.host
+        case .channel: return String(settings.wifiChannel)
+        case .carPlayPort: return String(settings.carPlayPort)
+        }
+    }
+
+    func displayValue(in settings: InstrumentSettings) -> String {
+        if self == .password && !settings.passwordIsKnown { return "未设置" }
+        let text = value(in: settings)
+        if !text.isEmpty { return text }
+        switch self {
+        case .password: return "无密码"
+        case .host: return "自动发现"
+        default: return "未设置"
+        }
+    }
+}
+
+/// 弹窗保留本次输入，点勾后才保存该字段。
+private final class SettingsInputEditor: UITableViewController {
+    private let input: InstrumentSettings.Input
+    private let field = UITextField()
+    private let onSave: (String) throws -> Void
+
+    init(input: InstrumentSettings.Input, text: String, onSave: @escaping (String) throws -> Void) {
+        self.input = input
+        self.onSave = onSave
+        super.init(style: .insetGrouped)
+        field.text = text
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = input.title
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveInput))
+        save.accessibilityLabel = "保存" + input.title
+        navigationItem.rightBarButtonItem = save
+        field.accessibilityLabel = input.title
+        field.placeholder = input.placeholder
+        field.keyboardType = input.keyboard
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.spellCheckingType = .no
+        field.clearButtonMode = .whileEditing
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        field.becomeFirstResponder()
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return 1
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell()
+        cell.selectionStyle = .none
+        field.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(field)
+        let margins = cell.contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            field.topAnchor.constraint(equalTo: margins.topAnchor),
+            field.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 26)
+        ])
+        return cell
+    }
+
+    @objc private func cancel() {
+        dismiss(animated: true)
+    }
+
+    @objc private func saveInput() {
+        do {
+            try onSave(field.text ?? "")
+            dismiss(animated: true)
+        } catch {
+            let alert = UIAlertController(title: nil, message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default) { [weak self] _ in
+                self?.field.becomeFirstResponder()
+            })
+            present(alert, animated: true)
+        }
+    }
+}
+
+/// 每行代表完整的按键和手势，选中并通过冲突校验后立即应用。
 private final class ButtonMappingPicker: UITableViewController {
     private let action: CarPlayButtonAction
-    private let onSave: (CarPlayButtonBinding?) throws -> Void
-    private var selectedButton: CarPlayInputButton?
-    private let doubleClick = UISwitch()
+    private let currentBinding: CarPlayButtonBinding?
+    private let onSelection: (CarPlayButtonBinding?) throws -> Void
 
-    init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
+    init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSelection: @escaping (CarPlayButtonBinding?) throws -> Void) {
         self.action = action
-        self.onSave = onSave
-        selectedButton = binding?.button
+        currentBinding = binding
+        self.onSelection = onSelection
         super.init(style: .insetGrouped)
-        doubleClick.isOn = binding?.doubleClick ?? false
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -497,54 +547,51 @@ private final class ButtonMappingPicker: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = action.title
-        doubleClick.accessibilityLabel = "双击"
-        doubleClick.isEnabled = selectedButton != nil
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(save))
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
+    override func numberOfSections(in tableView: UITableView) -> Int { return 3 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? CarPlayInputButton.allCases.count + 1 : 1
+        return section == 2 ? 1 : CarPlayInputButton.allCases.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        switch section {
+        case 0: return "单击"
+        case 1: return "双击"
+        default: return nil
+        }
+    }
+
+    private func binding(at indexPath: IndexPath) -> CarPlayButtonBinding? {
+        guard indexPath.section < 2 else { return nil }
+        return CarPlayButtonBinding(button: CarPlayInputButton.allCases[indexPath.row], doubleClick: indexPath.section == 1)
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell()
-        if indexPath.section == 1 {
-            cell.textLabel?.text = "双击"
-            cell.accessoryView = doubleClick
-            cell.selectionStyle = .none
-        } else {
-            let button = indexPath.row == 0 ? nil : CarPlayInputButton.allCases[indexPath.row - 1]
-            cell.textLabel?.text = button?.title ?? "未设置"
-            if button == selectedButton { cell.accessoryType = .checkmark }
-        }
+        let item = binding(at: indexPath)
+        cell.textLabel?.text = item?.button.title ?? "未设置"
+        if item == currentBinding { cell.accessoryType = .checkmark }
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        guard indexPath.section == 0 else { return }
-        selectedButton = indexPath.row == 0 ? nil : CarPlayInputButton.allCases[indexPath.row - 1]
-        doubleClick.isEnabled = selectedButton != nil
-        if selectedButton == nil { doubleClick.isOn = false }
-        tableView.reloadData()
-    }
-
-    @objc private func cancel() {
-        dismiss(animated: true)
-    }
-
-    @objc private func save() {
-        let binding = selectedButton.map { CarPlayButtonBinding(button: $0, doubleClick: doubleClick.isOn) }
+        tableView.deselectRow(at: indexPath, animated: true)
+        let item = binding(at: indexPath)
         do {
-            try onSave(binding)
+            if item != currentBinding { try onSelection(item) }
             dismiss(animated: true)
         } catch {
             let alert = UIAlertController(title: "按键映射冲突", message: error.localizedDescription, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "好", style: .default))
             present(alert, animated: true)
         }
+    }
+
+    @objc private func cancel() {
+        dismiss(animated: true)
     }
 }
 
@@ -568,7 +615,7 @@ final class DashCastSettingsPageViewController: UIViewController {
         view.addSubview(formView)
         form.tableView.contentInsetAdjustmentBehavior = .never
         form.tableView.sectionHeaderTopPadding = 0
-        let header = form.makePageHeader()
+        let header = DashCastPageHeader(title: "设置")
         header.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(header)
         NSLayoutConstraint.activate([
