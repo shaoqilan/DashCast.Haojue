@@ -44,7 +44,7 @@ final class AudioSessionNotificationObserver {
 final class PlaybackAudioSession {
     /// 路由切换时系统查询可能等待音频服务，诊断和界面采样不得占用主线程。
     static let inspectionQueue = DispatchQueue(label: "DashCast.audio-session-inspection", qos: .utility)
-    enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive, mediaCommandTest, musicPlayback }
+    enum Owner: Equatable { case pictureInPicture, playback, microphone, silentKeepAlive, mediaCommandTest }
     struct Configuration: Equatable {
         let pictureInPicture: Bool
         let microphone: Bool
@@ -54,7 +54,7 @@ final class PlaybackAudioSession {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         if let configuration {
-            // 投屏/保活继续混音；仅实际音乐播放或媒体测试申请主媒体会话。
+            // 本机接收时音乐源也在同一 iPhone；独占激活会打断 Music 并让源进度停止。
             var options: AVAudioSession.CategoryOptions = configuration.exclusiveMediaControl ? [] : [.mixWithOthers]
             if configuration.microphone { options.insert(.defaultToSpeaker) }
             try session.setCategory(configuration.microphone ? .playAndRecord : .playback,
@@ -74,7 +74,7 @@ final class PlaybackAudioSession {
     func acquire(_ token: UUID, owner: Owner) throws {
         lock.lock(); defer { lock.unlock() }
         var candidate = owners; candidate[token] = owner
-        let config = Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone), exclusiveMediaControl: candidate.values.contains(.mediaCommandTest) || candidate.values.contains(.musicPlayback))
+        let config = Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone), exclusiveMediaControl: candidate.values.contains(.mediaCommandTest))
         let changed = config != applied
         do { if changed { try apply(config); applied = config } }
         catch { onEvent?("申请失败 owner=\(owner) error=\(error)"); throw error }
@@ -85,7 +85,7 @@ final class PlaybackAudioSession {
         lock.lock(); defer { lock.unlock() }
         guard let owner = owners[token] else { return }
         var candidate = owners; candidate.removeValue(forKey: token)
-        let config = candidate.isEmpty ? nil : Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone), exclusiveMediaControl: candidate.values.contains(.mediaCommandTest) || candidate.values.contains(.musicPlayback))
+        let config = candidate.isEmpty ? nil : Configuration(pictureInPicture: candidate.values.contains(.pictureInPicture), microphone: candidate.values.contains(.microphone), exclusiveMediaControl: candidate.values.contains(.mediaCommandTest))
         let changed = config != applied
         do { if changed { try apply(config); applied = config } }
         catch { onEvent?("释放失败 owner=\(owner) error=\(error)"); throw error }

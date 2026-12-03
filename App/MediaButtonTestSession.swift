@@ -22,10 +22,13 @@ final class MediaButtonTestSession: NSObject, AVAudioPlayerDelegate {
     /// 返回值只表示首页已受理并提交发送，不代表手机已执行操作。
     var onShortcutRequest: ((CarPlayShortcut) -> Bool)?
 
-    /// 仅由页面手动启动；失败时撤销本轮注册和音频所有权。
-    func start() {
+    /// 重复启动保留当前测试；失败时清理本轮资源并将错误交给调用方。
+    func start() throws {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard !isRunning, !acquired else { return }
+        guard !isRunning else { return }
+        guard !acquired else {
+            throw ConfigurationError("上次测试的音频会话尚未释放，请在实验页停止测试后重试。")
+        }
         generation = UUID()
         do {
             let candidate = try AVAudioPlayer(data: SilentAudioWave.make())
@@ -44,6 +47,7 @@ final class MediaButtonTestSession: NSObject, AVAudioPlayerDelegate {
             publish("监听已开启 · 静音播放中 · 已设置 Now Playing")
         } catch {
             stop(reason: "启动失败：\(error.localizedDescription)")
+            throw error
         }
     }
 

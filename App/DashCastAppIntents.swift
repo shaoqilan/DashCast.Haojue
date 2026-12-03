@@ -14,6 +14,17 @@ extension DashCastProjectionState: AppEnum {
     ]
 }
 
+extension CarPlayShortcut: AppEnum {
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation { "CarPlay 快捷操作" }
+    public static var caseDisplayRepresentations: [CarPlayShortcut: DisplayRepresentation] {
+        [
+            .home: "主屏幕", .maps: "地图", .media: "媒体",
+            .previousItem: "上一项", .select: "确认", .nextItem: "下一项",
+            .previous: "上一曲", .playPause: "播放/暂停", .next: "下一曲"
+        ]
+    }
+}
+
 /// 每个自动化请求及其同步错误均写入现有文件日志，不记录网络密码或认证材料。
 @MainActor
 private func runDashCastAutomation<Value>(_ title: String, operation: () throws -> Value) throws -> Value {
@@ -117,7 +128,50 @@ struct DisconnectDashCastInstrumentIntent: AppIntent {
     }
 }
 
-/// 六个操作自动出现在快捷指令中；不需要另外创建 Intent 扩展或应用组。
+/// 向当前 CarPlay 会话提交首页快捷操作。
+struct PerformDashCastCarPlayShortcutIntent: AppIntent {
+    static var title: LocalizedStringResource = "执行 CarPlay 快捷操作"
+    static var description = IntentDescription("选择首页的九种快捷操作之一，需要 CarPlay 画面和按键通道已就绪。")
+    static var openAppWhenRun: Bool = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @Parameter(title: "操作")
+    var shortcut: CarPlayShortcut
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("执行 CarPlay 快捷操作 \(\.$shortcut)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        _ = try runDashCastAutomation("执行 CarPlay 快捷操作：\(shortcut.title)") {
+            guard DashCastAutomationAccess.requestCarPlayShortcut(shortcut) else {
+                throw ConfigurationError("CarPlay 快捷操作未就绪，请先开启 CarPlay 并等待画面出现。")
+            }
+            return "已提交"
+        }
+        return .result()
+    }
+}
+
+/// 启动与实验页共用的媒体按键和音量测试。
+struct StartDashCastMediaButtonTestIntent: AppIntent {
+    static var title: LocalizedStringResource = "开启媒体按键测试"
+    static var description = IntentDescription("开启实验页的媒体按键和音量测试。测试会播放静音，可能暂停其他音乐。")
+    static var openAppWhenRun: Bool = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        _ = try runDashCastAutomation("开启媒体按键测试") {
+            try DashCastAutomationAccess.mediaTestController.startTest()
+            return "监听已开启"
+        }
+        return .result()
+    }
+}
+
+/// 将常用操作及首页九种快捷操作提供给快捷指令和 Siri。
 struct DashCastAppShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: GetDashCastCarPlayStateIntent(), phrases: ["查询 \(.applicationName) 的 CarPlay 状态"],
@@ -132,5 +186,11 @@ struct DashCastAppShortcuts: AppShortcutsProvider {
                     shortTitle: "连接仪表", systemImageName: "link")
         AppShortcut(intent: DisconnectDashCastInstrumentIntent(), phrases: ["断开 \(.applicationName) 的仪表"],
                     shortTitle: "断开仪表", systemImageName: "xmark.circle")
+        AppShortcut(intent: PerformDashCastCarPlayShortcutIntent(),
+                    phrases: ["执行 \(.applicationName) 的 \(\.$shortcut)"],
+                    shortTitle: "CarPlay 快捷操作", systemImageName: "car")
+        AppShortcut(intent: StartDashCastMediaButtonTestIntent(),
+                    phrases: ["开启 \(.applicationName) 的媒体按键测试"],
+                    shortTitle: "开启媒体按键测试", systemImageName: "flask")
     }
 }

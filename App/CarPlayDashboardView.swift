@@ -195,7 +195,7 @@ final class CarPlayDashboardView: UIView {
         button.heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
 
-    /// 使用固定的文字和图标区域，避免系统玻璃按钮在状态切换时重排并交叉动画。
+    /// 固定胶囊宽度，图标与当前文字以自然宽度组合后居中。
     private func configureInstrumentStatusContent() {
         var configuration = instrument.configuration
         configuration?.title = nil
@@ -203,7 +203,7 @@ final class CarPlayDashboardView: UIView {
         instrument.configuration = configuration
         let font = UIFont.systemFont(ofSize: 13, weight: .medium)
         let titles = ["连接仪表", "已连接仪表", "等待 Wi-Fi · 取消", "发现仪表 · 取消", "连接中 · 取消"]
-        let textWidth = ceil(titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
+        let maximumTitleWidth = ceil(titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
         instrumentStatusLabel.font = font
         instrumentStatusLabel.text = "连接仪表"
         instrumentStatusLabel.textAlignment = .center
@@ -217,11 +217,9 @@ final class CarPlayDashboardView: UIView {
         content.translatesAutoresizingMaskIntoConstraints = false
         instrument.addSubview(content)
         NSLayoutConstraint.activate([
-            instrument.widthAnchor.constraint(equalToConstant: textWidth + 32 + 6 + 24),
+            instrument.widthAnchor.constraint(equalToConstant: maximumTitleWidth + 32 + 6 + 24),
             content.centerXAnchor.constraint(equalTo: instrument.centerXAnchor),
             content.centerYAnchor.constraint(equalTo: instrument.centerYAnchor),
-            instrumentStatusLabel.widthAnchor.constraint(equalToConstant: textWidth),
-            instrumentStatusIcon.widthAnchor.constraint(equalToConstant: 32),
             instrumentStatusIcon.heightAnchor.constraint(equalToConstant: 18)
         ])
         setInstrumentConnected(false)
@@ -238,11 +236,12 @@ final class CarPlayDashboardView: UIView {
         }
     }
 
-    /// 已连接状态在固定尺寸的链接图标旁增加蓝点，不改变图标区域的宽度。
+    /// 仅在已连接时为链接图标旁的蓝点留出空间。
     func setInstrumentConnected(_ connected: Bool) {
         guard instrumentConnected != connected else { return }
         instrumentConnected = connected
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 18)).image { context in
+        let iconWidth: CGFloat = connected ? 32 : 18
+        let image = UIGraphicsImageRenderer(size: CGSize(width: iconWidth, height: 18)).image { context in
             UIImage(systemName: "link")?.withTintColor(.label, renderingMode: .alwaysOriginal)
                 .draw(in: CGRect(x: 0, y: 1, width: 18, height: 16))
             if connected {
@@ -252,6 +251,7 @@ final class CarPlayDashboardView: UIView {
         }
         UIView.performWithoutAnimation {
             instrumentStatusIcon.image = image.withRenderingMode(.alwaysOriginal)
+            instrument.layoutIfNeeded()
         }
     }
 

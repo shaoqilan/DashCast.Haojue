@@ -32,19 +32,6 @@ enum PlaybackAudioSessionSmoke {
         try session.release(audio)
         let keepAlive = UUID()
         try session.acquire(keepAlive, owner: .silentKeepAlive)
-        // 实际音乐申请主媒体会话，但不能停掉静音保活；退出后恢复原混音配置。
-        let music = UUID()
-        let keepAliveEffectCount = effects.count
-        try session.acquire(music, owner: .musicPlayback)
-        precondition(effects.count == keepAliveEffectCount + 1 && effects.last!!.exclusiveMediaControl,
-            "music playback did not acquire a non-mixable media session")
-        try session.acquire(audio, owner: .playback)
-        try session.release(audio)
-        precondition(effects.last!!.exclusiveMediaControl, "casting audio replaced the music session")
-        try session.release(music)
-        precondition(effects.count == keepAliveEffectCount + 2 && effects.last! != nil && !effects.last!!.exclusiveMediaControl,
-            "music release did not restore the remaining mixed session")
-        precondition(session.diagnosticSummary().contains("silentKeepAlive"), "music pause released silent keep-alive")
         try session.acquire(audio, owner: .playback)
         try session.release(audio)
         precondition(effects.last! != nil && session.diagnosticSummary().contains("silentKeepAlive"), "audio teardown deactivated silent keep-alive")

@@ -53,31 +53,3 @@ CarPlay 未启动、尚未出画面或事件通道未就绪时不发送、不排
 `Tools/validate_project.py` 检查工程引用；`Tools/PlaybackAudioSessionSmoke.swift` 覆盖独占测试期间加入 PiP、停止测试恢复混音及最终释放。iOS 编译和真实事件验证需要 Apple 构建环境与设备。
 
 映射真机验证：CarPlay 就绪时逐一测试上一曲/下一曲/播放/暂停/切换，核对旋钮上一项/下一项/确认；关闭映射后确认只操作静音测试；停止 CarPlay 后确认日志标记未发送；停止测试和音频中断后确认不再映射。
-
-
-## 下方独立的主动接管验证区
-
-保留上方静音测试、映射开关和原事件记录；新区域位于原记录下方，页面可以上下滚动。
-三种模式均只能手动开启、停止，且与上方静音测试互斥，避免同一次媒体命令被两个处理器重复映射。
-
-- 仅注册：只安装本应用的 MPRemoteCommandCenter 处理器，作为无激活对照。
-- 主动激活：检查签名后，仅调用一次 MPNowPlayingInfoCenter 的 becomeActive。
-- 系统后备：检查激活和撤销方法均存在且签名匹配后，仅调用一次 becomeActiveSystemFallback；停止时尝试 resignActiveSystemFallback。
-
-这个验证区不创建 AVAudioPlayer，不向 PlaybackAudioSession 申请所有权，不调用 AVAudioSession.setActive，不写入或清空 Now Playing 元数据；因此不会由本区主动播放静音或更改音频类别。
-私有激活本身是否改变播放目标、暂停其他音乐，以及普通侧载权限下能否收到命令，仍需真机验证，不承诺音频与命令路由能够分离。
-不添加 PushToTalk 或其他额外受限 entitlement，也不自动定时或在路由变化后反复接管。
-
-方法名依据[旧版 MPNowPlayingInfoCenter 运行时头文件](https://github.com/nst/iOS-Runtime-Headers/blob/master/Frameworks/MediaPlayer.framework/MPNowPlayingInfoCenter.h)，不代表当前系统仍支持。
-桥接会记录四个候选方法的存在性、返回类型和参数数量；无参数调用仅接受 void 返回、两个隐式参数的签名。
-旧头文件未标注 _becomeActiveWithCompletion: 的具体 block 参数类型，因此只探测存在性，不构造猜测签名的回调、不调用这个方法。
-Objective-C 异常会记录为调用错误；方法返回仅记为已返回，不标记为接管成功。
-becomeActive 没有已确认的对称撤销方法，停止只移除本轮处理器；必要时用户回到原音乐 App 恢复播放目标。
-fallback 激活尝试前先登记清理责任，即使激活抛出异常也会尝试撤销；清理失败保留停止入口供手动重试，不重复激活。
-
-下方日志独立记录方法探测、调用返回、音频快照、系统实际分发的按键及 fallback 清理。
-收到真实按键后，沿用上方 CarPlay 映射开关和当前会话的就绪检查；不自动启动 CarPlay。
-切换标签页保留本轮验证，但没有静音播放作为后台运行保障；后台能否继续执行受系统调度约束。
-
-真机步骤：先用其他音乐 App 播放，再分别试“仅注册”“主动激活”“系统后备”；每轮只启动一次，观察音乐是否继续、控制中心目标是否变化，并按手把检查下方真实事件日志。换模式前先停止，后备模式核对清理记录；同时验证上方静音测试的功能仍正常。
-Tools/PrivateNowPlayingActivationSmoke.m 通过假对象检查方法缺失、错误签名、单次激活、未确认回调不调用、异常后清理及重试；不会调用系统私有激活接口。该检查随 Tools/test_audio.sh 在 Apple 环境执行。

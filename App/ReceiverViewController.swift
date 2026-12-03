@@ -761,4 +761,19 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
 @MainActor
 enum DashCastAutomationAccess {
     static let session = DashCastAutomation(makeController: { ReceiverViewController() })
+
+    /// 实验页与快捷指令共享同一轮测试及其事件记录。
+    static let mediaTestController: MediaButtonTestViewController = {
+        let controller = MediaButtonTestViewController()
+        controller.onShortcutRequest = { shortcut in
+            return DashCastAutomationAccess.requestCarPlayShortcut(shortcut)
+        }
+        return controller
+    }()
+
+    /// 只向现有会话提交操作，避免静音测试或快捷指令触发自动连接。
+    static func requestCarPlayShortcut(_ shortcut: CarPlayShortcut) -> Bool {
+        guard session.carPlayState != .stopped else { return false }
+        return session.controllerForDisplay().requestCarPlayShortcut(shortcut)
+    }
 }

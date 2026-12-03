@@ -70,8 +70,6 @@ jobs:
           xcodebuild -version | tee build/toolchain.txt
           xcodebuild -showsdks | tee -a build/toolchain.txt
           xcodebuild -list -project TDSCarKit.xcodeproj | tee build/project.txt
-      - name: Install Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain
       - name: Build and package
         run: bash Tools/build_unsigned_ipa.sh
       - name: Upload unsigned IPA
@@ -104,7 +102,7 @@ jobs:
         with:
           name: dashboard-preview-${{ github.sha }}
           path: |
-            build/*-preview.png
+            build/dashboard-preview.png
             build/preview-build.log
           if-no-files-found: warn
           retention-days: 7
