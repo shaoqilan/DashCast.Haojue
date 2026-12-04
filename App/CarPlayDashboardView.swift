@@ -17,7 +17,6 @@ final class CarPlayDashboardView: UIView {
     private let instrumentStatusLabel = UILabel()
     private let instrumentStatusIcon = UIImageView()
     private let keepAliveIndicator = KeepAliveIndicatorView()
-    private var previewHeightConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -57,7 +56,7 @@ final class CarPlayDashboardView: UIView {
 
         preview.backgroundColor = UIColor.white.withAlphaComponent(0.55)
         preview.layer.cornerRadius = 24; preview.clipsToBounds = true
-        setPreviewVideoSize(nil)
+        preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 9.0 / 16).isActive = true
         stack.addArrangedSubview(preview)
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         preview.addSubview(placeholder)
@@ -103,22 +102,6 @@ final class CarPlayDashboardView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    /// 按画面的显示比例调整预览高度，等待画面时使用 16:9 占位。
-    func setPreviewVideoSize(_ size: CGSize?) {
-        let heightToWidth: CGFloat
-        if let size, size.width > 0, size.height > 0 {
-            heightToWidth = size.height / size.width
-        } else {
-            heightToWidth = 9.0 / 16
-        }
-        guard heightToWidth.isFinite, heightToWidth > 0,
-              previewHeightConstraint?.multiplier != heightToWidth else { return }
-        previewHeightConstraint?.isActive = false
-        let constraint = preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: heightToWidth)
-        constraint.isActive = true
-        previewHeightConstraint = constraint
-    }
 
     /// 拨号盘式三行三列布局，圆内只显示图标，名称独立排列在圆下方。
     private func makeShortcutPanel() -> UIView {

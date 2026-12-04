@@ -177,11 +177,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         video.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
         video.onSampleBuffer = { [weak self] sample, keyframe in
             guard let self, self.running else { return }
-            if let format = CMSampleBufferGetFormatDescription(sample) {
-                let size = CMVideoFormatDescriptionGetPresentationDimensions(format,
-                    usePixelAspectRatio: true, useCleanAperture: true)
-                self.dashboard.setPreviewVideoSize(size)
-            }
             let firstSample = self.lastVideoTime == 0
             self.lastVideoTime = ProcessInfo.processInfo.systemUptime; self.videoCount &+= 1
             self.easyConn.enqueue(sample, keyframe: keyframe)
@@ -423,7 +418,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         updateKeepAlive(reason: "CarPlay 停止")
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
         displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isEnabled = false
-        dashboard.setPreviewVideoSize(nil)
         leaveFullscreen(); UIApplication.shared.isIdleTimerDisabled = false
         showPlaceholderOnInstrument()
         refreshButtons(); log("CarPlay 已停止：\(reason)")
