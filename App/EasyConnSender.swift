@@ -455,6 +455,7 @@ final class EasyConnSender {
             guard frame.count <= EasyConnWire.maxPayload else { throw EasyConnWire.Failure.invalid("视频帧超过 4MB") }
             send(EasyConnWire.little(UInt32(frame.count)) + frame, id: id)
             guard channels[id] != nil else { return }
+            VideoFrameDiagnostics.shared.record(frame.isEmpty ? \.emptyReplies : \.nonemptyReplies)
             if !frame.isEmpty {
                 sent += 1; sentBytes += frame.count
                 publishOutputPreview(frame)
@@ -471,6 +472,7 @@ final class EasyConnSender {
     }
     func enqueue(_ sample: CMSampleBuffer, keyframe: Bool) {
         guard slots.wait(timeout: .now()) == .success else {
+            VideoFrameDiagnostics.shared.record(\.transcodeQueueDropped)
             queue.async { [weak self] in
                 guard let self else { return }
                 self.startupGOP = []; self.startupBytes = 0
@@ -504,6 +506,7 @@ final class EasyConnSender {
                 if self.transcoder.needsInputKeyframe && !keyframe { self.needKeyframe(); return }
                 if let output = try self.transcoder.process(sample, keyframe: keyframe) {
                     try self.storeEncoded(output.sample, keyframe: output.keyframe)
+                    VideoFrameDiagnostics.shared.record(\.encoded)
                 }
             } catch {
                 self.startupGOP = []; self.startupBytes = 0

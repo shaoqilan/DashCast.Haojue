@@ -79,6 +79,7 @@ final class InstrumentVideoTranscoder {
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         if !forceOutput, let lastOutputTime,
            CMTimeGetSeconds(CMTimeSubtract(now, lastOutputTime)) < 1.0 / Double(InstrumentVideoProfile.maximumFPS) {
+            VideoFrameDiagnostics.shared.record(\.frameRateSkipped)
             return nil
         }
         if encoder == nil { try createEncoder() }

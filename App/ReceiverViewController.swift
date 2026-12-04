@@ -32,6 +32,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var lastVideoTime = TimeInterval(0)
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
+    private var videoDiagnosticsTimer: DispatchSourceTimer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var inlineConstraints: [NSLayoutConstraint] = []
     private let placeholderQueue = DispatchQueue(label: "TDSCarKit.placeholder", qos: .userInitiated)
@@ -82,6 +83,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 15, repeating: 15); timer.setEventHandler { [weak self] in self?.recordHealth() }
         healthTimer = timer; timer.resume()
+        let videoTimer = DispatchSource.makeTimerSource(queue: .main)
+        videoTimer.schedule(deadline: .now() + 5, repeating: 5, leeway: .milliseconds(250))
+        videoTimer.setEventHandler { [weak self] in self?.recordVideoFrameDiagnostics() }
+        videoDiagnosticsTimer = videoTimer
+        videoTimer.resume()
         NotificationCenter.default.addObserver(self, selector: #selector(prepareForBackground), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -179,6 +185,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self, self.running else { return }
             let firstSample = self.lastVideoTime == 0
             self.lastVideoTime = ProcessInfo.processInfo.systemUptime; self.videoCount &+= 1
+            VideoFrameDiagnostics.shared.record(\.processed)
             self.easyConn.enqueue(sample, keyframe: keyframe)
             if firstSample {
                 self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
@@ -390,6 +397,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
+        recordVideoFrameDiagnostics()
         displayedVideo = false; lastVideoTime = 0
         easyConn.resetVideo()
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
@@ -411,6 +419,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
+        recordVideoFrameDiagnostics()
         if wasConnected {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
             stopButtonListeningAfterCarPlay()
@@ -784,6 +793,14 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record(String(format: "运行检查 app=%d PiP=%@ 挂起=%@ 收帧=%llu 视频年龄=%.1fs 热状态=%d",
             UIApplication.shared.applicationState.rawValue, String(pictureInPicture.isActive), String(pictureInPicture.isSuspended), videoCount, age,
             ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + keepAlive.diagnosticSummary)
+    }
+
+    /// 复用诊断日志开关，按实际经过时间报告各阶段帧数。
+    private func recordVideoFrameDiagnostics() {
+        let active = running && DiagnosticFileLog.shared.isEnabled
+        if let summary = VideoFrameDiagnostics.shared.sample(active: active) {
+            RuntimeDiagnostics.shared.record(summary)
+        }
     }
     @objc private func audioRouteChanged(_ note: Notification) {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0

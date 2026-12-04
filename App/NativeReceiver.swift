@@ -236,7 +236,9 @@ final class NativeReceiver {
                 }
                 media.onVideo = { [weak self] data in
                     guard let self else { return }
+                    VideoFrameDiagnostics.shared.record(\.received)
                     guard self.videoSlots.wait(timeout: .now()) == .success else {
+                        VideoFrameDiagnostics.shared.record(\.mainQueueDropped)
                         self.requestKeyframe()
                         return
                     }

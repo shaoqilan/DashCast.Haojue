@@ -9,6 +9,53 @@ final class RuntimeDiagnostics {
     }
 }
 
+/// 汇总视频各环节的事件，每个采样窗口只写一条日志。
+final class VideoFrameDiagnostics {
+    struct Counts {
+        var received = 0
+        var mainQueueDropped = 0
+        var processed = 0
+        var transcodeQueueDropped = 0
+        var frameRateSkipped = 0
+        var encoded = 0
+        var nonemptyReplies = 0
+        var emptyReplies = 0
+    }
+
+    static let shared = VideoFrameDiagnostics()
+    private let lock = NSLock()
+    private var windowStart: TimeInterval?
+    private var counts = Counts()
+
+    private init() {}
+
+    func record(_ counter: WritableKeyPath<Counts, Int>) {
+        lock.lock(); defer { lock.unlock() }
+        guard windowStart != nil else { return }
+        counts[keyPath: counter] += 1
+    }
+
+    func sample(active: Bool) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard active else {
+            windowStart = nil
+            counts = Counts()
+            return nil
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = windowStart
+        let snapshot = counts
+        windowStart = now
+        counts = Counts()
+        guard let previous else { return nil }
+        let duration = String(format: "%.1f", now - previous)
+        return "视频分段统计 窗口=\(duration)s 网络访问单元=\(snapshot.received)"
+            + " 主队列满丢弃=\(snapshot.mainQueueDropped) 主线程处理帧=\(snapshot.processed)"
+            + " 仪表转码队列满丢弃=\(snapshot.transcodeQueueDropped) 仪表限帧跳过=\(snapshot.frameRateSkipped)"
+            + " 仪表实时编码输出=\(snapshot.encoded) 仪表非空应答=\(snapshot.nonemptyReplies) 仪表空应答=\(snapshot.emptyReplies)"
+    }
+}
+
 /// 仅在开启诊断时追加 UTF-8 会话日志；已有文件保留在 Documents/Logs。
 final class DiagnosticFileLog {
     static let shared = DiagnosticFileLog()
