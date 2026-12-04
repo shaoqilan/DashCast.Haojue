@@ -42,6 +42,8 @@ final class EasyConnSender {
     private var dimensions = CMVideoDimensions(width: 0, height: 0)
     private var configuredDimensions = CMVideoDimensions(width: Int32(InstrumentVideoProfile.width), height: Int32(InstrumentVideoProfile.height))
     private let transcoder = InstrumentVideoTranscoder()
+    private let passthrough = InstrumentH264Passthrough()
+    private var prefersPassthrough = false
     private var inputFormatForLog: CMFormatDescription?
     private var diagnosticFrameCount = 0
     private var diagnosticSawB = false
@@ -141,6 +143,7 @@ final class EasyConnSender {
     }
     func stop() { queue.async { [weak self] in self?.stopOnQueue(); self?.status("仪表已断开", running: false) } }
     private func stopOnQueue() {
+        passthrough.reset()
         resetOutputPreview()
         if !listeners.isEmpty || !channels.isEmpty {
             log("发起连接清理：监听端口=\(listeners.keys.sorted())，反向通道=\(channels.count)，邀请连接=\(invitation != nil)")
@@ -212,7 +215,7 @@ final class EasyConnSender {
             let pulls = channels.values.filter { $0.port == 10920 }.reduce(0) { $0 + $1.receivedPackets }
             let elapsed = max(0.001, ProcessInfo.processInfo.systemUptime - encodingStarted)
             let rate = String(format: "%.1f fps / %.0f bit/s", Double(encodedFrames) / elapsed, Double(encodedBytes * 8) / elapsed)
-            return "亿连连接=\(channels.count) 视频拉帧请求=\(pulls) 视频包=\(sent) 待发视频=\(h264Bytes)B 编码输出=\(encodedFrames)帧 运行均值=\(rate)"
+            return "亿连连接=\(channels.count) 模式=\(passthrough.mode.rawValue) 视频拉帧请求=\(pulls) 视频包=\(sent) 待发视频=\(h264Bytes)B 编码输出=\(encodedFrames)帧 转码运行均值=\(rate)"
         }
     }
     /// 仅记录尺寸、编码档次及标准色彩标记，不记录图像或完整参数集。
@@ -241,7 +244,10 @@ final class EasyConnSender {
             log("原始输入尺寸=\(size.width)×\(size.height)，仪表请求=\(capture.width)×\(capture.height)；经解码、等比缩放和重新编码后输出 \(configuredDimensions.width)×\(configuredDimensions.height)。")
         }
     }
-    private func needKeyframe() { transcoder.requestKeyframe(); DispatchQueue.main.async { [weak self] in self?.onNeedsKeyframe?() } }
+    private func needKeyframe() {
+        if !passthrough.isAttempting { transcoder.requestKeyframe() }
+        DispatchQueue.main.async { [weak self] in self?.onNeedsKeyframe?() }
+    }
     private func invite(run: UUID) {
         guard invitation == nil else { return }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: invitationPort)!, using: .tcp)
@@ -292,6 +298,7 @@ final class EasyConnSender {
                 if port == 10920 && self.started {
                     self.lastVideoChannelActivity = ProcessInfo.processInfo.systemUptime
                     self.setConnectionState(.connected)
+                    self.armPassthroughIfReady()
                 }
                 self.read(id, run: run)
             }
@@ -450,7 +457,11 @@ final class EasyConnSender {
         } else {
             guard command == 114, packet.body.isEmpty, started, capture != nil else { throw EasyConnWire.Failure.invalid("视频请求需在协商启动之后") }
             lastVideoChannelActivity = ProcessInfo.processInfo.systemUptime
-            if h264.isEmpty {
+            if passthrough.mode == .direct, let next = h264.first,
+               channel.pending + next.count + 4 > EasyConnWire.maxPayload {
+                fallbackFromPassthrough("视频通道待写过多，无法保持直通连续性")
+            }
+            if !passthrough.isAttempting, h264.isEmpty {
                 do { try storeLiveOutput(transcoder.encodePendingFrameIfReady()) }
                 catch { recoverVideoTranscoding(after: error) }
             }
@@ -479,6 +490,10 @@ final class EasyConnSender {
             VideoFrameDiagnostics.shared.record(\.transcodeQueueDropped)
             queue.async { [weak self] in
                 guard let self else { return }
+                if self.passthrough.isAttempting {
+                    self.fallbackFromPassthrough("投屏输入队列满，压缩参考帧连续性丢失")
+                    return
+                }
                 self.startupGOP = []; self.startupBytes = 0
                 self.h264 = []; self.h264Bytes = 0; self.awaitingKeyframe = true
                 self.transcoder.reset(); self.needKeyframe()
@@ -488,6 +503,10 @@ final class EasyConnSender {
         queue.async { [weak self] in
             guard let self else { return }
             defer { self.slots.signal() }
+            if self.passthrough.isAttempting {
+                self.enqueuePassthrough(sample)
+                return
+            }
             if self.usingPlaceholder {
                 guard keyframe else { self.needKeyframe(); return }
                 self.resetVideoOnQueue()
@@ -615,8 +634,75 @@ final class EasyConnSender {
             log("收到 CarPlay \(received) 帧，已提交发送 \(sent) 个视频包 / \(sentBytes) 字节")
         }
     }
-    func resetVideo() {
-        queue.async { [weak self] in self?.resetVideoOnQueue() }
+    func resetVideo(prepareSource: Bool = false) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.resetVideoOnQueue()
+            if prepareSource { self.armPassthroughIfReady() }
+        }
+    }
+
+    func setH264PassthroughEnabled(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.prefersPassthrough != enabled else { return }
+            self.prefersPassthrough = enabled
+            if enabled { self.armPassthroughIfReady() }
+            else { self.fallbackFromPassthrough("实验开关已关闭") }
+        }
+    }
+
+    /// 上游已漏掉压缩样本时，禁止继续使用当前直通参考帧链。
+    func videoSourceDiscontinuity(_ reason: String) {
+        queue.async { [weak self] in self?.fallbackFromPassthrough(reason) }
+    }
+
+    private func armPassthroughIfReady() {
+        guard prefersPassthrough, !passthrough.isAttempting, started, let capture,
+              connectionState == .connected, !usingPlaceholder else { return }
+        resetVideoOnQueue()
+        passthrough.begin()
+        log("视频模式=\(passthrough.mode.rawValue)，仪表协商=\(capture.width)×\(capture.height)，等待源关键帧和实际格式；B 帧尚未验证")
+        needKeyframe()
+    }
+
+    private func enqueuePassthrough(_ sample: CMSampleBuffer) {
+        guard let capture else { fallbackFromPassthrough("仪表协商状态丢失"); return }
+        let format = CMSampleBufferGetFormatDescription(sample)
+        let changed = format.map { format in
+            inputFormatForLog.map { !CMFormatDescriptionEqual($0, otherFormatDescription: format) } ?? true
+        } ?? false
+        if changed, let format {
+            inputFormatForLog = format
+            logSourceFormat(format, origin: "原始 H.264 直通候选")
+        }
+        do {
+            let previousMode = passthrough.mode
+            guard let format else { throw H264Passthrough.Rejection("输入缺少 H.264 格式") }
+            guard let frame = try passthrough.output(sample, targetWidth: capture.width, targetHeight: capture.height,
+                                                     maximumBytes: EasyConnWire.maxPayload) else { return }
+            guard h264Bytes + frame.bytes.count <= EasyConnWire.maxPayload, h264.count < 120 else {
+                fallbackFromPassthrough("直通待发送队列已满，无法保持压缩参考帧连续")
+                return
+            }
+            if previousMode != .direct {
+                let actual = CMVideoFormatDescriptionGetDimensions(format)
+                log("视频模式=直通，实际输入=\(actual.width)×\(actual.height)，仪表协商=\(capture.width)×\(capture.height)，从 IDR/SPS/PPS 起播；当前未观察到 B 帧，后续逐帧检查。拉帧只表示请求到达。")
+            }
+            h264.append(frame.bytes)
+            h264Bytes += frame.bytes.count
+            received += 1
+            VideoFrameDiagnostics.shared.record(\.passthrough)
+        } catch {
+            fallbackFromPassthrough(error.localizedDescription)
+        }
+    }
+
+    /// 丢弃未提交的旧帧。已交给 TCP 的包仍按原顺序送达，后续从新 IDR 开始。
+    private func fallbackFromPassthrough(_ reason: String) {
+        guard passthrough.isAttempting else { return }
+        resetVideoOnQueue()
+        log("视频模式=转码，直通回退原因=\(reason)；等待新源关键帧。重新连接仪表或重新开启实验可再尝试。")
+        needKeyframe()
     }
 
     /// 对照预览只在前台启用；开关不停止仪表编码或发送。
@@ -685,6 +771,7 @@ final class EasyConnSender {
         } else { try transcoder.configure(size: size) }
     }
     private func resetVideoOnQueue(clearInput: Bool = true) {
+        passthrough.reset()
         resetOutputPreview()
         if clearInput { lastInputKeyframe = nil }
         h264 = []; h264Bytes = 0; awaitingKeyframe = true

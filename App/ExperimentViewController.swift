@@ -4,6 +4,7 @@ import UIKit
 final class ExperimentViewController: UIViewController {
     weak var receiver: ReceiverViewController?
     private let clear = UIButton(type: .system)
+    private let h264Passthrough = UISwitch()
     private let output = UITextView()
     private var rateLabels: [UILabel] = []
     private let clock: DateFormatter = {
@@ -25,6 +26,16 @@ final class ExperimentViewController: UIViewController {
         let eventsHeading = UIStackView(arrangedSubviews: [makeSectionTitle("按键日志"), clear])
         eventsHeading.alignment = .center
         let rates = makeFrameRatesPanel()
+        let passthroughTitle = UILabel()
+        passthroughTitle.text = "原始 H.264 直通"
+        passthroughTitle.font = .preferredFont(forTextStyle: .body)
+        passthroughTitle.adjustsFontForContentSizeCategory = true
+        passthroughTitle.numberOfLines = 0
+        h264Passthrough.accessibilityLabel = passthroughTitle.text
+        h264Passthrough.addTarget(self, action: #selector(passthroughChanged), for: .valueChanged)
+        let passthroughRow = UIStackView(arrangedSubviews: [passthroughTitle, h264Passthrough])
+        passthroughRow.alignment = .center
+        passthroughRow.spacing = 12
         output.font = .preferredFont(forTextStyle: .footnote)
         output.adjustsFontForContentSizeCategory = true
         output.isEditable = false
@@ -35,7 +46,7 @@ final class ExperimentViewController: UIViewController {
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
-        let content = UIStackView(arrangedSubviews: [header, ratesHeading, rates, eventsHeading, output])
+        let content = UIStackView(arrangedSubviews: [header, passthroughRow, ratesHeading, rates, eventsHeading, output])
         content.axis = .vertical
         content.spacing = 8
         content.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
@@ -66,6 +77,7 @@ final class ExperimentViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        h264Passthrough.isOn = receiver?.h264PassthroughEnabled ?? false
         updateFrameRates(nil)
         receiver?.setVideoFrameRateObserver { [weak self] sample in
             self?.updateFrameRates(sample)
@@ -95,7 +107,7 @@ final class ExperimentViewController: UIViewController {
         panel.backgroundColor = .secondarySystemGroupedBackground
         panel.layer.cornerRadius = 16
 
-        for title in ["CarPlay 网络收帧", "主线程处理", "仪表转码", "投屏发送", "仪表拉取"] {
+        for title in ["CarPlay 网络收帧", "主线程处理", "仪表转码", "直通输出", "投屏发送", "仪表拉取"] {
             let label = UILabel()
             label.text = title
             label.numberOfLines = 0
@@ -124,13 +136,17 @@ final class ExperimentViewController: UIViewController {
         }
         guard sample.duration >= 1 else { return }
         let counts = sample.counts
-        let values = [counts.received, counts.processed, counts.encoded, counts.nonemptyReplies,
+        let values = [counts.received, counts.processed, counts.encoded, counts.passthrough, counts.nonemptyReplies,
                       counts.nonemptyReplies + counts.emptyReplies]
         for (index, pair) in zip(rateLabels, values).enumerated() {
             let unit = index == values.count - 1 ? "次/秒" : "帧/秒"
             let rate = Double(pair.1) / sample.duration
             pair.0.text = "\(String(format: "%.1f", rate)) \(unit)"
         }
+    }
+
+    @objc private func passthroughChanged() {
+        receiver?.setH264PassthroughEnabled(h264Passthrough.isOn)
     }
 
     @objc private func eventsDidChange(_ notification: Notification) {

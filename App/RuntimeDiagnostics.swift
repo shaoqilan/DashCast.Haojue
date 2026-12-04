@@ -18,6 +18,7 @@ final class VideoFrameDiagnostics {
         var transcodeQueueDropped = 0
         var frameRateSkipped = 0
         var encoded = 0
+        var passthrough = 0
         var nonemptyReplies = 0
         var emptyReplies = 0
     }
@@ -31,7 +32,8 @@ final class VideoFrameDiagnostics {
             return "视频分段统计 窗口=\(seconds)s 网络访问单元=\(counts.received)"
                 + " 主队列满丢弃=\(counts.mainQueueDropped) 主线程处理帧=\(counts.processed)"
                 + " 仪表转码队列满丢弃=\(counts.transcodeQueueDropped) 仪表限帧跳过=\(counts.frameRateSkipped)"
-                + " 仪表实时编码输出=\(counts.encoded) 仪表非空应答=\(counts.nonemptyReplies) 仪表空应答=\(counts.emptyReplies)"
+                + " 仪表实时编码输出=\(counts.encoded) 直通输出=\(counts.passthrough)"
+                + " 仪表非空应答=\(counts.nonemptyReplies) 仪表空应答=\(counts.emptyReplies)"
         }
     }
 

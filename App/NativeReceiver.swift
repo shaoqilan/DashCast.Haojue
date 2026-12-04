@@ -17,6 +17,7 @@ final class NativeReceiver {
     var onListening: ((UInt16) -> Void)?
     var onControlConnected: (() -> Void)?
     var onVideo: ((Data) -> Void)?
+    var onVideoDiscontinuity: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
     var onVehicleUIRequested: (() -> Void)?
     var onShortcutAvailabilityChanged: ((Bool) -> Void)?
@@ -234,14 +235,25 @@ final class NativeReceiver {
                 media.onVehicleUIRequested = { [weak self] in
                     DispatchQueue.main.async { [weak self] in self?.onVehicleUIRequested?() }
                 }
+                var videoInputDropped = false
+                media.onVideoDiscontinuity = { [weak self] reason in
+                    DispatchQueue.main.async { [weak self] in self?.onVideoDiscontinuity?(reason) }
+                }
                 media.onVideo = { [weak self] data in
                     guard let self else { return }
                     VideoFrameDiagnostics.shared.record(\.received)
                     guard self.videoSlots.wait(timeout: .now()) == .success else {
                         VideoFrameDiagnostics.shared.record(\.mainQueueDropped)
+                        if !videoInputDropped {
+                            videoInputDropped = true
+                            DispatchQueue.main.async { [weak self] in
+                                self?.onVideoDiscontinuity?("主队列满，源压缩访问单元丢失")
+                            }
+                        }
                         self.requestKeyframe()
                         return
                     }
+                    videoInputDropped = false
                     DispatchQueue.main.async { [weak self, videoSlots = self.videoSlots] in
                         defer { videoSlots.signal() }; self?.onVideo?(data)
                     }

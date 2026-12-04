@@ -66,6 +66,18 @@ def close_all():
     for s in connections:
         s.close()
     connections.clear()
+def pull_video(connection):
+    connection.sendall(struct.pack('<HHI', 114, 0, 0))
+    return exact(connection, struct.unpack('<I', exact(connection, 4))[0])
+def change_video_mode(command, mode):
+    ready = root / 'command.mode-ready'
+    ready.unlink(missing_ok=True)
+    (root / 'command').write_text(command)
+    deadline = time.monotonic() + 10
+    while not ready.exists():
+        assert time.monotonic() < deadline, f'Timed out waiting for {command}'
+        time.sleep(.02)
+    assert f'模式={mode} ' in ready.read_text(encoding='utf-8')
 try:
     for run in range(3):
         width, height = [(800, 384), (1024, 600), (1280, 720)][run]
@@ -206,6 +218,21 @@ try:
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Idle frame was repeated'
         print(f'PASS: cycle {run + 1}: placeholder -> live keyframes -> single placeholder on the same connection')
+        if run == 0:
+            change_video_mode('direct', '直通')
+            marker = bytes([0x65, 0xb8, 0x60, 0x9a])
+            annex_idr = pull_video(data).split(b'\x00\x00\x00\x01')[1:]
+            assert [nal[0] & 31 for nal in annex_idr] == [7, 8, 5, 9]
+            assert annex_idr[2] == marker, 'Switch must start with the exact source IDR, without stale Baseline frames'
+            change_video_mode('direct-gap', '转码')
+            baseline = pull_video(data)
+            baseline_units = baseline.split(b'\x00\x00\x00\x01')[1:]
+            assert 5 in [nal[0] & 31 for nal in baseline_units]
+            assert marker not in baseline_units and bytes([0x41, 0xe3, 0x76]) not in baseline_units
+            path = root / 'fallback.h264'
+            path.write_bytes(baseline)
+            subprocess.run([sys.argv[1], '--decode', str(path), str(width), str(height)], check=True, timeout=20)
+            print('PASS: switch discards queued Baseline, preserves direct IDR NAL, and falls back from a reference gap without stale direct frames')
         request(forward, 0x70000000)
         reverse.settimeout(6)
         command, body = read_business(reverse)

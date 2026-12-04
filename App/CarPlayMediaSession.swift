@@ -30,6 +30,7 @@ final class CarPlayMediaSession {
     private var lastKeyframeRequest = -Double.infinity
     var onLog: ((String) -> Void)?
     var onVideo: ((Data) -> Void)?
+    var onVideoDiscontinuity: ((String) -> Void)?
     var onShortcutAvailabilityChanged: (() -> Void)?
 
     /// 视频通道存在时，即使画面静止也仍可复用该会话。
@@ -88,6 +89,7 @@ final class CarPlayMediaSession {
                     throw ProtocolError.malformed("unsupported media stream type \(type)")
                 }
                 guard eventListener != nil else { throw ProtocolError.malformed("screen before initial SETUP") }
+                if videoListener != nil { onVideoDiscontinuity?("CarPlay 视频流重新协商") }
                 video?.stop(); video = nil; videoListener?.stop()
                 screen = ScreenStream(secret: secret, connectionID: connectionID.uint64Value)
                 videoPackets = 0
@@ -104,9 +106,17 @@ final class CarPlayMediaSession {
                                 self.onVideo?(unit)
 
                             }
-                        } catch { self.onLog?("Video rejected: \(error)"); throw error }
+                        } catch {
+                            self.onVideoDiscontinuity?("CarPlay 视频访问单元解析失败")
+                            self.onLog?("Video rejected: \(error)")
+                            throw error
+                        }
                     }
-                    connection.onClose = { [weak self] in self?.video = nil; self?.onLog?("Video channel closed") }
+                    connection.onClose = { [weak self] in
+                        self?.video = nil
+                        self?.onVideoDiscontinuity?("CarPlay 视频 TCP 通道关闭")
+                        self?.onLog?("Video channel closed")
+                    }
                     connection.start()
                 }
                 replies.append(["type": 110, "dataPort": listener.port])

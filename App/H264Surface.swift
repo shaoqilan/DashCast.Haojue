@@ -27,6 +27,7 @@ final class H264Surface: UIView {
     var onLog: ((String) -> Void)?
     var onTouch: ((CGPoint, Bool) -> Void)?
     var onSampleBuffer: ((CMSampleBuffer, Bool) -> Void)?
+    var onVideoFormatChanged: (() -> Void)?
     var onNeedsKeyframe: (() -> Void)?
 
     override init(frame: CGRect) {
@@ -97,7 +98,9 @@ final class H264Surface: UIView {
             display.stopRequestingMediaData(); requesting = false
             pending.removeAll(); pendingBytes = 0
             recoverySamples.removeAll(); recoveryBytes = 0
+            let previousFormat = format
             display.flush(); format = newFormat
+            if previousFormat != nil { onVideoFormatChanged?() }
         }
         guard !picture.isEmpty else { return false }
         guard let format else { throw ProtocolError.malformed("H.264 frame arrived before SPS/PPS") }
