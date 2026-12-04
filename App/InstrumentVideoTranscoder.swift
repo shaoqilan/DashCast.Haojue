@@ -88,7 +88,7 @@ final class InstrumentVideoTranscoder {
             VideoFrameDiagnostics.shared.record(\.frameRateSkipped)
         }
         pendingImage = image
-        return encodePendingFrameIfReady(forceOutput: forceOutput)
+        return try encodePendingFrameIfReady(forceOutput: forceOutput)
     }
 
     /// 编码限帧窗口内留下的最新画面，也供输入静止后的仪表拉帧使用。
