@@ -197,7 +197,7 @@ struct InstrumentSettings: Equatable {
         return value
     }
     /// 常驻只是延长静音播放器生命周期，不改变系统后台权限。
-    func shouldRunSilentAudio(carPlayRunning: Bool) -> Bool {
-        silentAudioKeepAlive && (carPlayRunning || residentSilentAudioKeepAlive)
+    func shouldRunSilentAudio(carPlayRunning: Bool, instrumentActive: Bool) -> Bool {
+        return silentAudioKeepAlive && (carPlayRunning || instrumentActive || residentSilentAudioKeepAlive)
     }
 }

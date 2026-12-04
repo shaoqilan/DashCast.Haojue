@@ -23,7 +23,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
     private var shortcutChannelReady = false
-    private var instrumentState = EasyConnSender.ConnectionState.disconnected
+    private var instrumentState = EasyConnSender.ConnectionState.disconnected {
+        didSet {
+            guard (oldValue == .disconnected) != (instrumentState == .disconnected) else { return }
+            updateSilentAudioKeepAlive(reason: instrumentState == .disconnected ? "仪表连接结束" : "开始连接仪表")
+        }
+    }
     /// 菜单仅随设备信息变化重建，避免播放状态刷新打断已展开的菜单。
     private var instrumentMenuDeviceName: String?
     private var lastVideoTime = TimeInterval(0)
@@ -153,7 +158,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
         }
         silentKeepAlive.shouldBridgeInterruption = { [weak self] in
-            return self?.running == true
+            guard let self else { return false }
+            return self.running || self.instrumentState != .disconnected
         }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
@@ -260,13 +266,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private func refreshButtons() {
         dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
         dashboard.setShortcutsEnabled(carPlayEventsReady)
-        dashboard.start.configuration?.title = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
+        let carPlayTitle = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
             : carPlayControlConnected ? "等待画面·取消" : "连接中·取消"
+        dashboard.setCarPlayButton(title: carPlayTitle, running: running, enabled: running || identity != nil)
         dashboard.placeholder.setConnectionStatus(starting: running, controlConnected: carPlayControlConnected)
         let normalColor = UIColor.label
-        dashboard.start.configuration?.baseForegroundColor = normalColor
-        dashboard.start.configuration?.image = UIImage(systemName: running ? "stop" : "play")
-        dashboard.start.isEnabled = running || identity != nil
         let instrumentTitle = instrumentState == .connected ? "已连接仪表"
             : instrumentState == .connecting ? (waitingForWiFi ? "等待 Wi-Fi · 取消" : discoveringInstrument && !tryingDiscoveredEndpoint ? "发现仪表 · 取消" : "连接中 · 取消") : "连接仪表"
         dashboard.setInstrumentStatusTitle(instrumentTitle, color: normalColor)
@@ -523,18 +527,19 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record("后台配置：实时活动BLE=\(settings.liveActivityKeepAlive) 静音音频=\(settings.silentAudioKeepAlive) 常驻静音=\(settings.residentSilentAudioKeepAlive) 定位保活=\(settings.locationKeepAlive)")
         refreshButtons()
     }
-    /// 前台可预启动常驻静音；后台只保留已启动播放器，常驻模式不自动开启 CarPlay。
+    /// 仪表连接和 CarPlay 共用静音播放器，常驻模式也可在前台单独启动。
     private func updateSilentAudioKeepAlive(reason: String) {
-        guard settings.shouldRunSilentAudio(carPlayRunning: running) else {
+        let instrumentActive = instrumentState != .disconnected
+        guard settings.shouldRunSilentAudio(carPlayRunning: running, instrumentActive: instrumentActive) else {
             silentKeepAlive.stop()
             return
         }
-        if running || UIApplication.shared.applicationState == .active {
+        if running || instrumentActive || UIApplication.shared.applicationState == .active {
             silentKeepAlive.start()
         } else {
             silentKeepAlive.resumeIfNeeded(reason: "常驻静音状态检查")
         }
-        log("静音生命周期：\(reason)，CarPlay=\(running) 常驻=\(settings.residentSilentAudioKeepAlive)；\(silentKeepAlive.diagnosticSummary)")
+        log("静音生命周期：\(reason)，CarPlay=\(running) 仪表=\(instrumentState) 常驻=\(settings.residentSilentAudioKeepAlive)；\(silentKeepAlive.diagnosticSummary)")
     }
     @objc private func scanInstrument() {
         guard instrumentState == .disconnected else { return }

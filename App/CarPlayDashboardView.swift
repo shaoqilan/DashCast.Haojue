@@ -10,6 +10,9 @@ final class CarPlayDashboardView: UIView {
     var onShortcut: ((CarPlayShortcut) -> Void)?
     private var shortcutButtons: [UIButton] = []
     private var shortcutLabels: [UILabel] = []
+    private let startStatusLabel = UILabel()
+    private let startStatusIcon = UIImageView()
+    private var startShowsStop = false
     private var instrumentConnected: Bool?
     private let instrumentStatusLabel = UILabel()
     private let instrumentStatusIcon = UIImageView()
@@ -41,7 +44,7 @@ final class CarPlayDashboardView: UIView {
         ])
         DashCastPageHeader.configureActionButton(scan, icon: .scan, prominent: false)
         scan.accessibilityLabel = "扫码连接仪表"
-        configureCapsule(instrument, title: "连接仪表", symbol: "link", fontSize: 13)
+        configureCapsule(instrument)
         configureInstrumentStatusContent()
         instrument.setContentCompressionResistancePriority(.required, for: .horizontal)
         let connections = UIStackView(arrangedSubviews: [instrument, scan])
@@ -63,7 +66,8 @@ final class CarPlayDashboardView: UIView {
             placeholder.topAnchor.constraint(equalTo: preview.topAnchor),
             placeholder.bottomAnchor.constraint(equalTo: preview.bottomAnchor)
         ])
-        configureCapsule(start, title: "开启 CarPlay", symbol: "play", fontSize: 13)
+        configureCapsule(start)
+        configureStartStatusContent()
         DashCastPageHeader.configureActionButton(expand, icon: .expand, prominent: false)
         expand.accessibilityLabel = "横屏全屏显示 CarPlay"
         expand.isEnabled = false
@@ -170,7 +174,7 @@ final class CarPlayDashboardView: UIView {
     }
 
     /// 生成中性玻璃胶囊，旧系统使用同色背景回退。
-    private func configureCapsule(_ button: UIButton, title: String, symbol: String, fontSize: CGFloat) {
+    private func configureCapsule(_ button: UIButton) {
         var style: UIButton.Configuration
         if #available(iOS 26.0, macCatalyst 26.0, *) {
             style = .glass()
@@ -180,49 +184,70 @@ final class CarPlayDashboardView: UIView {
             style.background.strokeColor = UIColor.separator.withAlphaComponent(0.2)
             style.background.strokeWidth = 0.5
         }
-        style.title = title; style.image = UIImage(systemName: symbol)
         style.cornerStyle = .capsule; style.baseForegroundColor = .label
-        style.imagePadding = 6
-        style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: fontSize, weight: .medium)
         style.contentInsets = .init(top: 0, leading: 12, bottom: 0, trailing: 12)
-        style.titleLineBreakMode = .byTruncatingTail
-        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var result = attributes
-            result.font = .systemFont(ofSize: fontSize, weight: .medium)
-            return result
-        }
         button.configuration = style
         button.heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
 
+    /// 将标题和图标固定在玻璃按钮中心，由内容视图承担状态更新。
+    private func configureStartStatusContent() {
+        let content = installCapsuleContent(on: start, icon: startStatusIcon, label: startStatusLabel)
+        startStatusLabel.lineBreakMode = .byTruncatingTail
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(greaterThanOrEqualTo: start.leadingAnchor, constant: 12),
+            content.trailingAnchor.constraint(lessThanOrEqualTo: start.trailingAnchor, constant: -12),
+            startStatusIcon.widthAnchor.constraint(equalToConstant: 16)
+        ])
+        setCarPlayButton(title: "开启 CarPlay", running: false, enabled: true)
+    }
+
+    /// 原位更新状态，避免系统玻璃按钮对标题和图标分别执行过渡动画。
+    func setCarPlayButton(title: String, running: Bool, enabled: Bool) {
+        guard startStatusLabel.text != title || startShowsStop != running || start.isEnabled != enabled else { return }
+        UIView.performWithoutAnimation {
+            let color: UIColor = enabled ? .label : .tertiaryLabel
+            startShowsStop = running
+            start.isEnabled = enabled
+            start.accessibilityLabel = title
+            startStatusLabel.text = title
+            startStatusLabel.textColor = color
+            startStatusIcon.tintColor = color
+            let symbol = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            startStatusIcon.image = UIImage(systemName: running ? "stop" : "play", withConfiguration: symbol)
+            start.layoutIfNeeded()
+        }
+    }
+
     /// 固定胶囊宽度，图标与当前文字以自然宽度组合后居中。
     private func configureInstrumentStatusContent() {
-        var configuration = instrument.configuration
-        configuration?.title = nil
-        configuration?.image = nil
-        instrument.configuration = configuration
         let font = UIFont.systemFont(ofSize: 13, weight: .medium)
         let titles = ["连接仪表", "已连接仪表", "等待 Wi-Fi · 取消", "发现仪表 · 取消", "连接中 · 取消"]
         let maximumTitleWidth = ceil(titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
-        instrumentStatusLabel.font = font
+        _ = installCapsuleContent(on: instrument, icon: instrumentStatusIcon, label: instrumentStatusLabel)
         instrumentStatusLabel.text = "连接仪表"
-        instrumentStatusLabel.textAlignment = .center
-        instrumentStatusLabel.numberOfLines = 1
-        instrumentStatusLabel.isAccessibilityElement = false
-        instrumentStatusIcon.contentMode = .scaleAspectFit
-        let content = UIStackView(arrangedSubviews: [instrumentStatusIcon, instrumentStatusLabel])
+        instrument.widthAnchor.constraint(equalToConstant: maximumTitleWidth + 32 + 6 + 24).isActive = true
+        setInstrumentConnected(false)
+    }
+
+    private func installCapsuleContent(on button: UIButton, icon: UIImageView, label: UILabel) -> UIStackView {
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textAlignment = .center
+        label.numberOfLines = 1
+        label.isAccessibilityElement = false
+        icon.contentMode = .scaleAspectFit
+        let content = UIStackView(arrangedSubviews: [icon, label])
         content.alignment = .center
         content.spacing = 6
         content.isUserInteractionEnabled = false
         content.translatesAutoresizingMaskIntoConstraints = false
-        instrument.addSubview(content)
+        button.addSubview(content)
         NSLayoutConstraint.activate([
-            instrument.widthAnchor.constraint(equalToConstant: maximumTitleWidth + 32 + 6 + 24),
-            content.centerXAnchor.constraint(equalTo: instrument.centerXAnchor),
-            content.centerYAnchor.constraint(equalTo: instrument.centerYAnchor),
-            instrumentStatusIcon.heightAnchor.constraint(equalToConstant: 18)
+            content.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            content.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            icon.heightAnchor.constraint(equalToConstant: 18)
         ])
-        setInstrumentConnected(false)
+        return content
     }
 
     /// 只在状态文字变化时直接更新标签，不触发 UIButton.Configuration 的标题过渡。

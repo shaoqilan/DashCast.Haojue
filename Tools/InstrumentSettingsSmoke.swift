@@ -230,7 +230,10 @@ enum InstrumentSettingsSmoke {
                 value.silentAudioKeepAlive = enabled
                 value.residentSilentAudioKeepAlive = resident
                 for running in [false, true] {
-                    precondition(value.shouldRunSilentAudio(carPlayRunning: running) == (enabled && (running || resident)))
+                    for instrumentActive in [false, true] {
+                        precondition(value.shouldRunSilentAudio(carPlayRunning: running, instrumentActive: instrumentActive) ==
+                            (enabled && (running || instrumentActive || resident)))
+                    }
                 }
                 let saved = try value.save()
                 let restored = InstrumentSettings.preferences()
@@ -245,11 +248,13 @@ enum InstrumentSettingsSmoke {
         disabled.silentAudioKeepAlive = false
         _ = try disabled.save()
         var reenabled = InstrumentSettings.preferences()
-        precondition(!reenabled.residentSilentAudioKeepAlive && !reenabled.shouldRunSilentAudio(carPlayRunning: true))
+        precondition(!reenabled.residentSilentAudioKeepAlive && !reenabled.shouldRunSilentAudio(carPlayRunning: true, instrumentActive: true))
         reenabled.silentAudioKeepAlive = true
         _ = try reenabled.save()
         precondition(!InstrumentSettings.preferences().residentSilentAudioKeepAlive, "Parent re-enable must not silently restore resident playback")
-        precondition(!reenabled.shouldRunSilentAudio(carPlayRunning: false) && reenabled.shouldRunSilentAudio(carPlayRunning: true))
+        precondition(!reenabled.shouldRunSilentAudio(carPlayRunning: false, instrumentActive: false))
+        precondition(reenabled.shouldRunSilentAudio(carPlayRunning: true, instrumentActive: false))
+        precondition(reenabled.shouldRunSilentAudio(carPlayRunning: false, instrumentActive: true))
         print("PASS: resident silent audio defaults off, parent dependency, persistence/QR preservation, stop-CarPlay retention and disable/re-enable lifecycle policy")
         let iconsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/CarPlayIcons")
         precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
