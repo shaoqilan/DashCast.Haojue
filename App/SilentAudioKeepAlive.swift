@@ -15,7 +15,6 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
     private var requested = false
     private var interruptionState: Interruption = .none
     private var routeRecovery: DispatchWorkItem?
-    private var listenerRecovery: DispatchWorkItem?
     private var didTryRouteRecovery = false
     private var interruptionTask: UIBackgroundTaskIdentifier = .invalid
     private var acquired = false
@@ -134,7 +133,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
               interruptionState == .waitingForEnd,
               !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .bluetoothHFP }) else { return }
         cancelInterruptionRecovery()
-        tryRecoverWithMixing(reason: "返回前台")
+        tryRecoverWithoutEndNotification(reason: "返回前台")
         #endif
     }
 
@@ -158,28 +157,6 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
         observers.append(AudioSessionNotificationObserver(name, handler: handler))
     }
 
-    /// 等监听释放独占会话和蓝牙输出稳定后，只补一次混音激活。
-    func recoverAfterListenerInterruption() {
-        #if os(iOS)
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard requested, playedBefore, shouldBridgeInterruption, !backgroundActivationDenied,
-              listenerRecovery == nil else { return }
-        routeRecovery?.cancel(); routeRecovery = nil
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.listenerRecovery = nil
-            defer {
-                if self.isRunning || self.interruptionState == .resumeDenied { self.endInterruptionTask() }
-            }
-            guard self.interruptionState != .none,
-                  !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .bluetoothHFP }) else { return }
-            self.tryRecoverWithMixing(reason: "按键监听因中断已释放音频会话")
-        }
-        listenerRecovery = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(750), execute: work)
-        #endif
-    }
-
     #if os(iOS)
     private func audioRouteChanged(_ note: Notification) {
         guard interruptionState == .waitingForEnd else {
@@ -187,7 +164,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
             return
         }
         let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
-        guard listenerRecovery == nil, !didTryRouteRecovery, !backgroundActivationDenied,
+        guard !didTryRouteRecovery, !backgroundActivationDenied,
               previous?.outputs.contains(where: { $0.portType == .bluetoothHFP }) == true,
               AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .bluetoothA2DP }) else { return }
         routeRecovery?.cancel()
@@ -197,22 +174,21 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
             guard self.interruptionState == .waitingForEnd,
                   AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .bluetoothA2DP }) else { return }
             self.didTryRouteRecovery = true
-            self.tryRecoverWithMixing(reason: "蓝牙已从免提切回媒体输出")
+            self.tryRecoverWithoutEndNotification(reason: "蓝牙已从免提切回媒体输出")
             self.endInterruptionTask()
         }
         routeRecovery = work
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350), execute: work)
     }
 
-    /// 补偿恢复只申请混音，失败后保留此前的中断状态。
-    private func tryRecoverWithMixing(reason: String) {
-        guard requested, interruptionState != .none else { return }
-        let previous = interruptionState
+    /// 缺少结束通知时只尝试恢复混音，激活失败后继续等待系统或前台。
+    private func tryRecoverWithoutEndNotification(reason: String) {
+        guard requested, interruptionState == .waitingForEnd else { return }
         interruptionState = .none
-        onLog?("尝试以混音方式恢复静音保活（\(reason)）。")
+        onLog?("未收到音频中断结束通知，尝试恢复静音保活（\(reason)）。")
         resumeIfNeeded(reason: reason, mixOnly: true)
         if !isRunning {
-            interruptionState = previous
+            interruptionState = .waitingForEnd
             onLog?("静音保活未恢复，等待系统结束中断或返回前台。")
         }
     }
@@ -235,29 +211,18 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
                 }
             }
         } else {
-            // 混音已经恢复时，迟到的结束通知不能把它重新标记为暂停。
-            if isRunning { cancelInterruptionRecovery(); return }
+            cancelInterruptionRecovery()
             let rawOptions = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
             let canResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
             interruptionState = canResume ? .none : .resumeDenied
-            routeRecovery?.cancel(); routeRecovery = nil
-            if canResume {
-                let mixOnly = listenerRecovery != nil
-                resumeIfNeeded(reason: "系统允许中断恢复", mixOnly: mixOnly)
-                cancelInterruptionRecovery()
-            } else if listenerRecovery == nil {
-                endInterruptionTask()
-                onLog?("音频中断已结束但系统未允许恢复；静音播放保持暂停。")
-            } else {
-                onLog?("音频中断结束后未收到恢复提示；等待按键监听释放后的混音检查。")
-            }
+            if canResume { resumeIfNeeded(reason: "系统允许中断恢复") }
+            else { onLog?("音频中断已结束但系统未允许恢复；静音播放保持暂停，可重新开关静音保活。") }
         }
     }
     #endif
 
     private func cancelInterruptionRecovery() {
         routeRecovery?.cancel(); routeRecovery = nil
-        listenerRecovery?.cancel(); listenerRecovery = nil
         endInterruptionTask()
     }
 
@@ -279,7 +244,6 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMeth
 
     deinit {
         routeRecovery?.cancel()
-        listenerRecovery?.cancel()
         let task = interruptionTask
         if task != .invalid {
             DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }

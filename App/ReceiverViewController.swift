@@ -162,9 +162,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         keepAlive.onAudioBecameAvailable = {
             DashCastAutomationAccess.buttonListener.audioBecameAvailable()
         }
-        DashCastAutomationAccess.buttonListener.onAudioReleasedAfterInterruption = { [weak self] in
-            self?.keepAlive.recoverAudioAfterListenerInterruption()
-        }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
             self.musicPlayback = state

@@ -63,7 +63,6 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private var deferredStartTask: UIBackgroundTaskIdentifier = .invalid
     var isStartPending: Bool { return deferredStart != nil }
     private(set) var isRunning = false
-    var onAudioReleasedAfterInterruption: (() -> Void)?
     static let stateChanged = Notification.Name("DashCastButtonListenerStateChanged")
     static let eventsChanged = Notification.Name("DashCastButtonListenerEventsChanged")
     private(set) var events: [Event] = []
@@ -580,12 +579,9 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             }
         }
         observers.append(AudioSessionNotificationObserver(AVAudioSession.interruptionNotification) { [weak self] note in
-            guard let self, self.acquired,
-                  let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
+            guard let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
                   raw == AVAudioSession.InterruptionType.began.rawValue else { return }
-            PlaybackAudioSession.shared.invalidate()
-            self.stop(reason: "音频会话被中断，监听已关闭；请回到页面重新开启")
-            if !self.acquired { self.onAudioReleasedAfterInterruption?() }
+            self?.stop(reason: "音频会话被中断，监听已关闭；请回到页面重新开启")
         })
         observers.append(AudioSessionNotificationObserver(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in
             PlaybackAudioSession.shared.invalidate()

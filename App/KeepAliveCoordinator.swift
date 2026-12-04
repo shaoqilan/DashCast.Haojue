@@ -39,10 +39,6 @@ final class KeepAliveCoordinator {
         return ([experiment.diagnosticSummary] + methods.map(\.diagnosticSummary)).joined(separator: " ")
     }
 
-    func recoverAudioAfterListenerInterruption() {
-        audio.recoverAfterListenerInterruption()
-    }
-
     /// 连接仪表和启动 CarPlay 共用一个会话需求，需求未变时无需再次发起启动。
     func update(settings: InstrumentSettings, instrumentActive: Bool, carPlayRunning: Bool,
                 event: KeepAliveEvent = .stateChanged, reason: String) {
