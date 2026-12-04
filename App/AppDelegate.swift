@@ -25,6 +25,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible(); self.window = window
     }
 
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        DashCastAutomationAccess.buttonListener.clearInactiveNowPlaying()
+    }
 }
 
 /// 设置可以显示实验标签；切换时保留投屏会话和视频显示层。

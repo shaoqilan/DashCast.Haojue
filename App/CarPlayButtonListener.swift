@@ -54,6 +54,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private weak var volumeControlHost: UIView?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: 0, width: 120, height: 32))
     private var installedInfo = false
+    private nonisolated static let nowPlayingTitle = "正在监听媒体按键"
+    private nonisolated static let nowPlayingArtist = "仪表投屏正在响应媒体按键映射的操作"
     private var deferredStart: DeferredStart?
     private var deferredStartObservers: [AudioSessionNotificationObserver] = []
     private var deferredStartRetry: DispatchWorkItem?
@@ -102,6 +104,17 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     func setVolumeControlHost(_ host: UIView) {
         volumeControlHost = host
         if originalVolume != nil { attachVolumeControl() }
+    }
+
+    /// 监听关闭时清理旧卡片；本进程没有媒体信息时也通知系统清除。
+    func clearInactiveNowPlaying() {
+        guard !isRunning, !installedInfo else { return }
+        let center = MPNowPlayingInfoCenter.default()
+        let info = center.nowPlayingInfo
+        let stale = Self.isListenerNowPlaying(info)
+        guard info == nil || stale else { return }
+        center.nowPlayingInfo = nil
+        if stale { RuntimeDiagnostics.shared.record("[按键监听] 已清理遗留的播放器卡片") }
     }
 
     /// 重复启动保留当前监听；失败时清理本轮资源并将错误交给调用方。
@@ -253,6 +266,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         guard !acquired else {
             throw ConfigurationError("上次监听的音频会话尚未释放，请先关闭按键监听再重试。")
         }
+        clearInactiveNowPlaying()
         generation = UUID()
         let audioSession = AVAudioSession.sharedInstance()
         let applicationState = UIApplication.shared.applicationState
@@ -270,7 +284,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                 requiresExistingSession: applicationState != .active)
             acquired = true
             player = candidate
-            previousInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
+            let currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
+            previousInfo = Self.isListenerNowPlaying(currentInfo) ? nil : currentInfo
             registerCommands()
             guard candidate.play() else { throw AudioUnavailable(code: nil) }
             isRunning = true
@@ -327,8 +342,10 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         registrations = []
         player?.stop(); player?.delegate = nil; player = nil
         if installedInfo {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = previousInfo
+            Self.restoreNowPlayingIfOwned(previousInfo)
             installedInfo = false
+        } else {
+            clearInactiveNowPlaying()
         }
         previousInfo = nil
         if acquired {
@@ -346,7 +363,10 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
     /// 设置和自动化共用关闭入口；释放音频失败时把错误返回给调用方。
     func disable(resumePreviousAudio: Bool = true) throws {
-        guard needsStop else { return }
+        guard needsStop else {
+            clearInactiveNowPlaying()
+            return
+        }
         stop(reason: "按键监听已关闭", resumePreviousAudio: resumePreviousAudio)
         if acquired { throw ConfigurationError("音频会话未能释放，请再次关闭按键监听。") }
     }
@@ -489,10 +509,22 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         NotificationCenter.default.post(name: Self.eventsChanged, object: self)
     }
 
+    private nonisolated static func isListenerNowPlaying(_ info: [String: Any]?) -> Bool {
+        return info?[MPMediaItemPropertyTitle] as? String == nowPlayingTitle &&
+            info?[MPMediaItemPropertyArtist] as? String == nowPlayingArtist
+    }
+
+    /// 仅在播放器仍展示本轮监听内容时交还先前的媒体信息。
+    private nonisolated static func restoreNowPlayingIfOwned(_ previousInfo: [String: Any]?) {
+        let center = MPNowPlayingInfoCenter.default()
+        guard isListenerNowPlaying(center.nowPlayingInfo) else { return }
+        center.nowPlayingInfo = previousInfo
+    }
+
     private func updateNowPlaying() {
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: "正在监听媒体按键",
-            MPMediaItemPropertyArtist: "仪表投屏正在响应媒体按键映射的操作",
+            MPMediaItemPropertyTitle: Self.nowPlayingTitle,
+            MPMediaItemPropertyArtist: Self.nowPlayingArtist,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackRate: player?.isPlaying == true ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0
@@ -620,7 +652,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         observers.forEach { $0.cancel() }
         for (command, target, enabled) in registrations { command.removeTarget(target); command.isEnabled = enabled }
         player?.stop()
-        if installedInfo { MPNowPlayingInfoCenter.default().nowPlayingInfo = previousInfo }
+        if installedInfo { Self.restoreNowPlayingIfOwned(previousInfo) }
         if acquired { try? PlaybackAudioSession.shared.release(token) }
     }
 }
