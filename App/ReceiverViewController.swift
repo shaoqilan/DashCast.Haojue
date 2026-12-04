@@ -33,6 +33,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
     private var videoDiagnosticsTimer: DispatchSourceTimer?
+    private var videoFrameRateObserver: ((VideoFrameDiagnostics.Sample?) -> Void)?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var inlineConstraints: [NSLayoutConstraint] = []
     private let placeholderQueue = DispatchQueue(label: "TDSCarKit.placeholder", qos: .userInitiated)
@@ -397,7 +398,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
         log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
-        recordVideoFrameDiagnostics()
+        updateVideoFrameSampling()
         displayedVideo = false; lastVideoTime = 0
         easyConn.resetVideo()
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
@@ -419,7 +420,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
-        recordVideoFrameDiagnostics()
+        updateVideoFrameSampling()
         if wasConnected {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
             stopButtonListeningAfterCarPlay()
@@ -795,12 +796,26 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + keepAlive.diagnosticSummary)
     }
 
-    /// 复用诊断日志开关，按实际经过时间报告各阶段帧数。
+    /// 实验页打开时订阅实时统计，关闭页面后按诊断日志设置决定是否继续采样。
+    func setVideoFrameRateObserver(_ observer: ((VideoFrameDiagnostics.Sample?) -> Void)?) {
+        videoFrameRateObserver = observer
+        updateVideoFrameSampling()
+    }
+
+    @discardableResult
+    private func updateVideoFrameSampling() -> Bool {
+        let logging = running && DiagnosticFileLog.shared.isEnabled
+        VideoFrameDiagnostics.shared.setSamplingEnabled(running && (logging || videoFrameRateObserver != nil))
+        if !running { videoFrameRateObserver?(nil) }
+        return logging
+    }
+
+    /// 实验页与诊断日志共用同一份采样结果。
     private func recordVideoFrameDiagnostics() {
-        let active = running && DiagnosticFileLog.shared.isEnabled
-        if let summary = VideoFrameDiagnostics.shared.sample(active: active) {
-            RuntimeDiagnostics.shared.record(summary)
-        }
+        let logging = updateVideoFrameSampling()
+        guard let sample = VideoFrameDiagnostics.shared.sample() else { return }
+        if logging { RuntimeDiagnostics.shared.record(sample.logMessage) }
+        videoFrameRateObserver?(sample)
     }
     @objc private func audioRouteChanged(_ note: Notification) {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0

@@ -59,6 +59,7 @@ final class DashCastTabBarController: UITabBarController {
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
         // 实验入口名称与图标固定，后续测试仅替换页面内容。
+        experimentPage.receiver = receiver
         experimentPage.tabBarItem = UITabBarItem(title: "实验", image: UIImage(systemName: "flask"), tag: 1)
 
         let settings = CarPlayNavigationController(rootViewController: receiver.makeSettingsController())

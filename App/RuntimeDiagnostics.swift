@@ -22,6 +22,19 @@ final class VideoFrameDiagnostics {
         var emptyReplies = 0
     }
 
+    struct Sample {
+        let duration: TimeInterval
+        let counts: Counts
+
+        var logMessage: String {
+            let seconds = String(format: "%.1f", duration)
+            return "视频分段统计 窗口=\(seconds)s 网络访问单元=\(counts.received)"
+                + " 主队列满丢弃=\(counts.mainQueueDropped) 主线程处理帧=\(counts.processed)"
+                + " 仪表转码队列满丢弃=\(counts.transcodeQueueDropped) 仪表限帧跳过=\(counts.frameRateSkipped)"
+                + " 仪表实时编码输出=\(counts.encoded) 仪表非空应答=\(counts.nonemptyReplies) 仪表空应答=\(counts.emptyReplies)"
+        }
+    }
+
     static let shared = VideoFrameDiagnostics()
     private let lock = NSLock()
     private var windowStart: TimeInterval?
@@ -35,24 +48,22 @@ final class VideoFrameDiagnostics {
         counts[keyPath: counter] += 1
     }
 
-    func sample(active: Bool) -> String? {
+    func setSamplingEnabled(_ enabled: Bool) {
         lock.lock(); defer { lock.unlock() }
-        guard active else {
-            windowStart = nil
-            counts = Counts()
-            return nil
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let previous = windowStart
-        let snapshot = counts
-        windowStart = now
+        guard enabled != (windowStart != nil) else { return }
+        windowStart = enabled ? ProcessInfo.processInfo.systemUptime : nil
         counts = Counts()
-        guard let previous else { return nil }
-        let duration = String(format: "%.1f", now - previous)
-        return "视频分段统计 窗口=\(duration)s 网络访问单元=\(snapshot.received)"
-            + " 主队列满丢弃=\(snapshot.mainQueueDropped) 主线程处理帧=\(snapshot.processed)"
-            + " 仪表转码队列满丢弃=\(snapshot.transcodeQueueDropped) 仪表限帧跳过=\(snapshot.frameRateSkipped)"
-            + " 仪表实时编码输出=\(snapshot.encoded) 仪表非空应答=\(snapshot.nonemptyReplies) 仪表空应答=\(snapshot.emptyReplies)"
+    }
+
+    func sample() -> Sample? {
+        lock.lock(); defer { lock.unlock() }
+        guard let windowStart else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now > windowStart else { return nil }
+        let snapshot = Sample(duration: now - windowStart, counts: counts)
+        self.windowStart = now
+        counts = Counts()
+        return snapshot
     }
 }
 

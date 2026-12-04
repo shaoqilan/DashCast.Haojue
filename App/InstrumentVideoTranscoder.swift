@@ -19,7 +19,10 @@ final class InstrumentVideoTranscoder {
     private var encoder: VTCompressionSession?
     private var inputFormat: CMFormatDescription?
     private var epoch: CMTime?
-    private var lastOutputTime: CMTime?
+    private var nextOutputTime: CMTime?
+    private var pendingImage: CVPixelBuffer?
+    private let clock: () -> CMTime
+    private let frameDuration = CMTime(value: 1, timescale: Int32(InstrumentVideoProfile.maximumFPS))
     private(set) var outputSize: InstrumentVideoProfile.Size = .haojueInstrument
     private var forceIDR = true
     private(set) var needsInputKeyframe = true
@@ -36,12 +39,17 @@ final class InstrumentVideoTranscoder {
             }
         }
     }
+    init(clock: @escaping () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) }) {
+        self.clock = clock
+    }
+
     deinit { reset() }
     func reset() {
         if let decoder { VTDecompressionSessionInvalidate(decoder) }
         if let encoder { VTCompressionSessionInvalidate(encoder) }
         decoder = nil; encoder = nil; inputFormat = nil
-        epoch = nil; lastOutputTime = nil; forceIDR = true; needsInputKeyframe = true
+        epoch = nil; nextOutputTime = nil; pendingImage = nil
+        forceIDR = true; needsInputKeyframe = true
     }
     /// 在握手应答之前验证编码器能否使用仪表请求的尺寸。
     func configure(size: InstrumentVideoProfile.Size) throws {
@@ -76,12 +84,19 @@ final class InstrumentVideoTranscoder {
         guard decoded.status == noErr else { throw Failure.operation("解码输出", decoded.status) }
         guard let image = decoded.image else { return nil }
         needsInputKeyframe = false
-        let now = CMClockGetTime(CMClockGetHostTimeClock())
-        if !forceOutput, let lastOutputTime,
-           CMTimeGetSeconds(CMTimeSubtract(now, lastOutputTime)) < 1.0 / Double(InstrumentVideoProfile.maximumFPS) {
+        if pendingImage != nil {
             VideoFrameDiagnostics.shared.record(\.frameRateSkipped)
-            return nil
         }
+        pendingImage = image
+        return encodePendingFrameIfReady(forceOutput: forceOutput)
+    }
+
+    /// 编码限帧窗口内留下的最新画面，也供输入静止后的仪表拉帧使用。
+    func encodePendingFrameIfReady(forceOutput: Bool = false) throws -> (sample: CMSampleBuffer, keyframe: Bool)? {
+        guard let image = pendingImage else { return nil }
+        let now = clock()
+        if !forceOutput, let nextOutputTime, CMTimeCompare(now, nextOutputTime) < 0 { return nil }
+        pendingImage = nil
         if encoder == nil { try createEncoder() }
         guard let encoder, let pool = VTCompressionSessionGetPixelBufferPool(encoder) else { throw Failure.unavailable("编码缓冲池不可用") }
         var pixels: CVPixelBuffer?
@@ -99,11 +114,10 @@ final class InstrumentVideoTranscoder {
         let origin = epoch ?? now
         epoch = origin
         let presentation = CMTimeSubtract(now, origin)
-        let duration = CMTime(value: 1, timescale: Int32(InstrumentVideoProfile.maximumFPS))
         let result = EncodedFrame()
         let properties = forceIDR ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: pixels, presentationTimeStamp: presentation,
-            duration: duration, frameProperties: properties, infoFlagsOut: nil) { status, _, sample in
+            duration: frameDuration, frameProperties: properties, infoFlagsOut: nil) { status, _, sample in
                 result.status = status; result.sample = sample; result.signal.signal()
             }
         guard status == noErr else { throw Failure.operation("提交编码", status) }
@@ -112,7 +126,15 @@ final class InstrumentVideoTranscoder {
         guard result.signal.wait(timeout: .now() + 3) == .success else { throw Failure.unavailable("编码输出超时") }
         guard result.status == noErr else { throw Failure.operation("编码输出", result.status) }
         guard let output = result.sample else { return nil }
-        lastOutputTime = now; forceIDR = false
+        if !forceOutput, let nextOutputTime {
+            // 按原时间表推进，最多保留半帧的补偿，避免迟到累积或长时间静止后突发输出。
+            let scheduled = CMTimeAdd(nextOutputTime, frameDuration)
+            let earliest = CMTimeAdd(now, CMTimeMultiplyByRatio(frameDuration, multiplier: 1, divisor: 2))
+            self.nextOutputTime = CMTimeCompare(scheduled, earliest) >= 0 ? scheduled : earliest
+        } else {
+            nextOutputTime = CMTimeAdd(now, frameDuration)
+        }
+        forceIDR = false
         let attachments = CMSampleBufferGetSampleAttachmentsArray(output, createIfNecessary: false) as? [[CFString: Any]]
         let sync = attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
         return (output, sync)

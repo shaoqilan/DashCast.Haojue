@@ -450,6 +450,10 @@ final class EasyConnSender {
         } else {
             guard command == 114, packet.body.isEmpty, started, capture != nil else { throw EasyConnWire.Failure.invalid("视频请求需在协商启动之后") }
             lastVideoChannelActivity = ProcessInfo.processInfo.systemUptime
+            if h264.isEmpty {
+                do { try storeLiveOutput(transcoder.encodePendingFrameIfReady()) }
+                catch { recoverVideoTranscoding(after: error) }
+            }
             let frame = h264.isEmpty ? Data() : h264.removeFirst()
             h264Bytes -= frame.count
             guard frame.count <= EasyConnWire.maxPayload else { throw EasyConnWire.Failure.invalid("视频帧超过 4MB") }
@@ -504,17 +508,25 @@ final class EasyConnSender {
 
             do {
                 if self.transcoder.needsInputKeyframe && !keyframe { self.needKeyframe(); return }
-                if let output = try self.transcoder.process(sample, keyframe: keyframe) {
-                    try self.storeEncoded(output.sample, keyframe: output.keyframe)
-                    VideoFrameDiagnostics.shared.record(\.encoded)
-                }
+                try self.storeLiveOutput(self.transcoder.process(sample, keyframe: keyframe))
             } catch {
-                self.startupGOP = []; self.startupBytes = 0
-                self.h264 = []; self.h264Bytes = 0; self.awaitingKeyframe = true
-                self.transcoder.reset(); self.log("视频转码失败：\(error.localizedDescription)"); self.needKeyframe()
+                self.recoverVideoTranscoding(after: error)
             }
         }
     }
+    private func storeLiveOutput(_ output: (sample: CMSampleBuffer, keyframe: Bool)?) throws {
+        guard let output else { return }
+        try storeEncoded(output.sample, keyframe: output.keyframe)
+        VideoFrameDiagnostics.shared.record(\.encoded)
+    }
+
+    /// 清理失败的转码状态，等待源关键帧恢复仪表画面。
+    private func recoverVideoTranscoding(after error: Error) {
+        startupGOP = []; startupBytes = 0
+        h264 = []; h264Bytes = 0; awaitingKeyframe = true
+        transcoder.reset(); log("视频转码失败：\(error.localizedDescription)"); needKeyframe()
+    }
+
     /// 仅复制少量切片头观察 B 类切片；未观察到 B 类切片不能作为全程无 B 帧的证明。
     private func recordOriginalSliceTypes(_ sample: CMSampleBuffer) {
         guard inputDiagnosticsEnabled, let block = CMSampleBufferGetDataBuffer(sample),

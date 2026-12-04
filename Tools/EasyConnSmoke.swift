@@ -124,6 +124,36 @@ enum EasyConnSmoke {
         precondition(outputs.count * 8 <= Int(Double(InstrumentVideoProfile.bitrate) * (elapsed + 1)))
         precondition(outputs.count > 5 && outputs[4] & 31 == 7 && outputs[5] == 66, "Output must be H264 Baseline")
         try decodeTransportedFrame(outputs, expectedWidth: 800, expectedHeight: 384, checkCenter: true)
+
+        var clock = CMTime.zero
+        let paced = InstrumentVideoTranscoder(clock: { clock })
+        var outputTimes: [Int64] = []
+        let inputTimes: [Int64] = [0, 32, 67, 99, 134, 140]
+        for milliseconds in inputTimes {
+            clock = CMTime(value: milliseconds, timescale: 1_000)
+            if try paced.process(sample, keyframe: true) != nil {
+                outputTimes.append(milliseconds)
+            }
+        }
+        precondition(outputTimes == [0, 67, 99, 134], "Small timing variations must not repeatedly halve the output rate")
+        let earlyPull = try paced.encodePendingFrameIfReady()
+        precondition(earlyPull == nil, "Pulling before the next output slot must preserve the frame limit")
+        clock = CMTime(value: 170, timescale: 1_000)
+        let trailingFrame = try paced.encodePendingFrameIfReady()
+        precondition(trailingFrame != nil, "The last decoded frame must be available after input stops")
+        clock = CMTime(value: 300, timescale: 1_000)
+        let laterPull = try paced.encodePendingFrameIfReady()
+        precondition(laterPull == nil, "A held frame must be encoded only once")
+        clock = CMTime(value: 301, timescale: 1_000)
+        _ = try paced.process(sample, keyframe: true, forceOutput: true)
+        clock = CMTime(value: 310, timescale: 1_000)
+        _ = try paced.process(sample, keyframe: true)
+        paced.reset()
+        clock = CMTime(value: 350, timescale: 1_000)
+        let resetPull = try paced.encodePendingFrameIfReady()
+        precondition(resetPull == nil, "A reset must discard the held frame")
+        print("PASS: jitter-tolerant instrument frame pacing, trailing frame and reset")
+
         for (width, height) in [(1024, 600), (1280, 720), (800, 384)] {
             try transcode.configure(size: InstrumentVideoProfile.Size(width: width, height: height)!)
             let result = try transcode.process(sample, keyframe: true, forceOutput: true)!
