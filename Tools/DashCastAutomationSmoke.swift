@@ -7,6 +7,7 @@ private final class AutomationTarget: DashCastAutomationTarget {
     var prepared = false
     var starts = 0, stops = 0, connects = 0, disconnects = 0
     var rejectStart = false, rejectConnect = false
+    var connectionResponsive = true
     enum Failure: Error { case invalidConfiguration }
 
     func prepareForAutomation() { prepared = true }
@@ -22,10 +23,14 @@ private final class AutomationTarget: DashCastAutomationTarget {
         connects += 1; automationProjectionState = .connecting
     }
     func automationConnectInstrumentAndWait() async throws -> DashCastProjectionState {
+        if automationProjectionState == .connected && !connectionResponsive {
+            automationProjectionState = .disconnected
+        }
         if automationProjectionState == .connected { return .connected }
         if automationProjectionState == .disconnected { try automationConnectInstrument() }
         await Task.yield()
         try Task.checkCancellation()
+        connectionResponsive = true
         automationProjectionState = .connected
         return .connected
     }
@@ -95,7 +100,12 @@ private enum DashCastAutomationSmoke {
         let count = target.connects
         _ = try await session.connectInstrumentAndWait()
         precondition(target.connects == count)
-        print("PASS: async automation returns actual connected state and reuses an established connection")
+
+        target.connectionResponsive = false
+        precondition(session.projectionState == .connected, "Reproduce the pending disconnect callback")
+        let reconnected = try await session.connectInstrumentAndWait()
+        precondition(reconnected == .connected && target.connects == count + 1 && target.connectionResponsive)
+        print("PASS: async automation rechecks cached connected status, reuses live connections and replaces stale ones")
         print("PASS: automation cold queries, session reuse, idempotent commands, state transitions and errors")
     }
 }

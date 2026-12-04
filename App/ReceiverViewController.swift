@@ -153,6 +153,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         keepAlive.onAudioBecameAvailable = {
             DashCastAutomationAccess.buttonListener.audioBecameAvailable()
         }
+        DashCastAutomationAccess.buttonListener.onAudioReleasedAfterInterruption = { [weak self] in
+            self?.keepAlive.recoverAudioAfterListenerInterruption()
+        }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
             self.musicPlayback = state
@@ -329,11 +332,23 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         joinAndConnect(settings)
     }
     func automationConnectInstrumentAndWait() async throws -> DashCastProjectionState {
-        if instrumentState == .connected { return .connected }
+        try Task.checkCancellation()
+        if instrumentState == .connected {
+            let instrumentResponsive = easyConn.hasResponsiveConnection()
+            let sourceClosed = running && lastVideoTime > 0 && !receiver.hasVideoConnection()
+            if instrumentResponsive && !sourceClosed { return .connected }
+            log("[连接操作] 旧连接不可复用，仪表通道响应=\(instrumentResponsive)，CarPlay 视频通道已关闭=\(sourceClosed)；本次请求重新连接。")
+            cancelInstrumentConnection(reason: "旧仪表会话已清理，准备重新连接。")
+            if sourceClosed && running { stopCarPlay(reason: "重新连接仪表前清理已关闭的 CarPlay 视频通道") }
+        }
         try await instrumentOperation.waitForConnection { [self] in
             try reloadSavedCredentialsIfNeeded(reason: "快捷指令连接仪表")
             guard settings.canConnect else { throw ConfigurationError("请先保存仪表网络配置及 IP，或启用仪表发现。") }
             joinAndConnect(settings, automationOwned: true)
+        }
+        try Task.checkCancellation()
+        guard easyConn.hasResponsiveConnection() else {
+            throw InstrumentConnectionOperation.Failure.stopped("仪表刚建立的连接已失效，请重试。")
         }
         return .connected
     }
@@ -604,13 +619,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         UIApplication.shared.endBackgroundTask(task)
     }
     /// 同时取消网络等待与后续编码/连接回调，避免取消后被旧请求再次连上。
-    private func cancelInstrumentConnection() {
+    private func cancelInstrumentConnection(reason: String = "仪表连接或网络等待已取消。") {
         let wasConnected = instrumentState == .connected
         instrumentOperation.finish(.failure(InstrumentConnectionOperation.Failure.stopped("连接已取消或仪表已手动断开。")))
         instrumentRequest = UUID(); wifiWaiter?.cancel(); wifiWaiter = nil
         stopInstrumentDiscovery()
         waitingForWiFi = false; instrumentState = .disconnected
-        refreshButtons(); easyConn.stop(); log("仪表连接或网络等待已取消。")
+        refreshButtons(); easyConn.stop(); log(reason)
         stopCarPlayAfterInstrumentDisconnect(wasConnected: wasConnected)
     }
     /// 仅处理已连接仪表的断开；首次连接失败、取消等待和重复回调不停止独立运行的 CarPlay。
@@ -759,6 +774,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     /// 会话断开后保持停止状态，由用户手动重新开启。
     private func sessionFailed(_ reason: String) {
+        guard running else { return }
         stopCarPlay(reason: reason)
         log("会话已断开，请手动点击开启 CarPlay；返回前台不会自动重启。")
     }

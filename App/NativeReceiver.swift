@@ -118,9 +118,17 @@ final class NativeReceiver {
         RuntimeDiagnostics.shared.record("CarPlay 源通道失败 uptime=\(ProcessInfo.processInfo.systemUptime)：\(message)")
         #endif
         log(message); stopOnQueue()
-        DispatchQueue.main.async { [weak self] in self?.onFailure?(message) }
+        let failedGeneration = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.queue.sync(execute: { self.generation == failedGeneration }) else { return }
+            self.onFailure?(message)
+        }
     }
     func stop() { queue.async { [weak self] in self?.stopOnQueue() } }
+    /// 直接读取接收队列上的视频通道状态，避免使用尚未更新的界面状态。
+    func hasVideoConnection() -> Bool {
+        queue.sync { sessions.values.contains { $0.media?.hasVideoConnection == true } }
+    }
     func touch(x: UInt16, y: UInt16, down: Bool) {
         queue.async { [weak self] in self?.sessions.values.first(where: { $0.media != nil })?.media?.touch(x: x, y: y, down: down) }
     }

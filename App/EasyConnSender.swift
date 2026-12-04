@@ -31,6 +31,7 @@ final class EasyConnSender {
     private var ready = Set<UInt16>()
     private var accepted = false
     private var started = false
+    private var lastVideoChannelActivity: TimeInterval = 0
     private var capture: EasyConnWire.Capture?
     private var h264: [Data] = []
     private var h264Bytes = 0
@@ -151,6 +152,7 @@ final class EasyConnSender {
         listeners.values.forEach { $0.cancel() }; listeners = [:]; ready = []
         channels.values.forEach { $0.connection.cancel() }; channels = [:]
         capture = nil
+        lastVideoChannelActivity = 0
         h264 = []; h264Bytes = 0; awaitingKeyframe = true; accepted = false; started = false
         received = 0; sent = 0; sentBytes = 0; lastStatus = 0; lastStatisticsLog = 0
         transcoder.reset(); inputFormatForLog = nil; inputDiagnosticsEnabled = false
@@ -175,6 +177,12 @@ final class EasyConnSender {
         if state == .connected { status(statusText) }
     }
     func connectionSnapshot() -> ConnectionState { queue.sync { connectionState } }
+    /// 以仪表拉帧请求判断连接是否仍有响应。静止画面也会持续拉取，即使返回的是空包。
+    func hasResponsiveConnection() -> Bool {
+        queue.sync {
+            connectionState == .connected && ProcessInfo.processInfo.systemUptime - lastVideoChannelActivity <= 8
+        }
+    }
     func snapshot() -> (String, Bool) { queue.sync { (statusText, !listeners.isEmpty) } }
     private func log(_ message: String) {
         DiagnosticFileLog.shared.append("[亿连] " + message)
@@ -281,7 +289,10 @@ final class EasyConnSender {
             guard let self, self.generation == run else { return }
             if case .ready = state {
                 self.log("仪表已连接手机端口 \(port)，对端=\(connection.endpoint)，channel=\(id.uuidString.prefix(8))，初始 phase=0")
-                if port == 10920 && self.started { self.setConnectionState(.connected) }
+                if port == 10920 && self.started {
+                    self.lastVideoChannelActivity = ProcessInfo.processInfo.systemUptime
+                    self.setConnectionState(.connected)
+                }
                 self.read(id, run: run)
             }
             else if case .failed(let error) = state { self.fail("通道 \(port) 连接失败：\(error)。请返回应用后重新连接仪表。") }
@@ -438,6 +449,7 @@ final class EasyConnSender {
             }
         } else {
             guard command == 114, packet.body.isEmpty, started, capture != nil else { throw EasyConnWire.Failure.invalid("视频请求需在协商启动之后") }
+            lastVideoChannelActivity = ProcessInfo.processInfo.systemUptime
             let frame = h264.isEmpty ? Data() : h264.removeFirst()
             h264Bytes -= frame.count
             guard frame.count <= EasyConnWire.maxPayload else { throw EasyConnWire.Failure.invalid("视频帧超过 4MB") }

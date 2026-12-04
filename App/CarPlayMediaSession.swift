@@ -32,6 +32,9 @@ final class CarPlayMediaSession {
     var onVideo: ((Data) -> Void)?
     var onShortcutAvailabilityChanged: (() -> Void)?
 
+    /// 视频通道存在时，即使画面静止也仍可复用该会话。
+    var hasVideoConnection: Bool { return !stopped && video != nil }
+
     /// 会话已 RECORD 且加密事件通道可写时才允许发送快捷操作。
     var shortcutsAvailable: Bool {
         return !stopped && recorded && event != nil && eventCipher != nil

@@ -80,7 +80,6 @@ final class DashCastAutomation<Target: DashCastAutomationTarget> {
     /// 自动化连接等待视频通道就绪，不以请求已派发代替连接成功。
     func connectInstrumentAndWait() async throws -> DashCastProjectionState {
         let controller = controllerForCommand()
-        if projectionState == .connected { return .connected }
         return try await controller.automationConnectInstrumentAndWait()
     }
 
