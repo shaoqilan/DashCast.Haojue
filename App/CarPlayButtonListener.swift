@@ -128,22 +128,28 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     func startFromAutomation(tiedToCarPlay: Bool = false) throws -> AutomationStartResult {
         if isRunning { return .running }
         cancelPlaybackResume()
-        if isStartPending {
-            if !tiedToCarPlay { deferredStart?.tiedToCarPlay = false }
-            return .waiting
+        let isExplicitPlaybackRequest = !tiedToCarPlay
+        if let request = deferredStart {
+            guard isExplicitPlaybackRequest, request.tiedToCarPlay else { return .waiting }
+            deferredStart?.tiedToCarPlay = false
         }
         guard !acquired else {
             throw ConfigurationError("上次监听的音频会话尚未释放，请先关闭按键监听再重试。")
         }
-        if !isUsingBackgroundVoiceRoute && hasAudioConfigurationForStart {
+        // 只有显式 AudioPlaybackIntent 的执行期间可直接尝试新建后台音频会话。
+        if !isUsingBackgroundVoiceRoute && (isExplicitPlaybackRequest || hasAudioConfigurationForStart) {
             do {
-                try startPlayback()
+                try startPlayback(allowNewBackgroundSession: isExplicitPlaybackRequest)
+                cancelDeferredStart()
                 return .running
             } catch {
-                guard Self.canWaitForAudio(after: error), !acquired else { throw error }
+                guard Self.canWaitForAudio(after: error), !acquired else {
+                    cancelDeferredStart()
+                    throw error
+                }
             }
         }
-        waitForAudio(tiedToCarPlay: tiedToCarPlay)
+        if !isStartPending { waitForAudio(tiedToCarPlay: tiedToCarPlay) }
         return .waiting
     }
 
@@ -260,7 +266,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func startPlayback() throws {
+    private func startPlayback(allowNewBackgroundSession: Bool = false) throws {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !isRunning else { return }
         guard !acquired else {
@@ -270,7 +276,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         generation = UUID()
         let audioSession = AVAudioSession.sharedInstance()
         let applicationState = UIApplication.shared.applicationState
-        RuntimeDiagnostics.shared.record("[按键监听] 申请音频 app=\(applicationState.rawValue) \(PlaybackAudioSession.shared.diagnosticSummary())")
+        let requiresExistingSession = applicationState != .active && !allowNewBackgroundSession
+        RuntimeDiagnostics.shared.record("[按键监听] 申请音频 app=\(applicationState.rawValue) 需要已有音频配置=\(requiresExistingSession) \(PlaybackAudioSession.shared.diagnosticSummary())")
         originalVolume = audioSession.outputVolume
         originalOutputIDs = audioSession.currentRoute.outputs.map(\.uid)
         wasOtherAudioPlaying = audioSession.isOtherAudioPlaying
@@ -281,7 +288,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             candidate.volume = 0
             candidate.delegate = self
             try PlaybackAudioSession.shared.acquire(token, owner: .mediaCommandTest,
-                requiresExistingSession: applicationState != .active)
+                requiresExistingSession: requiresExistingSession)
             acquired = true
             player = candidate
             let currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo

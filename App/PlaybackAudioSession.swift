@@ -106,7 +106,7 @@ final class PlaybackAudioSession {
         lock.lock(); defer { lock.unlock() }
         return applied != nil && !owners.isEmpty
     }
-    /// 后台按键监听只在已有音频配置未失效时尝试申请独占音频。
+    /// 调用方可以要求已有可用的音频配置，再申请共享会话。
     func acquire(_ token: UUID, owner: Owner, requiresExistingSession: Bool = false, mixOnly: Bool = false) throws {
         lock.lock(); defer { lock.unlock() }
         if requiresExistingSession && (applied == nil || owners.isEmpty) {
