@@ -66,7 +66,8 @@ struct GetDashCastCarPlayStateIntent: AppIntent {
     }
 }
 
-struct StartDashCastCarPlayIntent: AppIntent {
+/// 向系统声明启动 CarPlay 时的音频播放意图，静音保活仍由用户设置决定。
+struct StartDashCastCarPlayIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "启动 CarPlay"
     static var description = IntentDescription("使用已保存配置启动；已启动或启动中时不重复执行。返回启动请求后的实时状态，不代表握手已经完成。")
     static var openAppWhenRun: Bool = false
@@ -105,7 +106,8 @@ struct GetDashCastProjectionStateIntent: AppIntent {
     }
 }
 
-struct ConnectDashCastInstrumentIntent: AppIntent {
+/// 连接成功后可能按设置启动 CarPlay 和静音保活，因此声明音频播放意图。
+struct ConnectDashCastInstrumentIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "连接仪表"
     static var description = IntentDescription("使用保存的网络配置限时等待并重试连接；成功返回已连接，失败或超时抛出错误。重复触发共享当前连接，不重复建链。")
     static var openAppWhenRun: Bool = false
@@ -165,7 +167,8 @@ struct PerformDashCastCarPlayShortcutIntent: AppIntent {
 }
 
 /// 启动设置中的按键监听；保留原 Intent 标识以兼容已有快捷指令。
-struct StartDashCastMediaButtonTestIntent: AppIntent {
+/// 监听使用静音播放和媒体音频会话，因此向系统声明音频播放意图。
+struct StartDashCastMediaButtonTestIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "开启按键监听"
     static var description = IntentDescription("按设置中的绑定监听媒体键和音量键。系统音频暂不可用时会等待恢复再尝试开启。")
     static var openAppWhenRun: Bool = false
