@@ -490,13 +490,17 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     private func updateNowPlaying() {
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: "正在监听媒体按键",
             MPMediaItemPropertyArtist: "仪表投屏正在响应媒体按键映射的操作",
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackRate: player?.isPlaying == true ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0
         ]
+        if let icon = UIImage(named: "AppIconArtwork") {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: icon.size) { _ in icon }
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         installedInfo = true
     }
 

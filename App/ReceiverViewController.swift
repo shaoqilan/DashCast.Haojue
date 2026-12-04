@@ -13,6 +13,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let dashboard = CarPlayDashboardView()
     private let backgroundExperiment = CarPlayBackgroundExperiment()
     private let silentKeepAlive = SilentAudioKeepAlive()
+    private let locationKeepAlive = LocationKeepAlive()
     private var musicPlayback: CarPlayMusicControl.Playback?
     private var settings = InstrumentSettings.empty
     private var identity: AccessoryIdentity?
@@ -152,8 +153,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
         }
         silentKeepAlive.shouldBridgeInterruption = { [weak self] in
-            guard let self else { return false }
-            return self.running && self.settings.allowsBackgroundConnection
+            return self?.running == true
         }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
@@ -407,6 +407,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         backgroundExperiment.stop()
         updateSilentAudioKeepAlive(reason: "CarPlay 停止")
+        locationKeepAlive.update(enabled: settings.locationKeepAlive, carPlayRunning: running)
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
         displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isEnabled = false
         leaveFullscreen(); UIApplication.shared.isIdleTimerDisabled = false
@@ -513,11 +514,13 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     /// 保存设置后即时切换已开启会话的保活方案；关闭状态不会创建活动或蓝牙管理器。
     private func updateKeepAlive(previous: InstrumentSettings?) {
         updateSilentAudioKeepAlive(reason: "保活设置或会话更新")
+        locationKeepAlive.update(enabled: settings.locationKeepAlive, carPlayRunning: running,
+                                 requestAuthorization: previous?.locationKeepAlive == false)
         guard running else { return }
         if settings.liveActivityKeepAlive {
             if previous?.liveActivityKeepAlive != true { backgroundExperiment.start() }
         } else if previous == nil || previous?.liveActivityKeepAlive == true { backgroundExperiment.stop() }
-        RuntimeDiagnostics.shared.record("后台配置：允许连接=\(settings.allowsBackgroundConnection) 实时活动BLE=\(settings.liveActivityKeepAlive) 静音音频=\(settings.silentAudioKeepAlive) 常驻静音=\(settings.residentSilentAudioKeepAlive)")
+        RuntimeDiagnostics.shared.record("后台配置：实时活动BLE=\(settings.liveActivityKeepAlive) 静音音频=\(settings.silentAudioKeepAlive) 常驻静音=\(settings.residentSilentAudioKeepAlive) 定位保活=\(settings.locationKeepAlive)")
         refreshButtons()
     }
     /// 前台可预启动常驻静音；后台只保留已启动播放器，常驻模式不自动开启 CarPlay。
@@ -731,9 +734,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     @objc private func prepareForBackground() {
         UIApplication.shared.isIdleTimerDisabled = false
         updateLocalVideoRendering(reason: "离开前台", backgroundTransition: true)
-        guard running && (settings.allowsBackgroundConnection || pictureInPicture.isActive || pictureInPicture.isStarting) else { return }
+        guard running else { return }
         silentKeepAlive.resumeIfNeeded(reason: "离开前台")
-        RuntimeDiagnostics.shared.record("准备离开前台 app=\(UIApplication.shared.applicationState.rawValue)，允许后台连接=\(settings.allowsBackgroundConnection)")
+        RuntimeDiagnostics.shared.record("准备离开前台 app=\(UIApplication.shared.applicationState.rawValue)，保留投屏会话")
         if pictureInPicture.isActive { endBackgroundTask(); return }
         guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "CarPlayTransition") { [weak self] in
@@ -750,10 +753,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     @objc private func enteredBackground() {
         recordHealth(); guard running else { return }
-        if settings.allowsBackgroundConnection || pictureInPicture.isActive || pictureInPicture.isStarting {
-            // 后台不自动开启 PiP；已经手动开启的会话继续使用真实视频。
-            prepareForBackground(); log("进入后台，保留 CarPlay 与仪表连接；持续运行受 iOS 限制。")
-        } else { stopCarPlay(reason: "未开启后台保持连接") }
+        // 后台不自动开启 PiP；已经手动开启的会话继续使用真实视频。
+        prepareForBackground(); log("进入后台，保留 CarPlay 与仪表连接；持续运行受 iOS 限制。")
     }
     /// 冷启动读取失败后，每次明确启动操作都重试，避免长期使用缺少密码的内存配置。
     private func reloadSavedCredentialsIfNeeded(reason: String) throws {
@@ -771,6 +772,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         previewLeavingForeground = false
         updateSilentAudioKeepAlive(reason: "进入前台")
         silentKeepAlive.recoverAfterForegrounding()
+        locationKeepAlive.update(enabled: settings.locationKeepAlive, carPlayRunning: running)
         do { try reloadSavedCredentialsIfNeeded(reason: "恢复前台") }
         catch { /* 原因已写入日志，不弹出重新输入密码提示。 */ }
         loadIdentityIfNeeded()
@@ -795,7 +797,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let age = lastVideoTime == 0 ? -1 : ProcessInfo.processInfo.systemUptime - lastVideoTime
         RuntimeDiagnostics.shared.record(String(format: "运行检查 app=%d PiP=%@ 挂起=%@ 收帧=%llu 视频年龄=%.1fs 热状态=%d",
             UIApplication.shared.applicationState.rawValue, String(pictureInPicture.isActive), String(pictureInPicture.isSuspended), videoCount, age,
-            ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + backgroundExperiment.diagnosticSummary + " " + silentKeepAlive.diagnosticSummary)
+            ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + backgroundExperiment.diagnosticSummary + " " + silentKeepAlive.diagnosticSummary + " " + locationKeepAlive.diagnosticSummary)
     }
     @objc private func audioRouteChanged(_ note: Notification) {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0

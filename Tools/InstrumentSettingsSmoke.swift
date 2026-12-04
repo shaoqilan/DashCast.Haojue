@@ -6,7 +6,7 @@ enum InstrumentSettingsSmoke {
     static func run() throws {
         try verifyIndependentSettingWrites()
         let defaults = UserDefaults.standard
-        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "keepLocalConnectionInBackground", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
+        let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "locationKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let retiredVideoKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither", "videoExperimentPassthrough"]
         let previousVideoKeys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("videoExperiment") }
         let previous = Set(keys + retiredVideoKeys + previousVideoKeys).map { ($0, defaults.object(forKey: $0)) }
@@ -32,6 +32,9 @@ enum InstrumentSettingsSmoke {
         defaults.removeObject(forKey: "residentSilentAudioKeepAlive")
         precondition(!InstrumentSettings.preferences().residentSilentAudioKeepAlive)
         precondition(!InstrumentSettings.empty.residentSilentAudioKeepAlive)
+        defaults.removeObject(forKey: "locationKeepAlive")
+        precondition(!InstrumentSettings.preferences().locationKeepAlive)
+        precondition(!InstrumentSettings.empty.locationKeepAlive)
         defaults.removeObject(forKey: "carPlayPort")
         precondition(InstrumentSettings.preferences().carPlayPort == 7000)
         precondition(InstrumentSettings.empty.carPlayPort == 7000)
@@ -208,10 +211,18 @@ enum InstrumentSettingsSmoke {
                 _ = try settings.save()
                 let restored = InstrumentSettings.preferences()
                 precondition(restored.liveActivityKeepAlive == live && restored.silentAudioKeepAlive == silent)
-                precondition(restored.allowsBackgroundConnection == (live || silent))
                 let scanned = restored.applying(invitation)
                 precondition(scanned.liveActivityKeepAlive == live && scanned.silentAudioKeepAlive == silent)
             }
+        }
+        var locationOnly = InstrumentSettings.empty
+        locationOnly.silentAudioKeepAlive = false
+        for enabled in [true, false] {
+            locationOnly.locationKeepAlive = enabled
+            _ = locationOnly.saveImmediatePreferences()
+            let restored = InstrumentSettings.preferences()
+            precondition(restored.locationKeepAlive == enabled)
+            precondition(restored.applying(invitation).locationKeepAlive == enabled)
         }
         for enabled in [false, true] {
             for resident in [false, true] {

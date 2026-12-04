@@ -24,12 +24,14 @@ final class InstrumentSettingsViewController: UITableViewController {
     private var lastLoadedSettings: InstrumentSettings
     private lazy var audioRoutePicker = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
     private var audioOutputTitle = "正在读取"
-    private let background = UISwitch()
+    // 暂时隐藏实时活动＋BLE 行，保留控件、配置和实现。
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
     private let residentSilentAudio = UISwitch()
-    // 暂时隐藏实时活动＋BLE 行，保留控件、配置和实现。
-    private let visibleBackgroundRows = [0, 2, 3]
+    private let locationKeepAlive = UISwitch()
+    private var backgroundRows: [(title: String, control: UISwitch)] {
+        return [("静音音频保活", silentAudio), ("静音音频保活常驻", residentSilentAudio), ("定位保活", locationKeepAlive)]
+    }
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
     private let autoStop = UISwitch()
@@ -84,6 +86,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         silentAudio.accessibilityLabel = "静音音频保活"
         residentSilentAudio.accessibilityLabel = "静音音频保活常驻"
+        locationKeepAlive.accessibilityLabel = "定位保活"
         autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
         autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
         autoStop.accessibilityLabel = "仪表断开后自动停止 CarPlay"
@@ -93,7 +96,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
-        for control in [background, liveActivity, silentAudio, residentSilentAudio, autoConnect, autoStart, autoStop,
+        for control in [liveActivity, silentAudio, residentSilentAudio, locationKeepAlive, autoConnect, autoStart, autoStop,
                         squareCarPlay, startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay,
                         resumePlaybackAfterButtonListening] {
             control.onTintColor = .systemBlue
@@ -128,10 +131,10 @@ final class InstrumentSettingsViewController: UITableViewController {
         }
     }
     private func loadImmediateControls(from value: InstrumentSettings) {
-        background.isOn = value.keepBackground
         liveActivity.isOn = value.liveActivityKeepAlive; silentAudio.isOn = value.silentAudioKeepAlive
         residentSilentAudio.isOn = value.silentAudioKeepAlive && value.residentSilentAudioKeepAlive
         residentSilentAudio.isEnabled = silentAudio.isOn
+        locationKeepAlive.isOn = value.locationKeepAlive
         autoConnect.isOn = value.autoConnectInstrument; autoStart.isOn = value.autoStartCarPlay
         autoStop.isOn = value.autoStopCarPlayOnDisconnect
         startButtonListeningWithCarPlay.isOn = value.startButtonListeningWithCarPlay
@@ -162,7 +165,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         case .instrument: return 2
         case .automatic: return 3
         case .carPlay: return 5
-        case .background: return visibleBackgroundRows.count
+        case .background: return backgroundRows.count
         case .buttonMapping: return CarPlayButtonAction.allCases.count + 4
         case .about: return 3
         }
@@ -171,8 +174,12 @@ final class InstrumentSettingsViewController: UITableViewController {
         return Section(rawValue: section)?.title
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard purpose == .settings, section == Section.carPlay.rawValue else { return nil }
-        return "左右舵和方角画面在下次开启 CarPlay 时使用。"
+        guard purpose == .settings else { return nil }
+        switch Section(rawValue: section) {
+        case .carPlay: return "左右舵和方角画面在下次开启 CarPlay 时使用。"
+        case .background: return "定位保活需要「始终」定位权限。请在 iPhone 的设置中打开「仪表投屏 → 位置」，选择「始终」。定位仅在 CarPlay 运行期间使用。"
+        default: return nil
+        }
     }
     /// 首个分组名保留独立行高，标题与正文的留白由外层容器提供。
     override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
@@ -217,9 +224,9 @@ final class InstrumentSettingsViewController: UITableViewController {
             default: break
             }
         } else if section == .background {
-            let row = visibleBackgroundRows[indexPath.row]
-            cell.textLabel?.text = ["允许后台连接", "实时活动＋BLE 保活", "静音音频保活", "静音音频保活常驻"][row]
-            cell.accessoryView = [background, liveActivity, silentAudio, residentSilentAudio][row]
+            let row = backgroundRows[indexPath.row]
+            cell.textLabel?.text = row.title
+            cell.accessoryView = row.control
         } else if section == .buttonMapping {
             let actions = CarPlayButtonAction.allCases
             if indexPath.row < actions.count {
@@ -379,10 +386,10 @@ final class InstrumentSettingsViewController: UITableViewController {
     @objc private func applyImmediateSettings() {
         guard purpose == .settings else { return }
         var config = settingsProvider?() ?? lastLoadedSettings
-        config.keepBackground = background.isOn
         config.liveActivityKeepAlive = liveActivity.isOn
         config.silentAudioKeepAlive = silentAudio.isOn
         config.residentSilentAudioKeepAlive = residentSilentAudio.isOn
+        config.locationKeepAlive = locationKeepAlive.isOn
         config.autoConnectInstrument = autoConnect.isOn
         config.autoStartCarPlay = autoStart.isOn
         config.autoStopCarPlayOnDisconnect = autoStop.isOn

@@ -24,7 +24,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private var playedBefore = false
     private var reportedRunning = false
     var onLog: ((String) -> Void)?
-    /// 只有正在投屏且允许后台连接，才为中断恢复申请有限执行时间。
+    /// 只有正在投屏，才为音频中断恢复申请有限执行时间。
     var shouldBridgeInterruption: (() -> Bool)?
     /// 实际播放状态变化时在主队列通知首页，不以保活开关代替运行状态。
     var onRunningChanged: ((Bool) -> Void)?

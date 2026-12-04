@@ -19,10 +19,10 @@ struct InstrumentSettings: Equatable {
     var ssid: String
     var password: String
     var host: String
-    var keepBackground: Bool
     var liveActivityKeepAlive: Bool = false
     var silentAudioKeepAlive: Bool = true
     var residentSilentAudioKeepAlive: Bool = false
+    var locationKeepAlive: Bool = false
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
     var autoStopCarPlayOnDisconnect: Bool = false
@@ -54,10 +54,10 @@ struct InstrumentSettings: Equatable {
         defaults.removeObject(forKey: "carPlayResolution")
         let ssid = defaults.string(forKey: "wifiSSID") ?? ""
         return InstrumentSettings(ssid: ssid, password: "", host: defaults.string(forKey: "easyConnHost") ?? "",
-            keepBackground: defaults.bool(forKey: "keepLocalConnectionInBackground"),
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
             residentSilentAudioKeepAlive: defaults.bool(forKey: "residentSilentAudioKeepAlive") && (defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true),
+            locationKeepAlive: defaults.bool(forKey: "locationKeepAlive"),
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
             autoStopCarPlayOnDisconnect: defaults.bool(forKey: "autoStopCarPlayOnDisconnect"),
@@ -75,7 +75,7 @@ struct InstrumentSettings: Equatable {
             passwordIsKnown: false)
     }
     static var empty: InstrumentSettings {
-        InstrumentSettings(ssid: "", password: "", host: "", keepBackground: false, passwordIsKnown: false)
+        InstrumentSettings(ssid: "", password: "", host: "", passwordIsKnown: false)
     }
     /// 只读取恢复播放偏好，不重新加载网络或钥匙串配置。
     static func isPlaybackResumeEnabled(in defaults: UserDefaults = .standard) -> Bool {
@@ -130,10 +130,10 @@ struct InstrumentSettings: Equatable {
     func saveImmediatePreferences(in defaults: UserDefaults = .standard) -> InstrumentSettings {
         var value = self
         if !value.silentAudioKeepAlive { value.residentSilentAudioKeepAlive = false }
-        defaults.set(value.keepBackground, forKey: "keepLocalConnectionInBackground")
         defaults.set(value.liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
         defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
         defaults.set(value.residentSilentAudioKeepAlive, forKey: "residentSilentAudioKeepAlive")
+        defaults.set(value.locationKeepAlive, forKey: "locationKeepAlive")
         defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
         defaults.set(value.autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
@@ -200,6 +200,4 @@ struct InstrumentSettings: Equatable {
     func shouldRunSilentAudio(carPlayRunning: Bool) -> Bool {
         silentAudioKeepAlive && (carPlayRunning || residentSilentAudioKeepAlive)
     }
-    /// 选择任一保活方案即表示允许保留后台连接；并不保证系统持续调度。
-    var allowsBackgroundConnection: Bool { keepBackground || liveActivityKeepAlive || silentAudioKeepAlive }
 }
