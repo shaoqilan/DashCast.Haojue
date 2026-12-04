@@ -2,8 +2,8 @@ import Foundation
 import AVFoundation
 import UIKit
 
-/// 可选的独立静音播放器；生命周期由 CarPlay 或常驻设置决定，与真实音频/PiP 共享会话。
-final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
+/// 仪表连接和 CarPlay 共用的静音播放器，与真实音频和画中画共享音频会话。
+final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate, KeepAliveMethod {
     private enum Interruption {
         case none, waitingForEnd, resumeDenied
     }
@@ -25,7 +25,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     private var reportedRunning = false
     var onLog: ((String) -> Void)?
     /// 仪表连接或 CarPlay 进行期间可为音频中断恢复申请有限执行时间。
-    var shouldBridgeInterruption: (() -> Bool)?
+    private var shouldBridgeInterruption = false
     /// 实际播放状态变化时在主队列通知首页，不以保活开关代替运行状态。
     var onRunningChanged: ((Bool) -> Void)?
 
@@ -38,7 +38,19 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         "静音保活=\(requested) 播放=\(player?.isPlaying == true) 中断=\(interruptionState != .none) 等待前台激活=\(backgroundActivationDenied) 恢复次数=\(recoveries)"
     }
 
-    func start() {
+    func update(_ context: KeepAliveContext, event: KeepAliveEvent, reason: String) {
+        shouldBridgeInterruption = context.sessionActive
+        if event == .leavingForeground {
+            if context.sessionActive { resumeIfNeeded(reason: reason) }
+            return
+        }
+        guard context.silentAudioRequested else { stop(); return }
+        start()
+        if event == .enteredForeground { recoverAfterForegrounding() }
+        onLog?("静音生命周期：\(reason)，会话=\(context.sessionActive)；\(diagnosticSummary)")
+    }
+
+    private func start() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !requested else { resumeIfNeeded(reason: "重复启动检查"); return }
         requested = true; interruptionState = .none; backgroundActivationDenied = false; recoveries = 0; playedBefore = false; lastFailure = -Double.infinity
@@ -58,7 +70,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
         resumeIfNeeded(reason: "开启")
     }
 
-    func stop() {
+    private func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
         defer { publishRunningState() }
         let wasRequested = requested
@@ -75,7 +87,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     }
 
     /// 只恢复已开启的静音播放器，不启动 CarPlay、不触发音乐播放。
-    func resumeIfNeeded(reason: String, mixOnly: Bool = false) {
+    private func resumeIfNeeded(reason: String, mixOnly: Bool = false) {
         dispatchPrecondition(condition: .onQueue(.main))
         defer { publishRunningState() }
         guard requested, interruptionState == .none, player?.isPlaying != true else { return }
@@ -115,7 +127,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
     }
 
     /// 回到前台后补一次缺失的中断恢复，尊重系统已明确禁止恢复的状态。
-    func recoverAfterForegrounding() {
+    private func recoverAfterForegrounding() {
         #if os(iOS)
         guard UIApplication.shared.applicationState == .active,
               interruptionState == .waitingForEnd,
@@ -192,7 +204,7 @@ final class SilentAudioKeepAlive: NSObject, AVAudioPlayerDelegate {
             player?.pause()
             PlaybackAudioSession.shared.invalidate()
             onLog?("静音播放被系统中断，暂停自动重试。")
-            if interruptionTask == .invalid, playedBefore, shouldBridgeInterruption?() == true {
+            if interruptionTask == .invalid, playedBefore, shouldBridgeInterruption {
                 interruptionTask = UIApplication.shared.beginBackgroundTask(withName: "DashCastAudioInterruption") { [weak self] in
                     self?.cancelInterruptionRecovery()
                     self?.onLog?("音频中断恢复的有限后台时间已结束。")

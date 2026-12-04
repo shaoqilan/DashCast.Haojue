@@ -49,8 +49,8 @@ final class CarPlayDashboardView: UIView {
         instrument.setContentCompressionResistancePriority(.required, for: .horizontal)
         let connections = UIStackView(arrangedSubviews: [instrument, scan])
         connections.alignment = .center; connections.spacing = 10
-        let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: keepAliveIndicator,
-            trailingView: connections, titleFontSize: 25)
+        let header = DashCastPageHeader(title: "投屏", titleAccessory: keepAliveIndicator,
+            trailingView: connections)
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
 
@@ -458,12 +458,11 @@ final class DashCastPageHeader: UIStackView {
         }.withRenderingMode(.alwaysTemplate)
     }()
 
-    init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil, titleFontSize: CGFloat = 30) {
+    init(title: String, titleAccessory: UIView? = nil, trailingView: UIView? = nil) {
         super.init(frame: .zero)
         axis = .horizontal; alignment = .center; spacing = 10
         let label = UILabel()
-        label.text = title; label.font = .systemFont(ofSize: titleFontSize, weight: .semibold)
-        label.adjustsFontSizeToFitWidth = titleFontSize < 30; label.minimumScaleFactor = 0.65
+        label.text = title; label.font = .systemFont(ofSize: 30, weight: .semibold)
         label.textColor = UIColor(red: 0.11, green: 0.19, blue: 0.24, alpha: 1)
         label.accessibilityTraits.insert(.header)
         label.setContentHuggingPriority(.required, for: .horizontal)

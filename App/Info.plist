@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.1</string>
 	<key>CFBundleVersion</key>
-	<string>92</string>
+	<string>93</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
@@ -93,7 +93,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于读取当前 Wi-Fi 名称和查询仪表天气。查询天气时会将约一公里精度的位置发送至 Open-Meteo，不写入日志。启用定位保活后，App 会请求「始终」定位权限以支持后台投屏。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>开启定位保活后，App 会在 CarPlay 投屏期间使用大致位置，包括快捷指令在后台启动投屏时。定位保活使用的坐标不会保存或上传。</string>
+	<string>开启定位保活后，App 会在连接仪表或运行 CarPlay 时使用大致位置，包括快捷指令在后台启动连接时。定位保活使用的坐标不会保存或上传。</string>
 	<key>TDSWiFiNameDetection</key>
 	<string>$(TDS_WIFI_NAME_DETECTION)</string>
 </dict>

@@ -5,6 +5,7 @@ import Security
 enum InstrumentSettingsSmoke {
     static func run() throws {
         try verifyIndependentSettingWrites()
+        verifyKeepAliveSessionHandoff()
         let defaults = UserDefaults.standard
         let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "locationKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let retiredVideoKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither", "videoExperimentPassthrough"]
@@ -29,9 +30,10 @@ enum InstrumentSettingsSmoke {
         precondition(defaults.object(forKey: "mediaButtonTest") == nil)
         precondition(defaults.object(forKey: "instrumentButtonBindings") == nil)
         print("PASS: obsolete media experiment and button bindings are cleared without restoring input handlers")
-        defaults.removeObject(forKey: "residentSilentAudioKeepAlive")
-        precondition(!InstrumentSettings.preferences().residentSilentAudioKeepAlive)
-        precondition(!InstrumentSettings.empty.residentSilentAudioKeepAlive)
+        defaults.set(true, forKey: "residentSilentAudioKeepAlive")
+        defaults.set(true, forKey: "silentAudioKeepAlive")
+        let idle = KeepAliveContext(settings: InstrumentSettings.preferences(), instrumentActive: false, carPlayRunning: false)
+        precondition(!idle.silentAudioRequested, "A legacy resident preference must not start audio without a session")
         defaults.removeObject(forKey: "locationKeepAlive")
         precondition(!InstrumentSettings.preferences().locationKeepAlive)
         precondition(!InstrumentSettings.empty.locationKeepAlive)
@@ -224,38 +226,6 @@ enum InstrumentSettingsSmoke {
             precondition(restored.locationKeepAlive == enabled)
             precondition(restored.applying(invitation).locationKeepAlive == enabled)
         }
-        for enabled in [false, true] {
-            for resident in [false, true] {
-                var value = InstrumentSettings.empty
-                value.silentAudioKeepAlive = enabled
-                value.residentSilentAudioKeepAlive = resident
-                for running in [false, true] {
-                    for instrumentActive in [false, true] {
-                        precondition(value.shouldRunSilentAudio(carPlayRunning: running, instrumentActive: instrumentActive) ==
-                            (enabled && (running || instrumentActive || resident)))
-                    }
-                }
-                let saved = try value.save()
-                let restored = InstrumentSettings.preferences()
-                precondition(saved.residentSilentAudioKeepAlive == (enabled && resident))
-                precondition(restored.residentSilentAudioKeepAlive == (enabled && resident))
-                let scanned = restored.applying(invitation)
-                precondition(scanned.residentSilentAudioKeepAlive == restored.residentSilentAudioKeepAlive)
-                precondition(scanned.silentAudioKeepAlive == enabled)
-            }
-        }
-        var disabled = InstrumentSettings.preferences()
-        disabled.silentAudioKeepAlive = false
-        _ = try disabled.save()
-        var reenabled = InstrumentSettings.preferences()
-        precondition(!reenabled.residentSilentAudioKeepAlive && !reenabled.shouldRunSilentAudio(carPlayRunning: true, instrumentActive: true))
-        reenabled.silentAudioKeepAlive = true
-        _ = try reenabled.save()
-        precondition(!InstrumentSettings.preferences().residentSilentAudioKeepAlive, "Parent re-enable must not silently restore resident playback")
-        precondition(!reenabled.shouldRunSilentAudio(carPlayRunning: false, instrumentActive: false))
-        precondition(reenabled.shouldRunSilentAudio(carPlayRunning: true, instrumentActive: false))
-        precondition(reenabled.shouldRunSilentAudio(carPlayRunning: false, instrumentActive: true))
-        print("PASS: resident silent audio defaults off, parent dependency, persistence/QR preservation, stop-CarPlay retention and disable/re-enable lifecycle policy")
         let iconsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/CarPlayIcons")
         precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.width == 800)
@@ -312,6 +282,29 @@ enum InstrumentSettingsSmoke {
         print("PASS: keep-alive defaults/persistence/QR preservation, video-only audio capability and connected instrument size history")
     }
 
+    private static func verifyKeepAliveSessionHandoff() {
+        var settings = InstrumentSettings.empty
+        settings.silentAudioKeepAlive = true
+        settings.locationKeepAlive = true
+        let instrument = KeepAliveContext(settings: settings, instrumentActive: true, carPlayRunning: false)
+        let both = KeepAliveContext(settings: settings, instrumentActive: true, carPlayRunning: true)
+        let carPlay = KeepAliveContext(settings: settings, instrumentActive: false, carPlayRunning: true)
+        let idle = KeepAliveContext(settings: settings, instrumentActive: false, carPlayRunning: false)
+        precondition(instrument.needsUpdate(after: idle, event: .stateChanged))
+        precondition(carPlay.needsUpdate(after: idle, event: .stateChanged))
+        precondition(instrument.sessionActive && instrument.silentAudioRequested && instrument.locationEnabled)
+        precondition(!both.needsUpdate(after: instrument, event: .stateChanged))
+        precondition(!instrument.needsUpdate(after: both, event: .stateChanged))
+        precondition(!carPlay.needsUpdate(after: both, event: .stateChanged))
+        precondition(idle.needsUpdate(after: carPlay, event: .stateChanged) && !idle.sessionActive && !idle.silentAudioRequested)
+        precondition(instrument.needsUpdate(after: instrument, event: .enteredForeground))
+        settings.silentAudioKeepAlive = false
+        let locationOnly = KeepAliveContext(settings: settings, instrumentActive: false, carPlayRunning: true)
+        precondition(locationOnly.needsUpdate(after: carPlay, event: .stateChanged))
+        precondition(!locationOnly.silentAudioRequested && locationOnly.locationEnabled)
+        print("PASS: instrument and CarPlay share a deduplicated keep-alive lifecycle")
+    }
+
     /// 即时偏好不写网络表单；逐项修改时，密码写往当前选定的网络。
     private static func verifyIndependentSettingWrites() throws {
         let suite = "DashCastSettingsSmoke." + UUID().uuidString
@@ -331,7 +324,6 @@ enum InstrumentSettingsSmoke {
         value.host = "unsaved input"
         value.carPlayPort = 0
         value.silentAudioKeepAlive = false
-        value.residentSilentAudioKeepAlive = true
         value.rightHandDrive = true
         let updated = value.saveImmediatePreferences(in: defaults)
         precondition(!InstrumentSettings.isPlaybackResumeEnabled(in: defaults))
@@ -343,7 +335,7 @@ enum InstrumentSettingsSmoke {
         _ = stopOnly.saveImmediatePreferences(in: defaults)
         precondition(InstrumentSettings.isPlaybackResumeEnabled(in: defaults))
         precondition(!defaults.bool(forKey: "startButtonListeningWithCarPlay") && defaults.bool(forKey: "stopButtonListeningWithCarPlay"))
-        precondition(defaults.bool(forKey: "rightHandDrive") && !updated.residentSilentAudioKeepAlive)
+        precondition(defaults.bool(forKey: "rightHandDrive") && !updated.silentAudioKeepAlive)
         precondition(defaults.string(forKey: "easyConnHost") == "192.168.1.1" && defaults.integer(forKey: "carPlayPort") == 7000)
 
         var wroteNetwork: String?

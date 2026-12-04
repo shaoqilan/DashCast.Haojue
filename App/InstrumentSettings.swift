@@ -21,7 +21,6 @@ struct InstrumentSettings: Equatable {
     var host: String
     var liveActivityKeepAlive: Bool = false
     var silentAudioKeepAlive: Bool = true
-    var residentSilentAudioKeepAlive: Bool = false
     var locationKeepAlive: Bool = false
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
@@ -56,7 +55,6 @@ struct InstrumentSettings: Equatable {
         return InstrumentSettings(ssid: ssid, password: "", host: defaults.string(forKey: "easyConnHost") ?? "",
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
-            residentSilentAudioKeepAlive: defaults.bool(forKey: "residentSilentAudioKeepAlive") && (defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true),
             locationKeepAlive: defaults.bool(forKey: "locationKeepAlive"),
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
@@ -90,7 +88,6 @@ struct InstrumentSettings: Equatable {
     }
     func validated(requireInstrument: Bool) throws -> InstrumentSettings {
         var value = self
-        if !value.silentAudioKeepAlive { value.residentSilentAudioKeepAlive = false }
         value.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if !value.host.isEmpty { value.host = try EasyConnInvitation.ipv4(value.host) }
         if !ssid.isEmpty {
@@ -100,7 +97,7 @@ struct InstrumentSettings: Equatable {
         }
         // 手动填写与扫码使用相同规则：空 IP 自动发现，显式 IP 直接握手。
         value.discoverInstrument = value.host.isEmpty
-        guard carPlayPort > 0 else { throw ConfigurationError("CarPlay 控制端口必须在 1～65535 之间。") }
+        guard carPlayPort > 0 else { throw ConfigurationError("控制端口必须在 1～65535 之间。") }
         guard Self.weatherCacheOptions.contains(weatherCacheMinutes) else { throw ConfigurationError("天气缓存时间必须是 5、10、30 或 60 分钟。") }
         guard (1...196).contains(wifiChannel) else { throw ConfigurationError("Wi-Fi 信道必须在 1～196 之间。") }
         return value
@@ -128,21 +125,18 @@ struct InstrumentSettings: Equatable {
 
     /// 即时设置独立于待保存的网络输入，不读取、校验或写入 Wi-Fi 凭据。
     func saveImmediatePreferences(in defaults: UserDefaults = .standard) -> InstrumentSettings {
-        var value = self
-        if !value.silentAudioKeepAlive { value.residentSilentAudioKeepAlive = false }
-        defaults.set(value.liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
-        defaults.set(value.silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
-        defaults.set(value.residentSilentAudioKeepAlive, forKey: "residentSilentAudioKeepAlive")
-        defaults.set(value.locationKeepAlive, forKey: "locationKeepAlive")
-        defaults.set(value.autoConnectInstrument, forKey: "autoConnectInstrument")
-        defaults.set(value.autoStartCarPlay, forKey: "autoStartCarPlay")
-        defaults.set(value.autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
-        defaults.set(value.startButtonListeningWithCarPlay, forKey: "startButtonListeningWithCarPlay")
-        defaults.set(value.stopButtonListeningWithCarPlay, forKey: "stopButtonListeningWithCarPlay")
-        defaults.set(value.resumePlaybackAfterButtonListening, forKey: Self.resumePlaybackKey)
-        defaults.set(value.squareCarPlay, forKey: "squareCarPlay")
-        defaults.set(value.rightHandDrive, forKey: "rightHandDrive")
-        return value
+        defaults.set(liveActivityKeepAlive, forKey: "liveActivityBLEKeepAlive")
+        defaults.set(silentAudioKeepAlive, forKey: "silentAudioKeepAlive")
+        defaults.set(locationKeepAlive, forKey: "locationKeepAlive")
+        defaults.set(autoConnectInstrument, forKey: "autoConnectInstrument")
+        defaults.set(autoStartCarPlay, forKey: "autoStartCarPlay")
+        defaults.set(autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
+        defaults.set(startButtonListeningWithCarPlay, forKey: "startButtonListeningWithCarPlay")
+        defaults.set(stopButtonListeningWithCarPlay, forKey: "stopButtonListeningWithCarPlay")
+        defaults.set(resumePlaybackAfterButtonListening, forKey: Self.resumePlaybackKey)
+        defaults.set(squareCarPlay, forKey: "squareCarPlay")
+        defaults.set(rightHandDrive, forKey: "rightHandDrive")
+        return self
     }
 
     /// 只验证和保存弹窗正在编辑的输入。Wi-Fi 密码始终按该网络名称保存到钥匙串。
@@ -181,7 +175,7 @@ struct InstrumentSettings: Equatable {
             defaults.set(Int(number), forKey: "wifiChannel")
         case .carPlayPort:
             guard let number = UInt16(trimmed), number > 0 else {
-                throw ConfigurationError("CarPlay 控制端口必须是 1～65535 的整数。")
+                throw ConfigurationError("控制端口必须是 1～65535 的整数。")
             }
             value.carPlayPort = number
             defaults.set(Int(number), forKey: "carPlayPort")
@@ -195,9 +189,5 @@ struct InstrumentSettings: Equatable {
         value.host = invitation.host; value.passwordIsKnown = true
         value.discoverInstrument = invitation.host.isEmpty; value.instrumentName = invitation.name
         return value
-    }
-    /// 常驻只是延长静音播放器生命周期，不改变系统后台权限。
-    func shouldRunSilentAudio(carPlayRunning: Bool, instrumentActive: Bool) -> Bool {
-        return silentAudioKeepAlive && (carPlayRunning || instrumentActive || residentSilentAudioKeepAlive)
     }
 }

@@ -96,11 +96,13 @@ final class CarPlayShortcutTests: XCTestCase {
     func testButtonMappingAllowsDifferentGesturesAndRejectsDuplicates() throws {
         let single = CarPlayButtonBinding(button: .playPause, doubleClick: false)
         let double = CarPlayButtonBinding(button: .playPause, doubleClick: true)
+        let defaultStop = CarPlayButtonBinding(button: .nextTrack, doubleClick: false)
         var mapping = CarPlayButtonMapping()
 
         XCTAssertEqual(mapping.action(for: single), .select)
+        XCTAssertEqual(mapping.action(for: defaultStop), .stopListening)
         XCTAssertFalse(mapping.assign(single, to: .stopListening))
-        XCTAssertNil(mapping.binding(for: .stopListening))
+        XCTAssertEqual(mapping.binding(for: .stopListening), defaultStop)
         XCTAssertTrue(mapping.assign(double, to: .stopListening))
         XCTAssertEqual(mapping.action(for: double), .stopListening)
         XCTAssertTrue(mapping.assign(nil, to: .select))
@@ -110,6 +112,7 @@ final class CarPlayShortcutTests: XCTestCase {
         let reloaded = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
         XCTAssertEqual(reloaded.action(for: single), .home)
         XCTAssertEqual(reloaded.action(for: double), .stopListening)
+        XCTAssertNil(reloaded.action(for: defaultStop))
         XCTAssertNil(reloaded.binding(for: .select))
         XCTAssertNil(CarPlayButtonAction.stopListening.eventCommands)
     }

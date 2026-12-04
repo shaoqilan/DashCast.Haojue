@@ -13,7 +13,7 @@ final class InstrumentSettingsViewController: UITableViewController {
             case .instrument: return "仪表设置"
             case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
-            case .background: return "后台保活"
+            case .background: return "后台运行"
             case .buttonMapping: return "按键映射"
             case .about: return "关于"
             }
@@ -27,10 +27,9 @@ final class InstrumentSettingsViewController: UITableViewController {
     // 暂时隐藏实时活动＋BLE 行，保留控件、配置和实现。
     private let liveActivity = UISwitch()
     private let silentAudio = UISwitch()
-    private let residentSilentAudio = UISwitch()
     private let locationKeepAlive = UISwitch()
     private var backgroundRows: [(title: String, control: UISwitch)] {
-        return [("静音音频保活", silentAudio), ("静音音频保活常驻", residentSilentAudio), ("定位保活", locationKeepAlive)]
+        return [("锁屏后台运行-音频", silentAudio), ("锁屏后台运行-定位", locationKeepAlive)]
     }
     private let autoConnect = UISwitch()
     private let autoStart = UISwitch()
@@ -41,8 +40,8 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let startButtonListeningWithCarPlay = UISwitch()
     private let stopButtonListeningWithCarPlay = UISwitch()
     private let resumePlaybackAfterButtonListening = UISwitch()
-    private let squareCarPlay = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
+    private let screenCorners = UISegmentedControl(items: ["圆角", "直角"])
     private var routeObserver: AudioSessionNotificationObserver?
     private var resolutionObserver: NSObjectProtocol?
     var onSaved: ((InstrumentSettings) -> Void)?
@@ -84,25 +83,26 @@ final class InstrumentSettingsViewController: UITableViewController {
                 name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
         }
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
-        silentAudio.accessibilityLabel = "静音音频保活"
-        residentSilentAudio.accessibilityLabel = "静音音频保活常驻"
-        locationKeepAlive.accessibilityLabel = "定位保活"
-        autoConnect.accessibilityLabel = "打开 App 自动连接仪表"
-        autoStart.accessibilityLabel = "连接仪表后自动开启 CarPlay"
-        autoStop.accessibilityLabel = "仪表断开后自动停止 CarPlay"
-        squareCarPlay.accessibilityLabel = "CarPlay 方角画面"
+        for row in backgroundRows {
+            row.control.accessibilityLabel = row.title
+        }
+        autoConnect.accessibilityLabel = "启动应用连接仪表"
+        autoStart.accessibilityLabel = "连接仪表开启CarPlay"
+        autoStop.accessibilityLabel = "仪表断开停止CarPlay"
         drivingSide.accessibilityLabel = "CarPlay 驾驶位置"
+        screenCorners.accessibilityLabel = "CarPlay 画面边角"
         audioRoutePicker.prioritizesVideoDevices = false
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
-        for control in [liveActivity, silentAudio, residentSilentAudio, locationKeepAlive, autoConnect, autoStart, autoStop,
-                        squareCarPlay, startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay,
+        for control in [liveActivity, silentAudio, locationKeepAlive, autoConnect, autoStart, autoStop,
+                        startButtonListeningWithCarPlay, stopButtonListeningWithCarPlay,
                         resumePlaybackAfterButtonListening] {
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
         }
         drivingSide.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
+        screenCorners.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
         loadImmediateControls(from: lastLoadedSettings)
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 52
         routeObserver = AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
@@ -132,16 +132,14 @@ final class InstrumentSettingsViewController: UITableViewController {
     }
     private func loadImmediateControls(from value: InstrumentSettings) {
         liveActivity.isOn = value.liveActivityKeepAlive; silentAudio.isOn = value.silentAudioKeepAlive
-        residentSilentAudio.isOn = value.silentAudioKeepAlive && value.residentSilentAudioKeepAlive
-        residentSilentAudio.isEnabled = silentAudio.isOn
         locationKeepAlive.isOn = value.locationKeepAlive
         autoConnect.isOn = value.autoConnectInstrument; autoStart.isOn = value.autoStartCarPlay
         autoStop.isOn = value.autoStopCarPlayOnDisconnect
         startButtonListeningWithCarPlay.isOn = value.startButtonListeningWithCarPlay
         stopButtonListeningWithCarPlay.isOn = value.stopButtonListeningWithCarPlay
         resumePlaybackAfterButtonListening.isOn = value.resumePlaybackAfterButtonListening
-        squareCarPlay.isOn = value.squareCarPlay
         drivingSide.selectedSegmentIndex = value.rightHandDrive ? 1 : 0
+        screenCorners.selectedSegmentIndex = value.squareCarPlay ? 1 : 0
     }
     private func updateResolutionDisplay() {
         // 实机协商尺寸属于只读状态，更新比较基准，避免切换标签时误清空尚未保存的编辑。
@@ -176,8 +174,8 @@ final class InstrumentSettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard purpose == .settings else { return nil }
         switch Section(rawValue: section) {
-        case .carPlay: return "左右舵和方角画面在下次开启 CarPlay 时使用。"
-        case .background: return "定位保活需要「始终」定位权限。请在 iPhone 的设置中打开「仪表投屏 → 位置」，选择「始终」。定位仅在 CarPlay 运行期间使用。"
+        case .carPlay: return "驾驶位置和画面边角在下次开启 CarPlay 时生效。"
+        case .background: return "「锁屏后台运行-定位」需要「始终」定位权限。请在 iPhone 的设置中打开「仪表投屏 → 位置」，选择「始终」。连接仪表或运行 CarPlay 时会使用定位。"
         default: return nil
         }
     }
@@ -205,13 +203,15 @@ final class InstrumentSettingsViewController: UITableViewController {
             cell.selectionStyle = .default
             cell.accessoryType = .disclosureIndicator
         } else if section == .automatic {
-            cell.textLabel?.text = ["打开 App 自动连接仪表", "连接仪表后自动开启 CarPlay", "仪表断开后自动停止 CarPlay"][indexPath.row]
-            cell.textLabel?.numberOfLines = 0; cell.accessoryView = [autoConnect, autoStart, autoStop][indexPath.row]
+            let control = [autoConnect, autoStart, autoStop][indexPath.row]
+            cell.textLabel?.text = control.accessibilityLabel
+            cell.textLabel?.numberOfLines = 0
+            cell.accessoryView = control
         } else if section == .carPlay {
             switch indexPath.row {
             case 0: cell.textLabel?.text = "声音输出"; cell.detailTextLabel?.text = "本机输出（iPhone）"
             case 1:
-                cell.textLabel?.text = "当前实际输出"; cell.detailTextLabel?.text = currentAudioOutput()
+                cell.textLabel?.text = "输出设备"; cell.detailTextLabel?.text = currentAudioOutput()
                 cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
                 cell.accessoryView = audioRoutePicker
                 cell.detailTextLabel?.textColor = .systemBlue
@@ -219,13 +219,14 @@ final class InstrumentSettingsViewController: UITableViewController {
                 cell.detailTextLabel?.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(showAudioOutputPicker)))
                 cell.detailTextLabel?.accessibilityTraits = .button
                 cell.detailTextLabel?.accessibilityLabel = "选择音频输出，当前" + currentAudioOutput()
-            case 2: cell.textLabel?.text = "左右舵"; cell.accessoryView = drivingSide
-            case 3: cell.textLabel?.text = "方角画面"; cell.accessoryView = squareCarPlay
+            case 2: cell.textLabel?.text = "驾驶位置"; cell.accessoryView = drivingSide
+            case 3: cell.textLabel?.text = "画面边角"; cell.accessoryView = screenCorners
             default: break
             }
         } else if section == .background {
             let row = backgroundRows[indexPath.row]
             cell.textLabel?.text = row.title
+            cell.textLabel?.numberOfLines = 0
             cell.accessoryView = row.control
         } else if section == .buttonMapping {
             let actions = CarPlayButtonAction.allCases
@@ -339,7 +340,7 @@ final class InstrumentSettingsViewController: UITableViewController {
            button.isEnabled {
             button.sendActions(for: .touchUpInside)
         } else {
-            RuntimeDiagnostics.shared.record("系统音频路由按钮未就绪，请点击当前实际输出右侧的系统选择按钮。")
+            RuntimeDiagnostics.shared.record("系统音频路由按钮未就绪，请点击「输出设备」右侧的系统选择按钮。")
         }
     }
     private func currentAudioOutput() -> String {
@@ -388,7 +389,6 @@ final class InstrumentSettingsViewController: UITableViewController {
         var config = settingsProvider?() ?? lastLoadedSettings
         config.liveActivityKeepAlive = liveActivity.isOn
         config.silentAudioKeepAlive = silentAudio.isOn
-        config.residentSilentAudioKeepAlive = residentSilentAudio.isOn
         config.locationKeepAlive = locationKeepAlive.isOn
         config.autoConnectInstrument = autoConnect.isOn
         config.autoStartCarPlay = autoStart.isOn
@@ -396,7 +396,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         config.startButtonListeningWithCarPlay = startButtonListeningWithCarPlay.isOn
         config.stopButtonListeningWithCarPlay = stopButtonListeningWithCarPlay.isOn
         config.resumePlaybackAfterButtonListening = resumePlaybackAfterButtonListening.isOn
-        config.squareCarPlay = squareCarPlay.isOn
+        config.squareCarPlay = screenCorners.selectedSegmentIndex == 1
         config.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         let value = config.saveImmediatePreferences()
         lastLoadedSettings = value
@@ -430,7 +430,7 @@ private extension InstrumentSettings.Input {
         case .password: return "Wi-Fi 密码"
         case .host: return "仪表 IP 地址"
         case .channel: return "Wi-Fi 信道"
-        case .carPlayPort: return "CarPlay 控制端口"
+        case .carPlayPort: return "控制端口"
         }
     }
 

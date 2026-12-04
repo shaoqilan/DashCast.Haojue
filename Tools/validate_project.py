@@ -85,7 +85,7 @@ assert {'App/CarPlayButtonListener.swift', 'App/ExperimentViewController.swift',
 assert not {'App/DashCastExperimentViewController.swift', 'App/MediaRemoteCommandProbe.m'}.intersection(app_sources)
 assert {'App/DashCastAutomation.swift', 'App/DashCastAppIntents.swift'} <= app_sources
 assert {'App/InstrumentWeatherService.swift', 'Sources/TDSCarKitCore/InstrumentWeather.swift'} <= app_sources
-assert 'App/LocationKeepAlive.swift' in app_sources
+assert {'App/KeepAliveContext.swift', 'App/KeepAliveCoordinator.swift', 'App/LocationKeepAlive.swift', 'App/SilentAudioKeepAlive.swift'} <= app_sources
 assert {'App/InstrumentVideoTranscoder.swift', 'Sources/TDSCarKitCore/InstrumentVideoProfile.swift'} <= app_sources
 assert 'Activity/CarPlayLiveActivity.swift' not in app_sources
 assert widget_sources == {shared, 'Activity/CarPlayLiveActivity.swift'}

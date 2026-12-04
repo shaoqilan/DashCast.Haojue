@@ -27,7 +27,7 @@ xcrun swiftc -Onone -g -parse-as-library -swift-version 5 \
   "$project_root"/Sources/TDSCarKitCore/*.swift \
   "$project_root"/Sources/TDSCarKitCore/Vendor/BigInt/*.swift \
   "$project_root/App/CarPlayAudio.swift" "$project_root/Tools/AudioDecodeSmoke.swift" \
-  "$project_root/App/InstrumentSettings.swift" "$project_root/App/EasyConnWire.swift" \
+  "$project_root/App/InstrumentSettings.swift" "$project_root/App/KeepAliveContext.swift" "$project_root/App/EasyConnWire.swift" \
   "$project_root/App/AirPlayCredentials.swift" "$project_root/App/ReceiverConfiguration.swift" \
   "$project_root/App/CarPlayInfo.swift" "$project_root/Tools/InstrumentSettingsSmoke.swift" \
   "$work_dir/crypto.o" -o "$work_dir/audio-test"
