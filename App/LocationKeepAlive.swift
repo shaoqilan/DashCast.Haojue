@@ -21,6 +21,8 @@ final class LocationKeepAlive: NSObject, CLLocationManagerDelegate {
     private var state = State.disabled
 
     var diagnosticSummary: String { "定位保活=\(state.rawValue)" }
+    var isRunning: Bool { return state == .receiving }
+    var onRunningChanged: (() -> Void)?
 
     /// 仅在前台申请授权；已获「始终」授权时可随 CarPlay 在后台尝试启动定位。
     func update(enabled: Bool, carPlayRunning: Bool, requestAuthorization: Bool = false) {
@@ -86,8 +88,10 @@ final class LocationKeepAlive: NSObject, CLLocationManagerDelegate {
 
     private func setState(_ value: State) {
         guard state != value else { return }
+        let wasRunning = isRunning
         state = value
         RuntimeDiagnostics.shared.record("[定位保活] \(value.rawValue)")
+        if wasRunning != isRunning { onRunningChanged?() }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

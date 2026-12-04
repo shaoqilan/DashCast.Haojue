@@ -151,9 +151,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         backgroundExperiment.onLog = { RuntimeDiagnostics.shared.record("[后台实验] " + $0) }
         silentKeepAlive.onRunningChanged = { [weak self] running in
-            self?.dashboard.setSilentKeepAliveRunning(running)
+            self?.refreshKeepAliveIndicator()
             if running { DashCastAutomationAccess.buttonListener.audioBecameAvailable() }
         }
+        locationKeepAlive.onRunningChanged = { [weak self] in self?.refreshKeepAliveIndicator() }
         silentKeepAlive.onLog = { message in
             RuntimeDiagnostics.shared.record("[静音保活] " + message)
         }
@@ -263,8 +264,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             listener.cancelPendingCarPlayStart()
         }
     }
+    private func refreshKeepAliveIndicator() {
+        dashboard.setKeepAliveRunning(silentKeepAlive.isRunning || locationKeepAlive.isRunning)
+    }
+
     private func refreshButtons() {
-        dashboard.setSilentKeepAliveRunning(silentKeepAlive.isRunning)
+        refreshKeepAliveIndicator()
         dashboard.setShortcutsEnabled(carPlayEventsReady)
         let carPlayTitle = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
             : carPlayControlConnected ? "等待画面·取消" : "连接中·取消"

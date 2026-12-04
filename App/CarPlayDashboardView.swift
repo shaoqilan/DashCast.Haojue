@@ -16,7 +16,7 @@ final class CarPlayDashboardView: UIView {
     private var instrumentConnected: Bool?
     private let instrumentStatusLabel = UILabel()
     private let instrumentStatusIcon = UIImageView()
-    private let silentKeepAliveWaveform = SilentKeepAliveWaveformView()
+    private let keepAliveIndicator = KeepAliveIndicatorView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -49,7 +49,7 @@ final class CarPlayDashboardView: UIView {
         instrument.setContentCompressionResistancePriority(.required, for: .horizontal)
         let connections = UIStackView(arrangedSubviews: [instrument, scan])
         connections.alignment = .center; connections.spacing = 10
-        let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: silentKeepAliveWaveform,
+        let header = DashCastPageHeader(title: "仪表投屏", titleAccessory: keepAliveIndicator,
             trailingView: connections, titleFontSize: 25)
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
@@ -280,9 +280,9 @@ final class CarPlayDashboardView: UIView {
         }
     }
 
-    /// 只根据静音播放器实际运行状态显示保活波形。
-    func setSilentKeepAliveRunning(_ running: Bool) {
-        silentKeepAliveWaveform.setRunning(running)
+    /// 有保活服务实际运行时，在标题旁显示统一图标。
+    func setKeepAliveRunning(_ running: Bool) {
+        keepAliveIndicator.setRunning(running)
     }
 }
 
@@ -314,22 +314,27 @@ private final class CarPlayDashboardScrollView: UIScrollView {
     }
 }
 
-/// 标题旁的小号蓝色波形；运行时轻微起伏，减少动态效果时静态显示。
-private final class SilentKeepAliveWaveformView: UIView {
-    private let bars = (0..<5).map { _ in UIView() }
+/// 标题旁的蓝色双环，保活运行时外圈向外扩散。
+private final class KeepAliveIndicatorView: UIView {
+    private let innerRing = CAShapeLayer()
+    private let outerRing = CAShapeLayer()
     private var running = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        isHidden = true
-        isAccessibilityElement = true
-        accessibilityLabel = "静音保活正在运行"
+        alpha = 0
+        isAccessibilityElement = false
+        accessibilityLabel = "后台保活正在运行"
         let width = widthAnchor.constraint(equalToConstant: 16)
         width.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([width, heightAnchor.constraint(equalToConstant: 16)])
-        for bar in bars {
-            bar.backgroundColor = .systemBlue; bar.layer.cornerRadius = 1
-            addSubview(bar)
+        innerRing.lineWidth = 1.6
+        outerRing.lineWidth = 1.1
+        outerRing.opacity = 0.55
+        for ring in [outerRing, innerRing] {
+            ring.strokeColor = UIColor.systemBlue.cgColor
+            ring.fillColor = nil
+            layer.addSublayer(ring)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(updateAnimation),
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
@@ -341,16 +346,24 @@ private final class SilentKeepAliveWaveformView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let heights: [CGFloat] = [5, 10, 16, 10, 5]
-        for (index, bar) in bars.enumerated() {
-            bar.bounds = CGRect(x: 0, y: 0, width: 2, height: heights[index])
-            bar.center = CGPoint(x: CGFloat(index) * 3.5 + 1, y: bounds.midY)
-        }
+        let diameter = min(bounds.width, bounds.height)
+        let circle = CGRect(x: (bounds.width - diameter) / 2, y: (bounds.height - diameter) / 2,
+                            width: diameter, height: diameter)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        innerRing.frame = bounds
+        outerRing.frame = bounds
+        innerRing.path = UIBezierPath(ovalIn: circle.insetBy(dx: diameter * 0.23, dy: diameter * 0.23)).cgPath
+        outerRing.path = UIBezierPath(ovalIn: circle.insetBy(dx: diameter * 0.09, dy: diameter * 0.09)).cgPath
+        CATransaction.commit()
     }
 
-    /// 停止或中断时隐藏波形，并释放动画。
+    /// 隐藏图标时保留占位，避免改变标题宽度。
     func setRunning(_ value: Bool) {
-        running = value; isHidden = !value
+        guard running != value else { return }
+        running = value
+        alpha = value ? 1 : 0
+        isAccessibilityElement = value
         updateAnimation()
     }
 
@@ -359,23 +372,29 @@ private final class SilentKeepAliveWaveformView: UIView {
         updateAnimation()
     }
 
-    /// 五条竖线错开起伏；离开窗口或开启减少动态效果时清除动画。
+    /// 离开窗口或开启减少动态效果时清除脉动动画。
     @objc private func updateAnimation() {
-        for (index, bar) in bars.enumerated() {
-            let key = "silentKeepAliveWaveform"
-            guard running, window != nil, !UIAccessibility.isReduceMotionEnabled else {
-                bar.layer.removeAnimation(forKey: key)
-                continue
-            }
-            guard bar.layer.animation(forKey: key) == nil else { continue }
-            let pulse = CABasicAnimation(keyPath: "transform.scale.y")
-            pulse.fromValue = 1; pulse.toValue = 0.45
-            pulse.duration = 0.55 + Double(index % 3) * 0.08
-            pulse.beginTime = bar.layer.convertTime(CACurrentMediaTime(), from: nil) + Double(index) * 0.08
-            pulse.autoreverses = true; pulse.repeatCount = .infinity
-            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            bar.layer.add(pulse, forKey: key)
+        let key = "keepAlivePulse"
+        guard running, window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            outerRing.removeAnimation(forKey: key)
+            return
         }
+        guard outerRing.animation(forKey: key) == nil else { return }
+        let duration: CFTimeInterval = 1.4
+        let expand = CABasicAnimation(keyPath: "transform.scale")
+        expand.fromValue = 0.84
+        expand.toValue = 1.13
+        expand.duration = duration
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.8
+        fade.toValue = 0
+        fade.duration = duration
+        let pulse = CAAnimationGroup()
+        pulse.animations = [expand, fade]
+        pulse.duration = duration
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        outerRing.add(pulse, forKey: key)
     }
 }
 
