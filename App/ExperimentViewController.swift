@@ -187,9 +187,8 @@ final class ExperimentViewController: UIViewController {
         }
         let offset = output.contentOffset
         output.text = events.map { event in
-            let gesture = event.binding.doubleClick ? "双击" : "单击"
-            let summary = event.action.map { "\($0.title) · \(event.result)" } ?? event.result
-            return "\(clock.string(from: event.time))  \(event.binding.button.title) · \(gesture)\n\(summary)"
+            let summary = event.actionTitle.map { "\($0) · \(event.result)" } ?? event.result
+            return "\(clock.string(from: event.time))  \(event.inputTitle)\n\(summary)"
         }.joined(separator: "\n\n")
         output.setContentOffset(offset, animated: false)
     }

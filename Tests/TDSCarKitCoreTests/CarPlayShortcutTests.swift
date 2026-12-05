@@ -92,55 +92,52 @@ final class CarPlayShortcutTests: XCTestCase {
         XCTAssertEqual(sequence, 16)
     }
 
-    /// 同一个按键可绑定不同手势；第二个相同手势不能覆盖已有设置。
-    func testButtonMappingAllowsDifferentGesturesAndRejectsDuplicates() throws {
-        let single = CarPlayButtonBinding(button: .playPause, doubleClick: false)
-        let double = CarPlayButtonBinding(button: .playPause, doubleClick: true)
-        let defaultStop = CarPlayButtonBinding(button: .nextTrack, doubleClick: false)
-        var mapping = CarPlayButtonMapping()
-
-        XCTAssertEqual(mapping.action(for: single), .select)
-        XCTAssertEqual(mapping.action(for: defaultStop), .stopListening)
-        XCTAssertFalse(mapping.assign(single, to: .stopListening))
-        XCTAssertEqual(mapping.binding(for: .stopListening), defaultStop)
-        XCTAssertTrue(mapping.assign(double, to: .stopListening))
-        XCTAssertEqual(mapping.action(for: double), .stopListening)
-        XCTAssertTrue(mapping.assign(nil, to: .select))
-        XCTAssertTrue(mapping.assign(single, to: .home))
-
-        let data = try JSONEncoder().encode(mapping)
-        let reloaded = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
-        XCTAssertEqual(reloaded.action(for: single), .home)
-        XCTAssertEqual(reloaded.action(for: double), .stopListening)
-        XCTAssertNil(reloaded.action(for: defaultStop))
-        XCTAssertNil(reloaded.binding(for: .select))
-        XCTAssertNil(CarPlayButtonAction.stopListening.eventCommands)
-    }
-
     func testButtonMappingUsesMediaConditionForConflictsAndResolution() throws {
-        let standard = CarPlayButtonBinding(button: .volumeUp, doubleClick: true)
-        let restricted = CarPlayButtonBinding(button: .volumeUp, doubleClick: true, requiresMediaListening: true)
+        let standard = CarPlayButtonBinding(button: .volumeUp)
+        let restricted = CarPlayButtonBinding(button: .volumeUp, requiresMediaListening: true)
         var mapping = CarPlayButtonMapping()
-        XCTAssertTrue(mapping.assign(standard, to: .startListening))
-        XCTAssertTrue(mapping.assign(restricted, to: .stopListening))
-        XCTAssertFalse(mapping.assign(standard, to: .home))
-        XCTAssertFalse(mapping.assign(restricted, to: .home))
-        XCTAssertEqual(mapping.resolvedBinding(for: .volumeUp, doubleClick: true, mediaListening: false)?.action, .startListening)
-        XCTAssertEqual(mapping.resolvedBinding(for: .volumeUp, doubleClick: true, mediaListening: true)?.action, .stopListening)
-        XCTAssertEqual(mapping.resolvedBinding(for: .volumeUp, doubleClick: false, mediaListening: true)?.action, .previousItem)
+        XCTAssertTrue(mapping.assign(restricted, to: .home))
+        XCTAssertFalse(mapping.assign(standard, to: .maps))
+        XCTAssertFalse(mapping.assign(restricted, to: .maps))
+        XCTAssertEqual(mapping.resolvedAction(for: .volumeUp, mediaListening: false), .previousItem)
+        XCTAssertEqual(mapping.resolvedAction(for: .volumeUp, mediaListening: true), .home)
+        XCTAssertEqual(mapping.resolvedAction(for: .volumeDown, mediaListening: true), .nextItem)
 
         let data = try JSONEncoder().encode(mapping)
         var reloaded = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
-        XCTAssertEqual(reloaded.binding(for: .stopListening), restricted)
-        XCTAssertTrue(reloaded.assign(nil, to: .startListening))
-        XCTAssertNil(reloaded.resolvedBinding(for: .volumeUp, doubleClick: true, mediaListening: false))
+        XCTAssertEqual(reloaded.binding(for: .home), restricted)
+        XCTAssertTrue(reloaded.assign(nil, to: .previousItem))
+        XCTAssertNil(reloaded.resolvedAction(for: .volumeUp, mediaListening: false))
     }
 
-    func testLegacyButtonMappingIsUnrestricted() throws {
-        let data = Data(#"{"bindings":["stopListening",{"button":4,"doubleClick":false}]}"#.utf8)
+    func testLegacyButtonMappingPreservesSinglesAndDiscardsRemovedBindings() throws {
+        let data = Data(#"{"bindings":["stopListening",{"button":4,"doubleClick":false},"startListening",{"button":2,"doubleClick":false},"maps",{"button":5,"doubleClick":true},"home",{"button":3,"doubleClick":false,"requiresMediaListening":true},"up",{"button":1,"doubleClick":false}]}"#.utf8)
         let mapping = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
-        XCTAssertEqual(mapping.binding(for: .stopListening), CarPlayButtonBinding(button: .nextTrack, doubleClick: false))
-        XCTAssertNil(mapping.binding(for: .startListening))
+        XCTAssertNil(mapping.binding(for: .maps))
+        XCTAssertNil(mapping.resolvedAction(for: .volumeDown, mediaListening: true))
+        XCTAssertNil(mapping.resolvedAction(for: .nextTrack, mediaListening: true))
+        XCTAssertNil(mapping.binding(for: .previousItem))
+        XCTAssertEqual(mapping.binding(for: .home), CarPlayButtonBinding(button: .previousTrack, requiresMediaListening: true))
+        XCTAssertEqual(mapping.binding(for: .up), CarPlayButtonBinding(button: .volumeUp))
+    }
+
+    func testFixedMediaToggleSequenceConsumesOnlyTheCompletePattern() {
+        var sequence = MediaButtonToggleSequence()
+        XCTAssertEqual(sequence.receive(.volumeDown).unmatched, [.volumeDown])
+        XCTAssertFalse(sequence.receive(.volumeUp).shouldToggle)
+        XCTAssertTrue(sequence.isWaiting)
+        XCTAssertEqual(sequence.receive(.volumeUp).unmatched, [.volumeUp])
+        XCTAssertFalse(sequence.receive(.volumeDown).shouldToggle)
+        let completed = sequence.receive(.volumeUp)
+        XCTAssertTrue(completed.shouldToggle)
+        XCTAssertTrue(completed.unmatched.isEmpty)
+        XCTAssertFalse(sequence.isWaiting)
+        XCTAssertFalse(sequence.receive(.volumeUp).shouldToggle)
+        XCTAssertFalse(sequence.receive(.volumeDown).shouldToggle)
+        XCTAssertEqual(sequence.receive(.volumeDown).unmatched, [.volumeUp, .volumeDown, .volumeDown])
+        XCTAssertFalse(sequence.receive(.volumeUp).shouldToggle)
+        XCTAssertEqual(sequence.flush(), [.volumeUp])
+        XCTAssertFalse(sequence.isWaiting)
     }
 
     /// 四个方向使用 X/Y 绝对轴并回中，不发送滚轮增量。
@@ -150,7 +147,7 @@ final class CarPlayShortcutTests: XCTestCase {
             (.left, [0, 129, 0, 0]), (.right, [0, 127, 0, 0])
         ]
         for (action, report) in expected {
-            let commands = try XCTUnwrap(action.eventCommands)
+            let commands = action.eventCommands
             XCTAssertEqual(commands.count, 2)
             XCTAssertEqual(commands.first?["uuid"] as? String, CarPlayShortcut.knobUUID)
             XCTAssertEqual(commands.first?["hidReport"] as? Data, Data(report))

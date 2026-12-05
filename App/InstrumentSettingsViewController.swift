@@ -20,10 +20,10 @@ final class InstrumentSettingsViewController: UITableViewController {
         }
     }
     private enum ButtonMappingRow: Equatable {
-        case action(CarPlayButtonAction), listener, volumeListening, resumePlayback
+        case action(CarPlayButtonAction), mediaToggle, listener, volumeListening, resumePlayback
     }
     private var buttonMappingRows: [ButtonMappingRow] {
-        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action) + [.listener, .volumeListening, .resumePlayback]
+        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action) + [.mediaToggle, .listener, .volumeListening, .resumePlayback]
     }
     private let purpose: Purpose
     private let embedded: Bool
@@ -242,6 +242,10 @@ final class InstrumentSettingsViewController: UITableViewController {
             case .volumeListening:
                 cell.textLabel?.text = volumeListening.accessibilityLabel
                 cell.accessoryView = volumeListening
+            case .mediaToggle:
+                cell.textLabel?.text = "切换媒体按键"
+                cell.detailTextLabel?.text = MediaButtonToggleSequence.title
+                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             case .listener:
                 cell.textLabel?.text = buttonListening.accessibilityLabel
                 cell.detailTextLabel?.text = buttonListeningStatus()
@@ -563,13 +567,12 @@ private final class SettingsInputEditor: UITableViewController {
     }
 }
 
-/// 按键、双击和媒体按键条件保留在草稿中，点勾后保存。
+/// 按键和媒体按键条件保留在草稿中，点勾后保存。
 private final class ButtonMappingPicker: UITableViewController {
     private let action: CarPlayButtonAction
     private let currentBinding: CarPlayButtonBinding?
     private let onSave: (CarPlayButtonBinding?) throws -> Void
     private var selectedButton: CarPlayInputButton?
-    private let doubleClick = UISwitch()
     private let requiresMediaListening = UISwitch()
 
     init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
@@ -589,8 +592,6 @@ private final class ButtonMappingPicker: UITableViewController {
         let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveBinding))
         save.accessibilityLabel = "保存按键映射"
         navigationItem.rightBarButtonItem = save
-        doubleClick.isOn = currentBinding?.doubleClick ?? false
-        doubleClick.accessibilityLabel = "双击"
         requiresMediaListening.isOn = currentBinding?.requiresMediaListening ?? true
         requiresMediaListening.accessibilityLabel = "开启媒体按键时生效"
     }
@@ -598,7 +599,7 @@ private final class ButtonMappingPicker: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? CarPlayInputButton.allCases.count + 1 : 2
+        return section == 0 ? CarPlayInputButton.allCases.count + 1 : 1
     }
 
     private func button(at indexPath: IndexPath) -> CarPlayInputButton? {
@@ -609,9 +610,8 @@ private final class ButtonMappingPicker: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell()
         if indexPath.section == 1 {
-            let control = indexPath.row == 0 ? doubleClick : requiresMediaListening
-            cell.textLabel?.text = control.accessibilityLabel
-            cell.accessoryView = control
+            cell.textLabel?.text = requiresMediaListening.accessibilityLabel
+            cell.accessoryView = requiresMediaListening
             cell.selectionStyle = .none
             return cell
         }
@@ -630,7 +630,7 @@ private final class ButtonMappingPicker: UITableViewController {
 
     @objc private func saveBinding() {
         let item = selectedButton.map {
-            CarPlayButtonBinding(button: $0, doubleClick: doubleClick.isOn, requiresMediaListening: requiresMediaListening.isOn)
+            CarPlayButtonBinding(button: $0, requiresMediaListening: requiresMediaListening.isOn)
         }
         do {
             if item != currentBinding { try onSave(item) }

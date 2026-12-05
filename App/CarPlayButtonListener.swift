@@ -25,11 +25,11 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// 已判定点击方式的输入及处理结果。
+    /// 收到的按键及处理结果。
     struct Event {
         let time: Date
-        let binding: CarPlayButtonBinding
-        let action: CarPlayButtonAction?
+        let inputTitle: String
+        let actionTitle: String?
         let result: String
     }
 
@@ -78,9 +78,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
         return saved
     }()
-    private var pendingClicks: [CarPlayInputButton: DispatchTime] = [:]
-    private let volumeDoubleClickInterval = DispatchTimeInterval.milliseconds(450)
-    private let mediaDoubleClickInterval = DispatchTimeInterval.milliseconds(320)
+    private var mediaToggleSequence = MediaButtonToggleSequence()
+    private var mediaToggleDeadline: DispatchTime?
     var onCarPlayRequest: ((String, [[String: Any]]) -> Bool)?
 
     func binding(for action: CarPlayButtonAction) -> CarPlayButtonBinding? {
@@ -102,7 +101,6 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         let data = try JSONEncoder().encode(updated)
         UserDefaults.standard.set(data, forKey: Self.mappingsKey)
         mapping = updated
-        pendingClicks.removeAll()
     }
 
     /// 把音量控件放到页面之外；切换标签时仍附着在根视图上。
@@ -319,7 +317,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             previousInfo = Self.isListenerNowPlaying(currentInfo) ? nil : currentInfo
             registerCommands()
             guard candidate.play() else { throw AudioUnavailable(code: nil) }
-            pendingClicks.removeAll()
+            cancelMediaToggleSequence()
             updateNowPlaying()
             prepareVolumeRestoration(audioSession)
             publish("媒体键监听已开启 · 静音播放中 · 已设置 Now Playing")
@@ -359,8 +357,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private func stopVolumeListening() {
         guard isVolumeListening else { return }
         generation = UUID()
-        pendingClicks.removeValue(forKey: .volumeUp)
-        pendingClicks.removeValue(forKey: .volumeDown)
+        cancelMediaToggleSequence()
         volumeObservation?.invalidate(); volumeObservation = nil
         stopObservingAudioSessionIfIdle()
         originalVolume = nil
@@ -372,7 +369,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     /// 清理本轮媒体命令，保留独立的音量监听。
     private func stopMediaListening(reason: String) {
         mediaGeneration = UUID()
-        if isMediaListening { pendingClicks.removeAll() }
+        if isMediaListening { cancelMediaToggleSequence() }
         wasOtherAudioPlaying = false
         mediaOutputIDs = []
         for (command, target, enabled) in registrations {
@@ -479,10 +476,9 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         for (command, button) in commands {
             let enabled = command.isEnabled
             let target = command.addTarget { [weak self] _ in
-                let receivedAt = DispatchTime.now()
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.isMediaListening, self.mediaGeneration == round else { return }
-                    self.handleInput(button, at: receivedAt)
+                    self.handleInput(button)
                 }
                 return .success
             }
@@ -491,73 +487,78 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// 只有配置了双击的按键才推迟单击；先处理超过窗口的上一击。
-    private func handleInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
-        let isVolume = button == .volumeUp || button == .volumeDown
-        let doubleClickInterval = isVolume ? volumeDoubleClickInterval : mediaDoubleClickInterval
-        let round = isVolume ? generation : mediaGeneration
-        let mediaListening = isMediaListening
-        defer {
-            if isVolume && mediaListening && generation == round { restoreOriginalVolume() }
+    /// 执行符合当前媒体状态的普通按键映射。
+    private func handleInput(_ button: CarPlayInputButton) {
+        guard let action = mapping.resolvedAction(for: button, mediaListening: isMediaListening) else {
+            recordEvent(button.title, actionTitle: nil, result: "未绑定操作")
+            return
         }
-        guard let double = mapping.resolvedBinding(for: button, doubleClick: true, mediaListening: mediaListening) else {
-            performSingleClick(button, mediaListening: mediaListening)
+        let result = onCarPlayRequest?(action.title, action.eventCommands) == true ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送"
+        recordEvent(button.title, actionTitle: action.title, result: result)
+    }
+
+    /// 优先识别固定音量序列，超时或不匹配时再执行普通映射。
+    private func handleVolumeInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
+        if let deadline = mediaToggleDeadline, receivedAt > deadline {
+            flushMediaToggleSequence()
+        }
+        let step = mediaToggleSequence.receive(button)
+        if step.shouldToggle {
+            mediaToggleDeadline = nil
+            toggleMediaListeningFromVolumeKeys()
             return
         }
 
-        if let first = pendingClicks.removeValue(forKey: button) {
-            if receivedAt <= first + doubleClickInterval {
-                perform(double.action, binding: double.binding)
-                return
-            }
-            performSingleClick(button, mediaListening: mediaListening)
-            guard (isVolume ? generation : mediaGeneration) == round, isMediaListening == mediaListening else { return }
+        step.unmatched.forEach { handleInput($0) }
+        guard mediaToggleSequence.isWaiting else {
+            mediaToggleDeadline = nil
+            restoreOriginalVolume()
+            return
         }
 
-        pendingClicks[button] = receivedAt
-        DispatchQueue.main.asyncAfter(deadline: receivedAt + doubleClickInterval) { [weak self] in
-            guard let self, (isVolume ? self.generation : self.mediaGeneration) == round,
-                  self.pendingClicks[button] == receivedAt, self.isMediaListening == mediaListening else { return }
-            self.pendingClicks.removeValue(forKey: button)
-            self.performSingleClick(button, mediaListening: mediaListening)
+        let deadline = receivedAt + MediaButtonToggleSequence.stepInterval
+        mediaToggleDeadline = deadline
+        let round = generation
+        DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, self.generation == round, self.mediaToggleDeadline == deadline else { return }
+            self.flushMediaToggleSequence()
         }
     }
 
-    private func performSingleClick(_ button: CarPlayInputButton, mediaListening: Bool) {
-        guard let match = mapping.resolvedBinding(for: button, doubleClick: false, mediaListening: mediaListening) else {
-            recordEvent(CarPlayButtonBinding(button: button, doubleClick: false), action: nil, result: "未绑定操作")
-            return
-        }
-        perform(match.action, binding: match.binding)
+    private func flushMediaToggleSequence() {
+        mediaToggleDeadline = nil
+        let inputs = mediaToggleSequence.flush()
+        inputs.forEach { handleInput($0) }
+        if !inputs.isEmpty { restoreOriginalVolume() }
     }
 
-    private func perform(_ action: CarPlayButtonAction, binding: CarPlayButtonBinding) {
-        if let commands = action.eventCommands {
-            let result = onCarPlayRequest?(action.title, commands) == true ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送"
-            recordEvent(binding, action: action, result: result)
-            return
-        }
+    private func cancelMediaToggleSequence() {
+        mediaToggleDeadline = nil
+        _ = mediaToggleSequence.flush()
+    }
+
+    private func toggleMediaListeningFromVolumeKeys() {
+        let input = MediaButtonToggleSequence.title
+        let action = isMediaListening ? "关闭媒体按键" : "开启媒体按键"
         do {
-            switch action {
-            case .startListening:
-                let state = try requestMediaListening(allowNewBackgroundSession: false)
-                recordEvent(binding, action: action, result: state.rawValue)
-            case .stopListening:
+            if isMediaListening {
+                restoreOriginalVolume()
                 try disableMediaListening()
-                recordEvent(binding, action: action, result: "媒体按键已关闭")
-            default: break
+                recordEvent(input, actionTitle: action, result: "媒体按键已关闭")
+            } else {
+                let state = try requestMediaListening(allowNewBackgroundSession: false)
+                recordEvent(input, actionTitle: action, result: state.rawValue)
             }
         } catch {
-            recordEvent(binding, action: action, result: error.localizedDescription)
+            recordEvent(input, actionTitle: action, result: error.localizedDescription)
         }
     }
 
-    private func recordEvent(_ binding: CarPlayButtonBinding, action: CarPlayButtonAction?, result: String) {
-        events.insert(Event(time: Date(), binding: binding, action: action, result: result), at: 0)
+    private func recordEvent(_ inputTitle: String, actionTitle: String?, result: String) {
+        events.insert(Event(time: Date(), inputTitle: inputTitle, actionTitle: actionTitle, result: result), at: 0)
         if events.count > 100 { events.removeLast() }
-        let gesture = binding.doubleClick ? "双击" : "单击"
         let appState = UIApplication.shared.applicationState.rawValue
-        RuntimeDiagnostics.shared.record("[按键监听] 收到 \(binding.button.title) · \(gesture) · app=\(appState) · \(action?.title ?? "无映射") · \(result)")
+        RuntimeDiagnostics.shared.record("[按键监听] 收到 \(inputTitle) · app=\(appState) · \(actionTitle ?? "无映射") · \(result)")
         NotificationCenter.default.post(name: Self.eventsChanged, object: self)
     }
 
@@ -619,7 +620,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                 } else {
                     return
                 }
-                self.handleInput(button, at: receivedAt)
+                self.handleVolumeInput(button, at: receivedAt)
             }
         }
     }
