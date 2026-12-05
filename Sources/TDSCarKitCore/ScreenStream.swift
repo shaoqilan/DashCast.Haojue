@@ -8,6 +8,8 @@ public final class ScreenStream {
     private var buffer = Data()
     private var counter: UInt64 = 0
     private var failed = false
+    /// 已接收但尚未凑成完整协议记录的字节数。
+    var bufferedByteCount: Int { buffer.count }
     public init(secret: SymmetricKey, connectionID: UInt64) {
         key = PairVerify.derive(secret, salt: "DataStream-Salt\(connectionID)", info: "DataStream-Output-Encryption-Key")
     }

@@ -3,7 +3,6 @@ import AVFoundation
 
 /// 本机 CarPlay 与仪表 H.264 投屏控制台，不提供外部接收或 iPad 发送模式。
 final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
-    private static let h264PassthroughKey = "experimentOriginalH264Passthrough"
     /// 每个应用进程只消费一次启动动作，恢复前台或重新展示首页均不重试。
     private static var handledAppLaunch = false
     private let receiver = NativeReceiver()
@@ -75,7 +74,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     override func viewDidLoad() {
         super.viewDidLoad(); attachInlineVideo(); wireControls(); wireSessions()
-        easyConn.setH264PassthroughEnabled(h264PassthroughEnabled)
         updateLocalVideoRendering(reason: "控制台初始化")
         do { settings = try InstrumentSettings.load() }
         catch { settings = InstrumentSettings.preferences(); log(WiFiCredentials.readFailureDescription(error)) }
@@ -162,16 +160,15 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         keepAlive.onAudioBecameAvailable = {
             DashCastAutomationAccess.buttonListener.audioBecameAvailable()
         }
+        DashCastAutomationAccess.buttonListener.onAudioReleasedAfterInterruption = { [weak self] in
+            self?.keepAlive.recoverAudioAfterListenerInterruption()
+        }
         sameDevice.onPlayback = { [weak self] state in
             guard let self else { return }
             self.musicPlayback = state
             self.refreshButtons()
         }
         receiver.onVehicleUIRequested = { [weak self] in self?.leaveFullscreen() }
-        receiver.onVideoDiscontinuity = { [weak self] reason in
-            guard let self, self.running else { return }
-            self.easyConn.videoSourceDiscontinuity(reason)
-        }
         receiver.onVideo = { [weak self] bytes in
             guard let self, self.running else { return }
             do {
@@ -181,13 +178,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
                 self.displayedVideo = true; self.video.isHidden = false; self.dashboard.placeholder.isHidden = true
                 self.pictureInPicture.videoArrived()
                 if needsButtonRefresh { self.refreshButtons() }
-            } catch {
-                self.easyConn.videoSourceDiscontinuity("CarPlay 压缩样本构建失败")
-                self.log("视频显示失败：\(error.localizedDescription)")
-            }
-        }
-        video.onVideoFormatChanged = { [weak self] in
-            self?.easyConn.videoSourceDiscontinuity("CarPlay 参数集或格式变化")
+            } catch { self.log("视频显示失败：\(error.localizedDescription)") }
         }
         video.onLog = { [weak self] in self?.log($0) }
         video.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
@@ -409,7 +400,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         running = true; carPlayControlConnected = false; musicPlayback = nil
         updateVideoFrameSampling()
         displayedVideo = false; lastVideoTime = 0
-        easyConn.resetVideo(prepareSource: true)
+        easyConn.resetVideo()
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(reason: "开始启动 CarPlay")
         pipPlaybackAllowed = true
@@ -805,15 +796,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + keepAlive.diagnosticSummary)
     }
 
-    var h264PassthroughEnabled: Bool {
-        UserDefaults.standard.bool(forKey: Self.h264PassthroughKey)
-    }
-
-    func setH264PassthroughEnabled(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: Self.h264PassthroughKey)
-        easyConn.setH264PassthroughEnabled(enabled)
-    }
-
     /// 实验页打开时订阅实时统计，关闭页面后按诊断日志设置决定是否继续采样。
     func setVideoFrameRateObserver(_ observer: ((VideoFrameDiagnostics.Sample?) -> Void)?) {
         videoFrameRateObserver = observer
@@ -823,7 +805,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     @discardableResult
     private func updateVideoFrameSampling() -> Bool {
         let logging = running && DiagnosticFileLog.shared.isEnabled
-        VideoFrameDiagnostics.shared.setSamplingEnabled(running && (logging || videoFrameRateObserver != nil))
+        VideoFrameDiagnostics.shared.setSamplingEnabled(running && (logging || videoFrameRateObserver != nil),
+                                                         measureIngress: logging)
         if !running { videoFrameRateObserver?(nil) }
         return logging
     }
@@ -832,7 +815,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private func recordVideoFrameDiagnostics() {
         let logging = updateVideoFrameSampling()
         guard let sample = VideoFrameDiagnostics.shared.sample() else { return }
-        if logging { RuntimeDiagnostics.shared.record(sample.logMessage) }
+        if logging {
+            let message = sample.ingress.map { sample.logMessage + " | " + $0.logMessage } ?? sample.logMessage
+            RuntimeDiagnostics.shared.record(message)
+        }
         videoFrameRateObserver?(sample)
     }
     @objc private func audioRouteChanged(_ note: Notification) {

@@ -18,11 +18,15 @@ final class ScreenStreamTests: XCTestCase {
         let head = header(plain.count + 16, opcode: 0)
         let box = try ChaChaPoly.seal(plain, using: key, nonce: .init(data: Data(count: 12)), authenticating: head)
         let wire = header(config.count, opcode: 1) + config + head + box.ciphertext + box.tag
+        XCTAssertTrue(try receiver.append(Data(wire.prefix(13))).isEmpty)
+        XCTAssertEqual(receiver.bufferedByteCount, 13)
         var output: [Data] = []
-        for offset in stride(from: 0, to: wire.count, by: 13) { output += try receiver.append(Data(wire.dropFirst(offset).prefix(13))) }
+        for offset in stride(from: 13, to: wire.count, by: 13) { output += try receiver.append(Data(wire.dropFirst(offset).prefix(13))) }
+        XCTAssertEqual(receiver.bufferedByteCount, 0)
         XCTAssertEqual(output, [Data([0,0,0,1,0x67,1,0,0,0,1,0x68,2]), Data([0,0,0,1,0x65,0x88,0x99])])
         var corrupt = head + box.ciphertext + box.tag; corrupt[128] ^= 1
         XCTAssertThrowsError(try receiver.append(corrupt))
+        XCTAssertEqual(receiver.bufferedByteCount, 0)
         XCTAssertThrowsError(try receiver.append(Data()))
     }
     func testRejectsOversizedFrameAndTruncatedAVC() throws {

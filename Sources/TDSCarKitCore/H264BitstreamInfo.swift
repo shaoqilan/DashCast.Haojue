@@ -77,59 +77,6 @@ public enum H264BitstreamInfo {
         return type % 5
     }
 
-    /// 实验只接收渐进式 POC type 2。切片还须逐帧验证参考标记及 frame_num。
-    static func passthroughFrameNumberBits(_ nal: Data) throws -> Int {
-        var reader = Reader(nal)
-        _ = try reader.bits(24)
-        _ = try reader.unsignedExpGolomb()
-        let bits = try reader.unsignedExpGolomb() + 4
-        guard bits <= 16, try reader.unsignedExpGolomb() == 2 else {
-            throw H264Passthrough.Rejection("SPS 未证实无重排序（仅接受 POC type 2）")
-        }
-        let references = try reader.unsignedExpGolomb()
-        let gapsAllowed = try reader.bits(1)
-        _ = try reader.unsignedExpGolomb()
-        _ = try reader.unsignedExpGolomb()
-        guard references <= 16, gapsAllowed == 0, try reader.bits(1) == 1 else {
-            throw H264Passthrough.Rejection("SPS 声明场编码、帧号间断或不支持的参考帧数")
-        }
-        _ = try reader.bits(1)
-        if try reader.bits(1) == 1 {
-            for _ in 0..<4 { _ = try reader.unsignedExpGolomb() }
-        }
-        _ = try reader.bits(1)
-        return bits
-    }
-
-    /// 验证实验支持的 PPS 布局，排除 FMO 和会携带冗余图片的切片头。
-    static func verifyPassthroughPicture(_ nal: Data) throws {
-        var reader = Reader(nal)
-        _ = try reader.unsignedExpGolomb()
-        _ = try reader.unsignedExpGolomb()
-        guard try reader.bits(2) == 0, try reader.unsignedExpGolomb() == 0 else {
-            throw H264Passthrough.Rejection("PPS 使用 CABAC、场顺序字段或切片组")
-        }
-        _ = try reader.unsignedExpGolomb()
-        _ = try reader.unsignedExpGolomb()
-        guard try reader.bits(3) == 0 else { throw H264Passthrough.Rejection("PPS 使用加权预测") }
-        for _ in 0..<3 { _ = try reader.unsignedExpGolomb() } // 有符号 Exp-Golomb 字段的编码长度相同。
-        _ = try reader.bits(2)
-        guard try reader.bits(1) == 0 else { throw H264Passthrough.Rejection("PPS 允许冗余图片") }
-    }
-
-    static func passthroughSlice(_ nal: Data, frameNumberBits: Int) throws -> (firstMacroblock: Int, type: Int, pps: Int, frame: Int) {
-        var reader = Reader(nal)
-        let firstMacroblock = try reader.unsignedExpGolomb()
-        let rawType = try reader.unsignedExpGolomb()
-        let pps = try reader.unsignedExpGolomb()
-        guard rawType <= 9, pps <= 255 else { throw Failure.invalid }
-        let frame = try reader.bits(frameNumberBits)
-        if nal.first.map({ $0 & 31 }) == 5 {
-            guard try reader.unsignedExpGolomb() <= 65_535 else { throw Failure.invalid }
-        }
-        return (firstMacroblock, rawType % 5, pps, frame)
-    }
-
     /// 诊断只读有限的 NAL 头部，移除防竞争字节后按位读取。
     private struct Reader {
         private var bytes: [UInt8] = []

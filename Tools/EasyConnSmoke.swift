@@ -185,10 +185,6 @@ enum EasyConnSmoke {
         print("PASS: single placeholder H264 keyframe decodes; all configured video sizes preserve their dimensions")
         if CommandLine.arguments.count < 3 { return }
         let commandPath = CommandLine.arguments[2]
-        let directIDR = try makePassthroughSample(Data([0x65, 0xb8, 0x60, 0x9a]))
-        let directP = try makePassthroughSample(Data([0x41, 0xe3, 0x76]))
-        let directGap = try makePassthroughSample(Data([0x41, 0xe7, 0x54]))
-        precondition(sender.healthSummary().contains("模式=转码"), "Passthrough must be off by default")
         try DiagnosticFileLog.shared.fileURL.path.write(toFile: commandPath + ".logpath", atomically: true, encoding: .utf8)
         sender.onLog = { print($0) }
         sender.onOutputPreview = { bytes in
@@ -224,21 +220,6 @@ enum EasyConnSmoke {
                     try? "ready".write(toFile: commandPath + ".idle-ready", atomically: true, encoding: .utf8)
                 }
                 if command == "animate" { produceFrames = true }
-                if command == "direct" || command == "direct-gap" {
-                    produceFrames = false
-                    if command == "direct" {
-                        sender.enqueue(sample, keyframe: true) // 留下一帧转码数据，切换必须清空它。
-                        sender.setH264PassthroughEnabled(true)
-                        sender.enqueue(directIDR, keyframe: true)
-                        sender.enqueue(directP, keyframe: false)
-                    } else {
-                        sender.enqueue(directGap, keyframe: false)
-                        sender.enqueue(sample, keyframe: true)
-                    }
-                    let mode = sender.healthSummary()
-                    if command == "direct-gap" { sender.setH264PassthroughEnabled(false) }
-                    try? mode.write(toFile: commandPath + ".mode-ready", atomically: true, encoding: .utf8)
-                }
                 if command.hasPrefix("music"), let status = Int(command.dropFirst(5)) {
                     sender.sendMusicTest(status: status) { result in print("Music test write: \(result)") }
                 }
@@ -246,42 +227,6 @@ enum EasyConnSmoke {
             if produceFrames { sender.enqueue(sample, keyframe: true) }
         }
         self.timer = timer; timer.resume(); dispatchMain()
-    }
-
-    /// 构造仅用于换封包和传输检查的样本，画面载荷不送入解码器。
-    private static func makePassthroughSample(_ nal: Data) throws -> CMSampleBuffer {
-        let sps: [UInt8] = [0x67, 66, 0xc0, 30, 0xda, 0x03, 0x20, 0xc6, 0x40]
-        let pps: [UInt8] = [0x68, 0xce, 0x3c, 0x80]
-        var format: CMVideoFormatDescription?
-        let formatStatus = sps.withUnsafeBufferPointer { sps in
-            pps.withUnsafeBufferPointer { pps in
-                let pointers = [sps.baseAddress!, pps.baseAddress!]
-                let sizes = [sps.count, pps.count]
-                return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault,
-                    parameterSetCount: 2, parameterSetPointers: pointers, parameterSetSizes: sizes,
-                    nalUnitHeaderLength: 2, formatDescriptionOut: &format)
-            }
-        }
-        guard formatStatus == noErr, let format else { throw EasyConnWire.Failure.invalid("直通测试参数集无效") }
-        let payload = Data([0, UInt8(nal.count)]) + nal
-        var block: CMBlockBuffer?
-        let allocation = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-            blockLength: payload.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-            offsetToData: 0, dataLength: payload.count, flags: 0, blockBufferOut: &block)
-        guard allocation == noErr, let block else { throw EasyConnWire.Failure.invalid("直通测试缓冲区无法分配") }
-        let copied = payload.withUnsafeBytes {
-            CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: payload.count)
-        }
-        guard copied == noErr else { throw EasyConnWire.Failure.invalid("直通测试缓冲区无法写入") }
-        var size = payload.count
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30),
-                                       presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        var sample: CMSampleBuffer?
-        let status = CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
-            formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
-            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
-        guard status == noErr, let sample else { throw EasyConnWire.Failure.invalid("直通测试样本无法构造") }
-        return sample
     }
     /// 验证按键采集边界及超过旧界面条数限制的并发文件写入。
     private static func checkDiagnostics() throws {
