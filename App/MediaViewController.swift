@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 import CoreImage
 
 /// 选择本地媒体并管理仪表投送，标签切换时继续持有当前播放对象。
-final class MediaViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+final class MediaViewController: UIViewController, UITableViewDataSource, UITableViewDelegate,
+                                 PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     private struct Session {
         let id: UUID
         let content: InstrumentMediaContent
@@ -16,6 +17,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
     private var pendingID: UUID?
     private var loadTask: Task<Void, Never>?
     private var pickerKind = InstrumentMediaKind.image
+    private let table = UITableView(frame: .zero, style: .insetGrouped)
     private let statusDot = UIView()
     private let statusLabel = UILabel()
     private let detailLabel = UILabel()
@@ -37,7 +39,6 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         self.connected = connected
         super.init(nibName: nil, bundle: nil)
         title = "媒体"
-        navigationItem.largeTitleDisplayMode = .always
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -48,37 +49,43 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(previewWillResignActive),
                                                name: UIApplication.willResignActiveNotification, object: nil)
-        navigationController?.navigationBar.prefersLargeTitles = true
         view.backgroundColor = .systemGroupedBackground
-        let scroll = UIScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
+        let header = DashCastPageHeader(title: "媒体")
+        header.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(header)
+
+        table.translatesAutoresizingMaskIntoConstraints = false
+        table.contentInsetAdjustmentBehavior = .never
+        table.sectionHeaderTopPadding = 0
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = 52
+        table.dataSource = self
+        table.delegate = self
+        view.addSubview(table)
 
         panel.axis = .vertical
         panel.spacing = 12
-        panel.layer.cornerRadius = 16
-        panel.backgroundColor = .secondarySystemGroupedBackground
         panel.layoutMargins = UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
         panel.isLayoutMarginsRelativeArrangement = true
         panel.addArrangedSubview(makeStatus())
         panel.addArrangedSubview(makeSessionCard())
-        let content = UIStackView(arrangedSubviews: [makeSourceGroup(), panel])
-        content.axis = .vertical
-        content.spacing = 16
-        content.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(content)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
-            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
-            content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
-            content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-            content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
+            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+            table.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DashCastPageHeader.contentSpacing),
+            table.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
         refreshStatus()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -141,54 +148,51 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         videoPreview.isHidden = true
     }
 
-    private func makeSourceGroup() -> UIStackView {
-        let divider = UIView()
-        divider.backgroundColor = .separator
-        divider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-        let group = UIStackView(arrangedSubviews: [
-            makeSourceRow(title: "图片", icon: "photo", kind: .image),
-            divider,
-            makeSourceRow(title: "视频", icon: "play.rectangle", kind: .video)
-        ])
-        group.axis = .vertical
-        group.backgroundColor = .secondarySystemGroupedBackground
-        group.layer.cornerRadius = 14
-        group.clipsToBounds = true
-        return group
+    func numberOfSections(in tableView: UITableView) -> Int {
+        return session == nil ? 1 : 2
     }
 
-    private func makeSourceRow(title: String, icon: String, kind: InstrumentMediaKind) -> UIButton {
-        let button = UIButton(type: .system)
-        let glyph = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20)))
-        glyph.contentMode = .scaleAspectFit
-        glyph.tintColor = .secondaryLabel
-        glyph.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        let label = UILabel()
-        label.text = title
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
-        let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
-        chevron.tintColor = .tertiaryLabel
-        chevron.setContentHuggingPriority(.required, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [glyph, label, chevron])
-        row.alignment = .center
-        row.spacing = 12
-        row.isUserInteractionEnabled = false
-        row.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(row)
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return section == 0 ? 2 : 1
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        return section == 0 ? "媒体文件" : nil
+    }
+
+    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        return section == 0 ? DashCastPageHeader.contentSpacing : UITableView.automaticDimension
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell()
+        if indexPath.section == 0 {
+            let isImage = indexPath.row == 0
+            var content = cell.defaultContentConfiguration()
+            content.text = isImage ? "图片" : "视频"
+            content.image = UIImage(systemName: isImage ? "photo" : "play.rectangle",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 20))
+            content.imageProperties.tintColor = .secondaryLabel
+            cell.contentConfiguration = content
+            cell.accessoryType = .disclosureIndicator
+            cell.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+            return cell
+        }
+        cell.selectionStyle = .none
+        cell.contentView.addSubview(panel)
         NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
-            row.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -16),
-            row.topAnchor.constraint(equalTo: button.topAnchor, constant: 10),
-            row.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -10)
+            panel.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor)
         ])
-        button.accessibilityLabel = title
-        button.addAction(UIAction { [weak self, weak button] _ in
-            guard let button else { return }
-            self?.choose(kind, anchor: button)
-        }, for: .touchUpInside)
-        return button
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.section == 0, let cell = tableView.cellForRow(at: indexPath) else { return }
+        choose(indexPath.row == 0 ? .image : .video, anchor: cell)
     }
 
     private func makeStatus() -> UIStackView {
@@ -271,8 +275,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
     }
 
     private func refreshStatus() {
-        guard let session else { panel.isHidden = true; return }
-        panel.isHidden = false
+        guard let session else { return }
         statusDot.backgroundColor = connected ? .systemBlue : .tertiaryLabel
         statusLabel.text = connected ? (paused ? "已暂停" : "正在投送") : "仪表未连接"
         detailLabel.text = pendingID != nil ? "正在读取媒体…" : nil
@@ -383,6 +386,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
                         self.setProgress(0, duration: content.video?.duration ?? 0)
                         self.updatePreviewSubscription(foreground: UIApplication.shared.applicationState == .active)
                         self.refreshStatus()
+                        self.table.reloadData()
                         self.updatePlayback()
                     case .failure(let error):
                         self.importFailed(error)
@@ -440,6 +444,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         updatePreviewSubscription(foreground: UIApplication.shared.applicationState == .active)
         receiver?.endMedia(ids: ids)
         refreshStatus()
+        table.reloadData()
     }
 
     private func showAlert(_ title: String) {
