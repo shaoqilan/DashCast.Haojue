@@ -475,12 +475,12 @@ final class EasyConnSender {
         heartbeat = timer; timer.resume()
     }
 
-    /// 按键反馈只叠加到正在发送的真实 CarPlay 视频。
-    func showButtonFeedback(_ button: CarPlayInputButton) {
+    /// 按键提示只叠加到真实 CarPlay 视频；传空值时清除提示。
+    func setButtonFeedback(_ button: CarPlayInputButton?) {
         queue.async { [weak self] in
             guard let self, self.connectionState == .connected, self.started,
                   self.capture != nil, !self.usingPlaceholder else { return }
-            self.transcoder.showButtonFeedback(button)
+            self.transcoder.setButtonFeedback(button)
         }
     }
 

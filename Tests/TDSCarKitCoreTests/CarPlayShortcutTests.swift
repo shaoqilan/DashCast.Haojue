@@ -111,17 +111,18 @@ final class CarPlayShortcutTests: XCTestCase {
         XCTAssertNil(reloaded.resolvedAction(for: .volumeUp, mediaListening: false))
     }
 
-    func testDefaultBindingsUseMediaConditionForNavigationAndVolumeDoubleClicksForMediaControl() {
+    func testDefaultBindingsUseMediaConditionForNavigationAndStop() {
         let mapping = CarPlayButtonMapping()
         XCTAssertEqual(mapping.binding(for: .previousItem), CarPlayButtonBinding(button: .volumeUp, requiresMediaListening: true))
         XCTAssertEqual(mapping.binding(for: .nextItem), CarPlayButtonBinding(button: .volumeDown, requiresMediaListening: true))
         XCTAssertEqual(mapping.binding(for: .select), CarPlayButtonBinding(button: .playPause, requiresMediaListening: true))
         XCTAssertEqual(mapping.binding(for: .startListening), CarPlayButtonBinding(button: .volumeUp, doubleClick: true))
-        XCTAssertEqual(mapping.binding(for: .stopListening), CarPlayButtonBinding(button: .volumeDown, doubleClick: true, requiresMediaListening: true))
+        XCTAssertEqual(mapping.binding(for: .stopListening), CarPlayButtonBinding(button: .nextTrack, requiresMediaListening: true))
         XCTAssertNil(mapping.resolvedAction(for: .volumeUp, mediaListening: false))
         XCTAssertEqual(mapping.resolvedAction(for: .volumeUp, doubleClick: true, mediaListening: false), .startListening)
-        XCTAssertNil(mapping.resolvedAction(for: .volumeDown, doubleClick: true, mediaListening: false))
-        XCTAssertEqual(mapping.resolvedAction(for: .volumeDown, doubleClick: true, mediaListening: true), .stopListening)
+        XCTAssertNil(mapping.resolvedAction(for: .nextTrack, mediaListening: false))
+        XCTAssertEqual(mapping.resolvedAction(for: .nextTrack, mediaListening: true), .stopListening)
+        XCTAssertNil(mapping.resolvedAction(for: .volumeDown, doubleClick: true, mediaListening: true))
     }
 
     func testStartMediaBindingOnlyAcceptsUnrestrictedVolumeKeys() throws {

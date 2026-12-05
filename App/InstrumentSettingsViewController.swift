@@ -20,10 +20,11 @@ final class InstrumentSettingsViewController: UITableViewController {
         }
     }
     private enum ButtonMappingRow: Equatable {
-        case action(CarPlayButtonAction), listener, volumeListening, resumePlayback, doubleClickInterval
+        case action(CarPlayButtonAction), listener, volumeListening, resumePlayback, doubleClick, buttonFeedback
     }
     private var buttonMappingRows: [ButtonMappingRow] {
-        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action) + [.listener, .volumeListening, .resumePlayback, .doubleClickInterval]
+        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action)
+            + [.listener, .volumeListening, .resumePlayback, .doubleClick, .buttonFeedback]
     }
     private let purpose: Purpose
     private let embedded: Bool
@@ -45,7 +46,7 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let buttonListening = UISwitch()
     private let volumeListening = UISwitch()
     private let resumePlaybackAfterButtonListening = UISwitch()
-    private let doubleClickInterval = UIStepper()
+    private let buttonFeedback = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private let screenCorners = UISegmentedControl(items: ["圆角", "直角"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -85,11 +86,9 @@ final class InstrumentSettingsViewController: UITableViewController {
         volumeListening.onTintColor = .systemBlue
         volumeListening.addTarget(self, action: #selector(volumeListeningChanged), for: .valueChanged)
         resumePlaybackAfterButtonListening.accessibilityLabel = "恢复播放"
-        doubleClickInterval.accessibilityLabel = "双击间隔"
-        doubleClickInterval.minimumValue = Double(CarPlayButtonClicks.intervalRange.lowerBound)
-        doubleClickInterval.maximumValue = Double(CarPlayButtonClicks.intervalRange.upperBound)
-        doubleClickInterval.stepValue = 100
-        doubleClickInterval.addTarget(self, action: #selector(doubleClickIntervalChanged), for: .valueChanged)
+        buttonFeedback.accessibilityLabel = "按键提示"
+        buttonFeedback.onTintColor = .systemBlue
+        buttonFeedback.addTarget(self, action: #selector(buttonFeedbackChanged), for: .valueChanged)
         if purpose == .settings {
             NotificationCenter.default.addObserver(self, selector: #selector(buttonListenerDidChange(_:)),
                 name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
@@ -132,7 +131,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         if purpose == .settings {
             experiments.isOn = DashCastTabBarController.experimentsEnabled
             refreshButtonListening()
-            refreshDoubleClickInterval()
+            buttonFeedback.isOn = DashCastAutomationAccess.buttonListener.isButtonFeedbackEnabled
         }
         refreshAudioOutput()
         updateResolutionDisplay()
@@ -257,10 +256,16 @@ final class InstrumentSettingsViewController: UITableViewController {
                 cell.textLabel?.text = resumePlaybackAfterButtonListening.accessibilityLabel
                 cell.textLabel?.numberOfLines = 0
                 cell.accessoryView = resumePlaybackAfterButtonListening
-            case .doubleClickInterval:
-                cell.textLabel?.text = doubleClickInterval.accessibilityLabel
-                cell.detailTextLabel?.text = doubleClickIntervalTitle()
-                cell.accessoryView = doubleClickInterval
+            case .doubleClick:
+                let listener = DashCastAutomationAccess.buttonListener
+                let interval = DoubleClickSettingsEditor.intervalTitle(listener.doubleClickIntervalMilliseconds)
+                cell.textLabel?.text = "按键双击"
+                cell.detailTextLabel?.text = listener.keepsSingleClickOnDoubleClick ? "\(interval) · 单击保留" : interval
+                cell.accessoryType = .disclosureIndicator
+                cell.selectionStyle = .default
+            case .buttonFeedback:
+                cell.textLabel?.text = buttonFeedback.accessibilityLabel
+                cell.accessoryView = buttonFeedback
             }
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
@@ -279,15 +284,30 @@ final class InstrumentSettingsViewController: UITableViewController {
             showInputEditor(for: input)
             return
         }
-        guard purpose == .settings else { return }
-        guard indexPath.section == Section.buttonMapping.rawValue,
-              case .action(let action) = buttonMappingRows[indexPath.row] else { return }
+        guard purpose == .settings, indexPath.section == Section.buttonMapping.rawValue else { return }
+        let row = buttonMappingRows[indexPath.row]
         let listener = DashCastAutomationAccess.buttonListener
-        let picker = ButtonMappingPicker(action: action, binding: listener.binding(for: action)) { [weak self] binding in
-            try listener.assign(binding, to: action)
-            self?.tableView.reloadRows(at: [indexPath], with: .none)
+        let editor: UIViewController
+        switch row {
+        case .action(let action):
+            editor = ButtonMappingPicker(action: action, binding: listener.binding(for: action)) { [weak self] binding in
+                try listener.assign(binding, to: action)
+                self?.tableView.reloadRows(at: [indexPath], with: .none)
+            }
+        case .doubleClick:
+            editor = DoubleClickSettingsEditor(
+                milliseconds: listener.doubleClickIntervalMilliseconds,
+                keepsSingleClick: listener.keepsSingleClickOnDoubleClick
+            ) { [weak self] milliseconds, keepsSingleClick in
+                if milliseconds != listener.doubleClickIntervalMilliseconds {
+                    listener.setDoubleClickIntervalMilliseconds(milliseconds)
+                }
+                listener.keepsSingleClickOnDoubleClick = keepsSingleClick
+                self?.tableView.reloadRows(at: [indexPath], with: .none)
+            }
+        default: return
         }
-        let navigation = UINavigationController(rootViewController: picker)
+        let navigation = UINavigationController(rootViewController: editor)
         navigation.modalPresentationStyle = .formSheet
         present(navigation, animated: true)
     }
@@ -339,25 +359,8 @@ final class InstrumentSettingsViewController: UITableViewController {
         DashCastAutomationAccess.buttonListener.setVolumeListening(volumeListening.isOn, savePreference: true)
     }
 
-    @objc private func doubleClickIntervalChanged() {
-        let listener = DashCastAutomationAccess.buttonListener
-        listener.setDoubleClickIntervalMilliseconds(Int(doubleClickInterval.value))
-        refreshDoubleClickInterval()
-    }
-
-    private func doubleClickIntervalTitle() -> String {
-        let milliseconds = DashCastAutomationAccess.buttonListener.doubleClickIntervalMilliseconds
-        return String(format: "%.1f 秒", Double(milliseconds) / 1000)
-    }
-
-    private func refreshDoubleClickInterval() {
-        let listener = DashCastAutomationAccess.buttonListener
-        doubleClickInterval.value = Double(listener.doubleClickIntervalMilliseconds)
-        let title = doubleClickIntervalTitle()
-        doubleClickInterval.accessibilityValue = title
-        guard let row = buttonMappingRows.firstIndex(of: .doubleClickInterval) else { return }
-        let index = IndexPath(row: row, section: Section.buttonMapping.rawValue)
-        tableView.cellForRow(at: index)?.detailTextLabel?.text = title
+    @objc private func buttonFeedbackChanged() {
+        DashCastAutomationAccess.buttonListener.isButtonFeedbackEnabled = buttonFeedback.isOn
     }
 
     @objc private func buttonListenerDidChange(_ notification: Notification) {
@@ -592,6 +595,75 @@ private final class SettingsInputEditor: UITableViewController {
             })
             present(alert, animated: true)
         }
+    }
+}
+
+private final class DoubleClickSettingsEditor: UITableViewController {
+    private let interval = UIStepper()
+    private let keepsSingleClick = UISwitch()
+    private let onSave: (Int, Bool) -> Void
+
+    init(milliseconds: Int, keepsSingleClick: Bool, onSave: @escaping (Int, Bool) -> Void) {
+        self.onSave = onSave
+        super.init(style: .insetGrouped)
+        interval.minimumValue = Double(CarPlayButtonClicks.intervalRange.lowerBound)
+        interval.maximumValue = Double(CarPlayButtonClicks.intervalRange.upperBound)
+        interval.stepValue = 100
+        interval.value = Double(milliseconds)
+        self.keepsSingleClick.isOn = keepsSingleClick
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    static func intervalTitle(_ milliseconds: Int) -> String {
+        return String(format: "%.1f 秒", Double(milliseconds) / 1000)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "按键双击"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveSettings))
+        save.accessibilityLabel = "保存按键双击设置"
+        navigationItem.rightBarButtonItem = save
+
+        interval.accessibilityLabel = "双击间隔"
+        interval.addTarget(self, action: #selector(intervalChanged), for: .valueChanged)
+        keepsSingleClick.accessibilityLabel = "双击时保留单击"
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return 2
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        if indexPath.row == 0 {
+            cell.textLabel?.text = interval.accessibilityLabel
+            cell.detailTextLabel?.text = Self.intervalTitle(Int(interval.value))
+            interval.accessibilityValue = cell.detailTextLabel?.text
+            cell.accessoryView = interval
+        } else {
+            cell.textLabel?.text = keepsSingleClick.accessibilityLabel
+            cell.accessoryView = keepsSingleClick
+        }
+        return cell
+    }
+
+    @objc private func intervalChanged() {
+        let title = Self.intervalTitle(Int(interval.value))
+        interval.accessibilityValue = title
+        tableView.cellForRow(at: IndexPath(row: 0, section: 0))?.detailTextLabel?.text = title
+    }
+
+    @objc private func cancel() {
+        dismiss(animated: true)
+    }
+
+    @objc private func saveSettings() {
+        onSave(Int(interval.value), keepsSingleClick.isOn)
+        dismiss(animated: true)
     }
 }
 

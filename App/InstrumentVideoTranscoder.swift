@@ -63,8 +63,12 @@ final class InstrumentVideoTranscoder {
     }
     func requestKeyframe() { forceIDR = true }
 
-    /// 保留最近的按键图标；连续触发同一按键只延长显示时间。
-    func showButtonFeedback(_ button: CarPlayInputButton) {
+    /// 更新按键图标；传空值时让下一帧恢复为干净画面。
+    func setButtonFeedback(_ button: CarPlayInputButton?) {
+        guard let button else {
+            buttonFeedback = nil
+            return
+        }
         guard latestImage != nil else { return }
         buttonFeedback = (button, CMTimeAdd(clock(), Self.buttonFeedbackDuration))
     }

@@ -139,9 +139,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         return true
     }
 
-    func showInstrumentButtonFeedback(_ button: CarPlayInputButton) {
+    func setInstrumentButtonFeedback(_ button: CarPlayInputButton?) {
         guard running, lastVideoTime > 0 else { return }
-        easyConn.showButtonFeedback(button)
+        easyConn.setButtonFeedback(button)
     }
 
     private func wireSessions() {
@@ -821,7 +821,7 @@ enum DashCastAutomationAccess {
         listener.onButtonFeedback = { button in
             let activeSession = DashCastAutomationAccess.session
             guard activeSession.carPlayState == .running else { return }
-            activeSession.controllerForDisplay().showInstrumentButtonFeedback(button)
+            activeSession.controllerForDisplay().setInstrumentButtonFeedback(button)
         }
         return listener
     }()

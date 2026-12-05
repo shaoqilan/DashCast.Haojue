@@ -97,7 +97,7 @@ struct CarPlayButtonMapping: Codable {
             .select: .init(button: .playPause, requiresMediaListening: true),
             .nextItem: .init(button: .volumeDown, requiresMediaListening: true),
             .startListening: .init(button: .volumeUp, doubleClick: true),
-            .stopListening: .init(button: .volumeDown, doubleClick: true, requiresMediaListening: true)
+            .stopListening: .init(button: .nextTrack, requiresMediaListening: true)
         ]
     }
 

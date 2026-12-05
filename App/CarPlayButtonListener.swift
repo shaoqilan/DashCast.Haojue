@@ -72,6 +72,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private static let mappingsKey = "dashCastButtonMappings"
     private static let volumeListeningKey = "dashCastVolumeButtonListeningEnabled"
     private static let doubleClickIntervalKey = "dashCastDoubleClickIntervalMilliseconds"
+    private static let keepsSingleClickOnDoubleClickKey = "dashCastKeepsSingleClickOnDoubleClick"
+    private static let buttonFeedbackKey = "dashCastButtonFeedbackEnabled"
     private var mapping: CarPlayButtonMapping = {
         guard let data = UserDefaults.standard.data(forKey: CarPlayButtonListener.mappingsKey),
               let saved = try? JSONDecoder().decode(CarPlayButtonMapping.self, from: data) else {
@@ -81,7 +83,25 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }()
     private var clicks = CarPlayButtonClicks()
     var onCarPlayRequest: ((String, [[String: Any]]) -> Bool)?
-    var onButtonFeedback: ((CarPlayInputButton) -> Void)?
+    var onButtonFeedback: ((CarPlayInputButton?) -> Void)?
+
+    var isButtonFeedbackEnabled: Bool {
+        get { return UserDefaults.standard.bool(forKey: Self.buttonFeedbackKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.buttonFeedbackKey)
+            if !newValue { onButtonFeedback?(nil) }
+        }
+    }
+
+    var keepsSingleClickOnDoubleClick: Bool {
+        get { return UserDefaults.standard.object(forKey: Self.keepsSingleClickOnDoubleClickKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: Self.keepsSingleClickOnDoubleClickKey) }
+    }
+
+    private func showButtonFeedback(_ button: CarPlayInputButton) {
+        guard isButtonFeedbackEnabled else { return }
+        onButtonFeedback?(button)
+    }
 
     var doubleClickIntervalMilliseconds: Int {
         let saved = UserDefaults.standard.integer(forKey: Self.doubleClickIntervalKey)
@@ -502,7 +522,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// 第一击立即执行单击映射，同键第二击命中时执行双击映射。
+    /// 第一击立即执行单击；第二击命中双击时可按偏好执行两个动作。
     private func handleInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
         let mediaListening = isMediaListening
         let round = generation
@@ -510,44 +530,59 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         let doubleAction = mapping.resolvedAction(for: button, doubleClick: true, mediaListening: mediaListening)
         let doubleClick = clicks.isDoubleClick(button, at: receivedAt,
             intervalMilliseconds: doubleClickIntervalMilliseconds, hasDoubleAction: doubleAction != nil)
-        let action = doubleClick ? doubleAction : mapping.resolvedAction(for: button, mediaListening: mediaListening)
-        let input = "\(button.title) · \(doubleClick ? "双击" : "单击")"
-        guard let action else {
-            recordEvent(input, actionTitle: nil, result: "未绑定操作")
-            return
+        let singleAction = mapping.resolvedAction(for: button, mediaListening: mediaListening)
+        var shouldRestoreVolume = isVolume && mediaListening
+        func execute(_ action: CarPlayButtonAction, press: String) {
+            let submitted = perform(action, button: button, input: "\(button.title) · \(press)")
+            if submitted && shouldRestoreVolume && generation == round {
+                shouldRestoreVolume = false
+                restoreOriginalVolume()
+            }
         }
+
+        if !doubleClick || keepsSingleClickOnDoubleClick {
+            if let singleAction {
+                execute(singleAction, press: "单击")
+            } else if !doubleClick {
+                recordEvent("\(button.title) · 单击", actionTitle: nil, result: "未绑定操作")
+            }
+        }
+        if doubleClick, let doubleAction { execute(doubleAction, press: "双击") }
+    }
+
+    /// 执行一个映射并返回是否向 CarPlay 成功提交了操作。
+    private func perform(_ action: CarPlayButtonAction, button: CarPlayInputButton, input: String) -> Bool {
         if let commands = action.eventCommands {
             let submitted = onCarPlayRequest?(action.title, commands) == true
-            if submitted {
-                if isVolume && mediaListening && generation == round { restoreOriginalVolume() }
-                onButtonFeedback?(button)
-            }
+            if submitted { showButtonFeedback(button) }
             recordEvent(input, actionTitle: action.title, result: submitted ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送")
-            return
+            return submitted
         }
         do {
             switch action {
             case .startListening:
                 guard !isMediaListening else {
                     recordEvent(input, actionTitle: action.title, result: "媒体按键已开启，跳过重复开启")
-                    return
+                    return false
                 }
                 let state = try requestMediaListening(allowNewBackgroundSession: false)
-                if state == .running { onButtonFeedback?(button) }
+                if state == .running { showButtonFeedback(button) }
                 recordEvent(input, actionTitle: action.title, result: state.rawValue)
             case .stopListening:
                 guard needsMediaStop else {
                     recordEvent(input, actionTitle: action.title, result: "媒体按键已关闭，跳过重复关闭")
-                    return
+                    return false
                 }
+                let wasMediaListening = isMediaListening
                 try disableMediaListening()
-                if mediaListening { onButtonFeedback?(button) }
+                if wasMediaListening { showButtonFeedback(button) }
                 recordEvent(input, actionTitle: action.title, result: "媒体按键已关闭")
             default: break
             }
         } catch {
             recordEvent(input, actionTitle: action.title, result: error.localizedDescription)
         }
+        return false
     }
 
     private func recordEvent(_ inputTitle: String, actionTitle: String?, result: String) {
