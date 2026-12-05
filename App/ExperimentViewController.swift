@@ -21,10 +21,8 @@ final class ExperimentViewController: UIViewController {
     private let clear = UIButton(type: .system)
     private let output = UITextView()
     private var rateLabels: [UILabel] = []
-    private let volumeSwitch = UISwitch()
     private let volumeCountsLabel = UILabel()
     private let volumeOutput = UITextView()
-    private var volumeRun: UUID?
     private var volumeObservation: NSKeyValueObservation?
     private var volumeNotifications: [NSObjectProtocol] = []
     private var volumeCounts: [VolumeSource: Int] = [:]
@@ -91,6 +89,7 @@ final class ExperimentViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        startVolumeListening()
         updateFrameRates(nil)
         receiver?.setVideoFrameRateObserver { [weak self] sample in
             self?.updateFrameRates(sample)
@@ -108,10 +107,7 @@ final class ExperimentViewController: UIViewController {
     }
 
     private func makeVolumePanel() -> UIStackView {
-        volumeSwitch.accessibilityLabel = "音量监听"
-        volumeSwitch.addTarget(self, action: #selector(volumeListeningChanged), for: .valueChanged)
-        let heading = UIStackView(arrangedSubviews: [makeSectionTitle("音量监听"), UIView(), volumeSwitch])
-        heading.alignment = .center
+        let heading = makeSectionTitle("音量回调记录")
         volumeCountsLabel.font = .preferredFont(forTextStyle: .footnote)
         volumeCountsLabel.adjustsFontForContentSizeCategory = true
         volumeCountsLabel.textColor = .secondaryLabel
@@ -124,7 +120,6 @@ final class ExperimentViewController: UIViewController {
         volumeOutput.layer.cornerRadius = 16
         volumeOutput.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
         volumeOutput.accessibilityLabel = "音量监听日志"
-        volumeOutput.text = "开启后可切到其他页面或锁屏，返回这里查看记录。"
         volumeOutput.heightAnchor.constraint(equalToConstant: 112).isActive = true
         let panel = UIStackView(arrangedSubviews: [heading, volumeCountsLabel, volumeOutput])
         panel.axis = .vertical
@@ -132,26 +127,9 @@ final class ExperimentViewController: UIViewController {
         return panel
     }
 
-    @objc private func volumeListeningChanged() {
-        if volumeSwitch.isOn {
-            startVolumeListening()
-        } else {
-            volumeRun = nil
-            volumeObservation?.invalidate()
-            volumeObservation = nil
-            volumeNotifications.forEach { NotificationCenter.default.removeObserver($0) }
-            volumeNotifications.removeAll()
-            DiagnosticFileLog.shared.append("[音量监听] 已停止")
-        }
-    }
-
-    /// 仅注册观察，保留未去重的回调供前台和锁屏对照。
+    /// 首次进入实验页时注册一次，保留未去重回调供前台和锁屏对照。
     private func startVolumeListening() {
-        guard volumeRun == nil else { return }
-        let run = UUID()
-        volumeRun = run
-        volumeCounts.removeAll()
-        updateVolumeCounts()
+        guard volumeObservation == nil else { return }
         let session = AVAudioSession.sharedInstance()
         let initial = String(format: "%.3f", session.outputVolume)
         volumeEvents = ["\(clock.string(from: Date()))  开始监听 · 当前音量 \(initial)"]
@@ -164,7 +142,7 @@ final class ExperimentViewController: UIViewController {
             let old = change.oldValue.map { String(format: "%.3f", $0) } ?? "—"
             let new = change.newValue.map { String(format: "%.3f", $0) } ?? "—"
             DispatchQueue.main.async { [weak self] in
-                self?.recordVolumeEvent(.kvo, detail: "\(old) → \(new)", at: time, run: run)
+                self?.recordVolumeEvent(.kvo, detail: "\(old) → \(new)", at: time)
             }
         }
         volumeNotifications = [VolumeSource.system, .legacy].map { source in
@@ -176,14 +154,13 @@ final class ExperimentViewController: UIViewController {
                 let volume = value.map { String(format: "%.3f", $0.doubleValue) } ?? "无音量值"
                 let detail = reason.map { "\(volume) · \($0)" } ?? volume
                 DispatchQueue.main.async { [weak self] in
-                    self?.recordVolumeEvent(source, detail: detail, at: time, run: run)
+                    self?.recordVolumeEvent(source, detail: detail, at: time)
                 }
             }
         }
     }
 
-    private func recordVolumeEvent(_ source: VolumeSource, detail: String, at time: Date, run: UUID) {
-        guard volumeRun == run else { return }
+    private func recordVolumeEvent(_ source: VolumeSource, detail: String, at time: Date) {
         volumeCounts[source, default: 0] += 1
         updateVolumeCounts()
         let stamp = clock.string(from: time)

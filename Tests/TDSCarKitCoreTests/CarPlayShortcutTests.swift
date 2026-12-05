@@ -117,6 +117,32 @@ final class CarPlayShortcutTests: XCTestCase {
         XCTAssertNil(CarPlayButtonAction.stopListening.eventCommands)
     }
 
+    func testButtonMappingUsesMediaConditionForConflictsAndResolution() throws {
+        let standard = CarPlayButtonBinding(button: .volumeUp, doubleClick: true)
+        let restricted = CarPlayButtonBinding(button: .volumeUp, doubleClick: true, requiresMediaListening: true)
+        var mapping = CarPlayButtonMapping()
+        XCTAssertTrue(mapping.assign(standard, to: .startListening))
+        XCTAssertTrue(mapping.assign(restricted, to: .stopListening))
+        XCTAssertFalse(mapping.assign(standard, to: .home))
+        XCTAssertFalse(mapping.assign(restricted, to: .home))
+        XCTAssertEqual(mapping.resolvedBinding(for: .volumeUp, doubleClick: true, mediaListening: false)?.action, .startListening)
+        XCTAssertEqual(mapping.resolvedBinding(for: .volumeUp, doubleClick: true, mediaListening: true)?.action, .stopListening)
+        XCTAssertEqual(mapping.resolvedBinding(for: .volumeUp, doubleClick: false, mediaListening: true)?.action, .previousItem)
+
+        let data = try JSONEncoder().encode(mapping)
+        var reloaded = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
+        XCTAssertEqual(reloaded.binding(for: .stopListening), restricted)
+        XCTAssertTrue(reloaded.assign(nil, to: .startListening))
+        XCTAssertNil(reloaded.resolvedBinding(for: .volumeUp, doubleClick: true, mediaListening: false))
+    }
+
+    func testLegacyButtonMappingIsUnrestricted() throws {
+        let data = Data(#"{"bindings":["stopListening",{"button":4,"doubleClick":false}]}"#.utf8)
+        let mapping = try JSONDecoder().decode(CarPlayButtonMapping.self, from: data)
+        XCTAssertEqual(mapping.binding(for: .stopListening), CarPlayButtonBinding(button: .nextTrack, doubleClick: false))
+        XCTAssertNil(mapping.binding(for: .startListening))
+    }
+
     /// 四个方向使用 X/Y 绝对轴并回中，不发送滚轮增量。
     func testDirectionalMappingsMoveAxesWithoutTurningWheel() throws {
         let expected: [(CarPlayButtonAction, [UInt8])] = [

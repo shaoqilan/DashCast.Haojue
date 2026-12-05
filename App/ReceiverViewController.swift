@@ -190,7 +190,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             self.easyConn.enqueue(sample, keyframe: keyframe)
             if firstSample {
                 self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
-                self.startButtonListeningIfEnabled()
             }
         }
         video.onTouch = { [weak self] point, down in self?.receiver.touch(x: UInt16(clamping: Int(point.x)), y: UInt16(clamping: Int(point.y)), down: down) }
@@ -242,30 +241,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
     }
 
-    /// 只在 CarPlay 建立后执行联动，监听启动失败不影响投屏。
-    private func startButtonListeningIfEnabled() {
-        guard settings.startButtonListeningWithCarPlay else { return }
-        do {
-            let state = try DashCastAutomationAccess.buttonListener.startFromAutomation(tiedToCarPlay: true)
-            RuntimeDiagnostics.shared.record("CarPlay 开启联动按键监听：\(state.rawValue)")
-        } catch {
-            RuntimeDiagnostics.shared.record("CarPlay 开启联动按键监听失败：\(error.localizedDescription)")
-        }
-    }
-
-    private func stopButtonListeningAfterCarPlay() {
-        let listener = DashCastAutomationAccess.buttonListener
-        if settings.stopButtonListeningWithCarPlay {
-            do {
-                try listener.disable(resumePreviousAudio: false)
-                RuntimeDiagnostics.shared.record("CarPlay 停止联动：按键监听已关闭")
-            } catch {
-                RuntimeDiagnostics.shared.record("CarPlay 停止联动关闭按键监听失败：\(error.localizedDescription)")
-            }
-        } else {
-            listener.cancelPendingCarPlayStart()
-        }
-    }
     private func refreshButtons() {
         dashboard.setShortcutsEnabled(carPlayEventsReady)
         let carPlayTitle = !running ? "开启 CarPlay" : displayedVideo ? "停止 CarPlay"
@@ -423,7 +398,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         updateVideoFrameSampling()
         if wasConnected {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
-            stopButtonListeningAfterCarPlay()
         }
         updateKeepAlive(reason: "CarPlay 停止")
         receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
@@ -515,9 +489,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     }
     private func applySettings(_ value: InstrumentSettings) {
         let previous = settings; settings = value
-        if previous.startButtonListeningWithCarPlay && !value.startButtonListeningWithCarPlay {
-            DashCastAutomationAccess.buttonListener.cancelPendingCarPlayStart()
-        }
         if previous.resumePlaybackAfterButtonListening && !value.resumePlaybackAfterButtonListening {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
         }

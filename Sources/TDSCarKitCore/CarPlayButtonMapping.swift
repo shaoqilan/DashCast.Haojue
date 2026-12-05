@@ -16,7 +16,7 @@ enum CarPlayInputButton: Int, CaseIterable, Codable {
 }
 
 enum CarPlayButtonAction: String, CaseIterable, Codable {
-    case previousItem, select, nextItem, home, maps, up, down, left, right, stopListening
+    case previousItem, select, nextItem, home, maps, up, down, left, right, startListening, stopListening
 
     var eventCommands: [[String: Any]]? {
         switch self {
@@ -29,7 +29,7 @@ enum CarPlayButtonAction: String, CaseIterable, Codable {
         case .down: return CarPlayDirection.down.eventCommands
         case .left: return CarPlayDirection.left.eventCommands
         case .right: return CarPlayDirection.right.eventCommands
-        case .stopListening: return nil
+        case .startListening, .stopListening: return nil
         }
     }
 
@@ -44,18 +44,38 @@ enum CarPlayButtonAction: String, CaseIterable, Codable {
         case .down: return "下"
         case .left: return "左"
         case .right: return "右"
-        case .stopListening: return "关闭按键监听"
+        case .startListening: return "开启媒体按键"
+        case .stopListening: return "关闭媒体按键"
         }
     }
 }
 
-/// 同一个按键的单击和双击是两个独立的绑定。
+/// 绑定由按键、点击方式和媒体按键是否必须开启组成。
 struct CarPlayButtonBinding: Equatable, Codable {
     let button: CarPlayInputButton
     let doubleClick: Bool
+    let requiresMediaListening: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case button, doubleClick, requiresMediaListening
+    }
+
+    init(button: CarPlayInputButton, doubleClick: Bool, requiresMediaListening: Bool = false) {
+        self.button = button
+        self.doubleClick = doubleClick
+        self.requiresMediaListening = requiresMediaListening
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        button = try values.decode(CarPlayInputButton.self, forKey: .button)
+        doubleClick = try values.decode(Bool.self, forKey: .doubleClick)
+        requiresMediaListening = try values.decodeIfPresent(Bool.self, forKey: .requiresMediaListening) ?? false
+    }
 
     var title: String {
-        return doubleClick ? "\(button.title) · 双击" : button.title
+        let gesture = doubleClick ? "\(button.title) · 双击" : button.title
+        return requiresMediaListening ? "\(gesture) · 媒体开启时" : gesture
     }
 }
 
@@ -75,7 +95,19 @@ struct CarPlayButtonMapping: Codable {
         return CarPlayButtonAction.allCases.first { bindings[$0] == binding }
     }
 
-    /// 拒绝重复绑定，保留原配置；同一按钮的另一种点击方式仍可使用。
+    /// 媒体按键已开启时优先使用专用绑定，其他情况使用普通绑定。
+    func resolvedBinding(for button: CarPlayInputButton, doubleClick: Bool, mediaListening: Bool)
+        -> (action: CarPlayButtonAction, binding: CarPlayButtonBinding)? {
+        if mediaListening {
+            let restricted = CarPlayButtonBinding(button: button, doubleClick: doubleClick, requiresMediaListening: true)
+            if let action = action(for: restricted) { return (action, restricted) }
+        }
+        let standard = CarPlayButtonBinding(button: button, doubleClick: doubleClick)
+        guard let action = action(for: standard) else { return nil }
+        return (action, standard)
+    }
+
+    /// 三项都相同时才冲突，保留已经保存的绑定。
     @discardableResult
     mutating func assign(_ binding: CarPlayButtonBinding?, to action: CarPlayButtonAction) -> Bool {
         if let binding, let existing = self.action(for: binding), existing != action { return false }

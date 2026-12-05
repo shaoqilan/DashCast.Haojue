@@ -25,8 +25,6 @@ struct InstrumentSettings: Equatable {
     var autoConnectInstrument: Bool = false
     var autoStartCarPlay: Bool = false
     var autoStopCarPlayOnDisconnect: Bool = false
-    var startButtonListeningWithCarPlay = false
-    var stopButtonListeningWithCarPlay = false
     var resumePlaybackAfterButtonListening = false
     var wifiChannel: UInt8 = 36
     var squareCarPlay: Bool = false
@@ -59,8 +57,6 @@ struct InstrumentSettings: Equatable {
             autoConnectInstrument: defaults.bool(forKey: "autoConnectInstrument"),
             autoStartCarPlay: defaults.bool(forKey: "autoStartCarPlay"),
             autoStopCarPlayOnDisconnect: defaults.bool(forKey: "autoStopCarPlayOnDisconnect"),
-            startButtonListeningWithCarPlay: defaults.bool(forKey: "startButtonListeningWithCarPlay"),
-            stopButtonListeningWithCarPlay: defaults.bool(forKey: "stopButtonListeningWithCarPlay"),
             resumePlaybackAfterButtonListening: isPlaybackResumeEnabled(in: defaults),
             wifiChannel: UInt8(exactly: defaults.integer(forKey: "wifiChannel")).flatMap { (1...196).contains($0) ? $0 : nil } ?? 36,
             squareCarPlay: defaults.bool(forKey: "squareCarPlay"),
@@ -131,8 +127,6 @@ struct InstrumentSettings: Equatable {
         defaults.set(autoConnectInstrument, forKey: "autoConnectInstrument")
         defaults.set(autoStartCarPlay, forKey: "autoStartCarPlay")
         defaults.set(autoStopCarPlayOnDisconnect, forKey: "autoStopCarPlayOnDisconnect")
-        defaults.set(startButtonListeningWithCarPlay, forKey: "startButtonListeningWithCarPlay")
-        defaults.set(stopButtonListeningWithCarPlay, forKey: "stopButtonListeningWithCarPlay")
         defaults.set(resumePlaybackAfterButtonListening, forKey: Self.resumePlaybackKey)
         defaults.set(squareCarPlay, forKey: "squareCarPlay")
         defaults.set(rightHandDrive, forKey: "rightHandDrive")
