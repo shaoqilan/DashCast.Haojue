@@ -71,7 +71,7 @@ final class H264Surface: UIView {
         drain()
         onLog?("已从缓存关键帧恢复本机视频显示。")
     }
-    func enqueue(accessUnit: Data, resumesAfterLoss: Bool = false) throws -> Bool {
+    func enqueue(accessUnit: Data, resumesAfterLoss: Bool = false, displayFrame: Bool = true) throws -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
         let oldFormat = builder.format
         let frame = try builder.makeSample(accessUnit: accessUnit)
@@ -84,7 +84,8 @@ final class H264Surface: UIView {
         guard let (sample, keyframe, byteCount) = frame else { return false }
         guard !resumesAfterLoss || keyframe else { throw ProtocolError.malformed("video recovery requires IDR") }
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
-            attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
+            let key = displayFrame ? kCMSampleAttachmentKey_DisplayImmediately : kCMSampleAttachmentKey_DoNotDisplay
+            attachments.first?[key] = true
         }
         if resumesAfterLoss {
             display.stopRequestingMediaData(); requesting = false

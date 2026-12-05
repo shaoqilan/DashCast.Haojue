@@ -237,9 +237,9 @@ enum EasyConnSmoke {
         let commandPath = CommandLine.arguments[2]
         try DiagnosticFileLog.shared.fileURL.path.write(toFile: commandPath + ".logpath", atomically: true, encoding: .utf8)
         sender.onLog = { print($0) }
-        sender.onOutputPreview = { bytes in
+        sender.onOutputPreview = { preview in
             dispatchPrecondition(condition: .onQueue(.main))
-            if let bytes {
+            if let bytes = preview?.frames.last {
                 try? bytes.write(to: URL(fileURLWithPath: commandPath + ".preview"), options: .atomic)
             } else {
                 try? FileManager.default.removeItem(atPath: commandPath + ".preview")
@@ -279,6 +279,8 @@ enum EasyConnSmoke {
                     try? "ready".write(toFile: commandPath + ".idle-ready", atomically: true, encoding: .utf8)
                 }
                 if command == "animate" { produceFrames = true }
+                if command == "preview-off" { sender.setOutputPreviewEnabled(false) }
+                if command == "preview-on" { sender.setOutputPreviewEnabled(true) }
                 if command == "media" {
                     sender.setCarPlayInputRun(nil)
                     let image = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.2, alpha: 1))
@@ -290,6 +292,11 @@ enum EasyConnSmoke {
                         _ = sender.snapshot()
                         try? "ready".write(toFile: commandPath + ".media-ready", atomically: true, encoding: .utf8)
                     }
+                }
+                if command == "media-next" {
+                    let image = CIImage(color: CIColor(red: 0.1, green: 0.9, blue: 0.2, alpha: 1))
+                        .cropped(to: CGRect(x: 0, y: 0, width: 96, height: 64))
+                    precondition(sender.offerMediaFrame(id: mediaID, frame: image))
                 }
                 if command == "media-stop" {
                     submitFrame()

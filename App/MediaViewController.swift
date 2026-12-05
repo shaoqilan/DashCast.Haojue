@@ -22,8 +22,11 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
     private let panel = UIStackView()
     private let card = UIStackView()
     private let thumbnail = UIImageView()
+    private let videoPreview = H264Surface()
+    private var pageVisible = false
+    private var previewSessionID: UUID?
     private let filename = UILabel()
-    private let progress = UIProgressView()
+    private let progress = MediaProgressBar()
     private let timeLabel = UILabel()
     private let pauseButton = UIButton(type: .system)
     private let playbackControls = UIStackView()
@@ -41,6 +44,10 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(previewBecameActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(previewWillResignActive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
         navigationController?.navigationBar.prefersLargeTitles = true
         view.backgroundColor = .systemGroupedBackground
         let scroll = UIScrollView()
@@ -50,6 +57,8 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         panel.axis = .vertical
         panel.spacing = 12
         panel.layer.cornerRadius = 16
+        panel.backgroundColor = .secondarySystemGroupedBackground
+        panel.layoutMargins = UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
         panel.isLayoutMarginsRelativeArrangement = true
         panel.addArrangedSubview(makeStatus())
         panel.addArrangedSubview(makeSessionCard())
@@ -72,11 +81,64 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         refreshStatus()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        pageVisible = true
+        updatePreviewSubscription(foreground: UIApplication.shared.applicationState == .active)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pageVisible = false
+        updatePreviewSubscription(foreground: false)
+    }
+
+    @objc private func previewBecameActive() {
+        updatePreviewSubscription(foreground: true)
+    }
+
+    @objc private func previewWillResignActive() {
+        updatePreviewSubscription(foreground: false)
+    }
+
     func setInstrumentConnected(_ connected: Bool) {
         guard self.connected != connected else { return }
         self.connected = connected
         updatePlayback()
+        updatePreviewSubscription(foreground: UIApplication.shared.applicationState == .active)
         if isViewLoaded { refreshStatus() }
+    }
+
+    /// 只显示当前视频对应的已发送画面；仍未收到画面时保留封面。
+    func receiveOutputPreview(mediaID: UUID?, frames: [Data]?) {
+        guard let previewSessionID else { return }
+        guard let frames else { resetVideoPreview(); return }
+        guard mediaID == previewSessionID else { return }
+        do {
+            for (offset, frame) in frames.enumerated() {
+                let display = offset == frames.count - 1
+                if try videoPreview.enqueue(accessUnit: frame, displayFrame: display), display {
+                    videoPreview.isHidden = false
+                }
+            }
+        } catch {
+            resetVideoPreview()
+        }
+    }
+
+    private func updatePreviewSubscription(foreground: Bool) {
+        let id = pageVisible && foreground && connected && session?.content.video != nil ? session?.id : nil
+        guard previewSessionID != id else { return }
+        previewSessionID = id
+        resetVideoPreview()
+        if id == nil { videoPreview.suspendRendering() }
+        else { videoPreview.resumeRendering() }
+        receiver?.setInstrumentPreviewEnabled(id != nil)
+    }
+
+    private func resetVideoPreview() {
+        videoPreview.reset()
+        videoPreview.isHidden = true
     }
 
     private func makeSourceGroup() -> UIStackView {
@@ -153,16 +215,33 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
     private func makeSessionCard() -> UIStackView {
         card.axis = .vertical
         card.spacing = 12
+        let previewFrame = UIView()
+        previewFrame.layer.cornerRadius = 10
+        previewFrame.clipsToBounds = true
         thumbnail.contentMode = .scaleAspectFit
         thumbnail.backgroundColor = .black
-        thumbnail.layer.cornerRadius = 10
-        thumbnail.clipsToBounds = true
-        let aspect = thumbnail.heightAnchor.constraint(equalTo: thumbnail.widthAnchor, multiplier: 0.48)
+        videoPreview.isHidden = true
+        videoPreview.isUserInteractionEnabled = false
+        let previews: [UIView] = [thumbnail, videoPreview]
+        for content in previews {
+            content.translatesAutoresizingMaskIntoConstraints = false
+            previewFrame.addSubview(content)
+            NSLayoutConstraint.activate([
+                content.leadingAnchor.constraint(equalTo: previewFrame.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo: previewFrame.trailingAnchor),
+                content.topAnchor.constraint(equalTo: previewFrame.topAnchor),
+                content.bottomAnchor.constraint(equalTo: previewFrame.bottomAnchor)
+            ])
+        }
+        let aspect = previewFrame.heightAnchor.constraint(equalTo: previewFrame.widthAnchor, multiplier: 0.48)
         aspect.priority = UILayoutPriority(999)
         aspect.isActive = true
         filename.font = .preferredFont(forTextStyle: .subheadline)
         filename.adjustsFontForContentSizeCategory = true
         filename.lineBreakMode = .byTruncatingMiddle
+        let progressHeight = progress.heightAnchor.constraint(equalToConstant: 8)
+        progressHeight.priority = UILayoutPriority(999)
+        progressHeight.isActive = true
         pauseButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.paused.toggle()
@@ -187,21 +266,18 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         let stopRow = UIStackView(arrangedSubviews: [stop])
         stopRow.axis = .vertical
         stopRow.alignment = .center
-        [thumbnail, filename, progress, playbackControls, stopRow].forEach { card.addArrangedSubview($0) }
+        [previewFrame, filename, progress, playbackControls, stopRow].forEach { card.addArrangedSubview($0) }
         return card
     }
 
     private func refreshStatus() {
-        let showingMedia = session != nil
+        guard let session else { panel.isHidden = true; return }
+        panel.isHidden = false
         statusDot.backgroundColor = connected ? .systemBlue : .tertiaryLabel
-        statusLabel.text = connected ? (showingMedia ? (paused ? "已暂停" : "正在投送") : "仪表已连接") : "仪表未连接"
-        detailLabel.text = pendingID != nil ? "正在读取媒体…" : connected && !showingMedia ? "未投送媒体" : nil
+        statusLabel.text = connected ? (paused ? "已暂停" : "正在投送") : "仪表未连接"
+        detailLabel.text = pendingID != nil ? "正在读取媒体…" : nil
         detailLabel.isHidden = detailLabel.text == nil
-        card.isHidden = !showingMedia
-        panel.backgroundColor = showingMedia ? .secondarySystemGroupedBackground : .clear
-        panel.layoutMargins = showingMedia ? UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-            : UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-        let hasVideo = session?.content.video != nil
+        let hasVideo = session.content.video != nil
         progress.isHidden = !hasVideo
         playbackControls.isHidden = !hasVideo
         pauseButton.isEnabled = connected
@@ -305,6 +381,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
                         self.thumbnail.image = UIImage(cgImage: content.thumbnail)
                         self.filename.text = content.name
                         self.setProgress(0, duration: content.video?.duration ?? 0)
+                        self.updatePreviewSubscription(foreground: UIApplication.shared.applicationState == .active)
                         self.refreshStatus()
                         self.updatePlayback()
                     case .failure(let error):
@@ -338,7 +415,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
     }
 
     private func setProgress(_ seconds: TimeInterval, duration: TimeInterval) {
-        progress.progress = duration > 0 ? Float(min(1, seconds / duration)) : 0
+        progress.setFraction(duration > 0 ? CGFloat(seconds / duration) : 0)
         timeLabel.text = "\(Self.timeText(seconds)) / \(Self.timeText(duration))"
     }
 
@@ -360,6 +437,7 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         }
         session = nil
         thumbnail.image = nil
+        updatePreviewSubscription(foreground: UIApplication.shared.applicationState == .active)
         receiver?.endMedia(ids: ids)
         refreshStatus()
     }
@@ -369,5 +447,34 @@ final class MediaViewController: UIViewController, PHPickerViewControllerDelegat
         let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true)
+    }
+}
+
+/// 用圆头轨道显示播放进度，短进度也按实际宽度计算圆角。
+private final class MediaProgressBar: UIView {
+    private let fill = UIView()
+    private var fraction: CGFloat = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .tertiarySystemFill
+        clipsToBounds = true
+        fill.backgroundColor = .systemBlue
+        addSubview(fill)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setFraction(_ value: CGFloat) {
+        fraction = min(1, max(0, value))
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width * fraction
+        layer.cornerRadius = bounds.height / 2
+        fill.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        fill.layer.cornerRadius = min(width, bounds.height) / 2
     }
 }

@@ -212,6 +212,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         pictureInPicture.attach(to: video.sampleBufferLayer)
         easyConn.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
+        easyConn.onOutputPreview = { [weak self] preview in
+            self?.mediaPage?.receiveOutputPreview(mediaID: preview?.mediaID, frames: preview?.frames)
+        }
 
         easyConn.onConnectedResolution = { [weak self] size in
             guard let self else { return }
@@ -490,6 +493,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             if case .failure(let error) = result { self.log("媒体结束后的占位帧准备失败：\(error.localizedDescription)") }
             self.easyConn.endMedia(ids: ids, placeholder: try? result.get())
         }
+    }
+
+    func setInstrumentPreviewEnabled(_ enabled: Bool) {
+        easyConn.setOutputPreviewEnabled(enabled)
     }
 
     /// 缓存单张压缩关键帧；绘图在主线程完成，H.264 编码不阻塞界面。

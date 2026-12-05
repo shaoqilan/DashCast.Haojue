@@ -216,8 +216,38 @@ try:
             media = exact(data, struct.unpack('<I', exact(data, 4))[0])
             types = [nal[0] & 31 for nal in media.split(b'\x00\x00\x00\x01') if nal]
             assert {5, 7, 8}.issubset(types) and media != idle
+            deadline = time.monotonic() + 5
+            while not preview_path.exists() or preview_path.read_bytes() != media:
+                assert time.monotonic() < deadline, 'Preview did not receive the transmitted media frame'
+                time.sleep(.02)
+            (root / 'command').write_text('preview-off')
+            deadline = time.monotonic() + 5
+            while preview_path.exists():
+                assert time.monotonic() < deadline, 'Preview did not clear when switched off'
+                time.sleep(.02)
+            (root / 'command').write_text('preview-on')
+            deadline = time.monotonic() + 5
+            while not preview_path.exists():
+                assert time.monotonic() < deadline, 'Preview could not replay the last sent frame without another pull'
+                time.sleep(.02)
+            assert preview_path.read_bytes() == media
             data.sendall(struct.pack('<HHI', 114, 0, 0))
-            assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Starting CarPlay interrupted the held media image'
+            assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Starting CarPlay or reopening preview disturbed the held media image'
+            print('PASS: preview replays the actual held media frame without pulling or encoding another instrument frame')
+            (root / 'command').write_text('media-next')
+            deadline = time.monotonic() + 5
+            while True:
+                assert time.monotonic() < deadline, 'Next media frame did not reach the instrument'
+                data.sendall(struct.pack('<HHI', 114, 0, 0))
+                next_media = exact(data, struct.unpack('<I', exact(data, 4))[0])
+                if next_media:
+                    break
+                time.sleep(.03)
+            deadline = time.monotonic() + 5
+            while preview_path.read_bytes() != next_media:
+                assert time.monotonic() < deadline, 'Preview did not follow the next transmitted media frame'
+                time.sleep(.02)
+            assert next_media != media
             (root / 'command').write_text('media-stop')
             deadline = time.monotonic() + 8
             while True:
