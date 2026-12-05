@@ -173,11 +173,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             self.refreshButtons()
         }
         receiver.onVehicleUIRequested = { [weak self] in self?.leaveFullscreen() }
-        receiver.onVideo = { [weak self] bytes in
+        receiver.onVideo = { [weak self] bytes, resumesAfterLoss in
             guard let self, self.running else { return }
             do {
                 self.updateLocalVideoRendering(reason: "收到视频")
-                guard try self.video.enqueue(accessUnit: bytes) else { return }
+                guard try self.video.enqueue(accessUnit: bytes, resumesAfterLoss: resumesAfterLoss) else { return }
                 let needsButtonRefresh = !self.displayedVideo
                 self.displayedVideo = true; self.video.isHidden = false; self.dashboard.placeholder.isHidden = true
                 self.pictureInPicture.videoArrived()
@@ -186,12 +186,11 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         }
         video.onLog = { [weak self] in self?.log($0) }
         video.onNeedsKeyframe = { [weak self] in self?.receiver.requestKeyframe() }
-        video.onSampleBuffer = { [weak self] sample, keyframe in
+        video.onSampleBuffer = { [weak self] in
             guard let self, self.running else { return }
             let firstSample = self.lastVideoTime == 0
             self.lastVideoTime = ProcessInfo.processInfo.systemUptime; self.videoCount &+= 1
             VideoFrameDiagnostics.shared.record(\.processed)
-            self.easyConn.enqueue(sample, keyframe: keyframe)
             if firstSample {
                 self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
             }
@@ -379,7 +378,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         running = true; carPlayControlConnected = false; musicPlayback = nil
         updateVideoFrameSampling()
         displayedVideo = false; lastVideoTime = 0
-        easyConn.resetVideo()
+        let videoRun = UUID()
+        easyConn.setCarPlayInputRun(videoRun)
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(reason: "开始启动 CarPlay")
         pipPlaybackAllowed = true
@@ -390,7 +390,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self, self.running else { return }
             var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
         }
-        receiver.start(configuration: config, identity: identity)
+        receiver.start(configuration: config, identity: identity) { [weak sender = easyConn] data, resumed, stream in
+            return sender?.enqueueCarPlay(data, resumesAfterLoss: resumed, run: videoRun, stream: stream) ?? false
+        }
     }
     private func stopCarPlay(reason: String) {
         let wasConnected = running && lastVideoTime > 0
@@ -404,7 +406,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
         }
         updateKeepAlive(reason: "CarPlay 停止")
-        receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.resetVideo()
+        receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.setCarPlayInputRun(nil)
         displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isEnabled = false
         leaveFullscreen(); UIApplication.shared.isIdleTimerDisabled = false
         showPlaceholderOnInstrument()

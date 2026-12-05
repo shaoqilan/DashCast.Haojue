@@ -105,6 +105,7 @@ enum EasyConnSmoke {
         precondition(frame.signal.wait(timeout: .now() + 10) == .success)
         let sample = frame.sample!
         let annex = try EasyConnSender.annexB(sample, keyframe: true)
+        checkDirectCarPlayInput(annex)
         precondition(annex.starts(with: [0,0,0,1]))
         precondition(annex[4] & 31 == 7)
         precondition(annex.suffix(6) == Data([0, 0, 0, 1, 0x09, 0xf0]), "streaming decoder must see an AU boundary before another picture arrives")
@@ -239,8 +240,14 @@ enum EasyConnSmoke {
             try? size.rawValue.write(toFile: commandPath + ".size", atomically: true, encoding: .utf8)
         }
         var produceFrames = false
+        let sourceRun = UUID()
+        let sourceStream = UUID()
+        sender.setCarPlayInputRun(sourceRun)
+        func submitFrame() {
+            _ = sender.enqueueCarPlay(annex, resumesAfterLoss: false, run: sourceRun, stream: sourceStream)
+        }
         // 先产生一张真实压缩帧，再保持静止；协商请求本身不产生新帧。
-        sender.onNeedsKeyframe = { if produceFrames { sender.enqueue(sample, keyframe: true) } }
+        sender.onNeedsKeyframe = { if produceFrames { submitFrame() } }
         sender.setOutputPreviewEnabled(true)
         sender.enqueuePlaceholder(placeholder)
         sender.start(host: CommandLine.arguments[1])
@@ -264,10 +271,29 @@ enum EasyConnSmoke {
                     sender.sendMusicTest(status: status) { result in print("Music test write: \(result)") }
                 }
             }
-            if produceFrames { sender.enqueue(sample, keyframe: true) }
+            if produceFrames { submitFrame() }
         }
         self.timer = timer; timer.resume(); dispatchMain()
     }
+    private static func checkDirectCarPlayInput(_ annex: Data) {
+        let probe = EasyConnSender()
+        let run = UUID()
+        let stream = UUID()
+        let finished = DispatchSemaphore(value: 0)
+        probe.setCarPlayInputRun(run)
+        DispatchQueue.global().async {
+            precondition(probe.enqueueCarPlay(annex, resumesAfterLoss: false, run: run, stream: stream))
+            precondition(probe.healthSummary().contains("编码输出=1帧"))
+            probe.setCarPlayInputRun(nil)
+            precondition(probe.enqueueCarPlay(annex, resumesAfterLoss: false, run: run, stream: stream))
+            precondition(probe.healthSummary().contains("编码输出=1帧"), "Stopped CarPlay input must ignore queued frames")
+            finished.signal()
+        }
+        // 主线程不处理任何回调，后台仍应能完成样本构造和编码。
+        precondition(finished.wait(timeout: .now() + 10) == .success)
+        print("PASS: instrument transcodes CarPlay input without main queue and ignores stopped input")
+    }
+
     /// 验证按键采集边界及超过旧界面条数限制的并发文件写入。
     private static func checkDiagnostics() throws {
         for status in 1...3 {

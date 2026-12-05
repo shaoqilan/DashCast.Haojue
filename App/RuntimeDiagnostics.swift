@@ -14,6 +14,8 @@ final class VideoFrameDiagnostics {
     struct Counts {
         var received = 0
         var mainQueueDropped = 0
+        var recoverySkipped = 0
+        var instrumentRecoverySkipped = 0
         var processed = 0
         var transcodeQueueDropped = 0
         var frameRateSkipped = 0
@@ -31,6 +33,7 @@ final class VideoFrameDiagnostics {
             let seconds = String(format: "%.1f", duration)
             return "视频分段统计 窗口=\(seconds)s 网络访问单元=\(counts.received)"
                 + " 主队列满丢弃=\(counts.mainQueueDropped) 主线程处理帧=\(counts.processed)"
+                + " 手机预览等待源关键帧跳过=\(counts.recoverySkipped) 仪表等待源关键帧跳过=\(counts.instrumentRecoverySkipped)"
                 + " 仪表转码队列满丢弃=\(counts.transcodeQueueDropped) 仪表限帧跳过=\(counts.frameRateSkipped)"
                 + " 仪表实时编码输出=\(counts.encoded) 仪表非空应答=\(counts.nonemptyReplies) 仪表空应答=\(counts.emptyReplies)"
         }

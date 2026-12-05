@@ -7,7 +7,8 @@ final class NativeReceiver {
     private var listener: NWListener?
     private var connections: [UUID: NWConnection] = [:]
     private var sessions: [UUID: SessionState] = [:]
-    private let videoSlots = DispatchSemaphore(value: 3)
+    private let videoSlots = DispatchSemaphore(value: 12)
+    private var instrumentVideoSink: ((Data, Bool, UUID) -> Bool)?
     private var generation = UUID()
     private var lastFeedbackLogTime = TimeInterval(0)
     private var airPlayIdentity: AirPlayCredentials?
@@ -16,15 +17,17 @@ final class NativeReceiver {
     var onLog: ((String) -> Void)?
     var onListening: ((UInt16) -> Void)?
     var onControlConnected: (() -> Void)?
-    var onVideo: ((Data) -> Void)?
+    var onVideo: ((Data, Bool) -> Void)?
     var onFailure: ((String) -> Void)?
     var onVehicleUIRequested: (() -> Void)?
     var onShortcutAvailabilityChanged: ((Bool) -> Void)?
 
-    func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true) {
+    func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true,
+               instrumentVideo: ((Data, Bool, UUID) -> Bool)? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopOnQueue()
+            self.instrumentVideoSink = instrumentVideo
             do { self.airPlayIdentity = advertise ? try AirPlayCredentials() : nil }
             catch { self.fail("AirPlay identity failed: \(error.localizedDescription)"); return }
             if configuration.audioEnabled {
@@ -154,6 +157,7 @@ final class NativeReceiver {
         }
     }
     private func stopOnQueue() {
+        instrumentVideoSink = nil
         lastFeedbackLogTime = 0
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
         generation = UUID(); listener?.cancel(); listener = nil
@@ -234,17 +238,14 @@ final class NativeReceiver {
                 media.onVehicleUIRequested = { [weak self] in
                     DispatchQueue.main.async { [weak self] in self?.onVehicleUIRequested?() }
                 }
-                media.onVideo = { [weak self] data in
-                    guard let self else { return }
-                    VideoFrameDiagnostics.shared.record(\.received)
-                    guard self.videoSlots.wait(timeout: .now()) == .success else {
-                        VideoFrameDiagnostics.shared.record(\.mainQueueDropped)
-                        self.requestKeyframe()
-                        return
-                    }
+                media.onInstrumentVideo = instrumentVideoSink
+                media.onVideo = { [weak self] data, resumesAfterLoss in
+                    guard let self, self.videoSlots.wait(timeout: .now()) == .success else { return false }
                     DispatchQueue.main.async { [weak self, videoSlots = self.videoSlots] in
-                        defer { videoSlots.signal() }; self?.onVideo?(data)
+                        defer { videoSlots.signal() }
+                        self?.onVideo?(data, resumesAfterLoss)
                     }
+                    return true
                 }
                 state.media = media
             }

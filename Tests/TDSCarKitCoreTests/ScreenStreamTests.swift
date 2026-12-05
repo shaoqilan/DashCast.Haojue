@@ -34,6 +34,49 @@ final class ScreenStreamTests: XCTestCase {
         XCTAssertThrowsError(try receiver.append(header(9 * 1024 * 1024, opcode: 0)))
         XCTAssertThrowsError(try ScreenStream.configuration(Data([1,0,0,0,0xff,0xe1,0,10,0x67])))
     }
+    func testQueueLossWaitsForIDRWithRetainedParameters() {
+        let prefix = Data([0, 0, 0, 1])
+        let p = prefix + Data([0x41, 0x88])
+        let sps = prefix + Data([0x67, 0x64])
+        let pps = prefix + Data([0x68, 0xee])
+        let idr = prefix + Data([0x65, 0xb8])
+        var delivery = CarPlayVideoDelivery()
+        var accepted: [Data] = []
+        var recovered: [Bool] = []
+        let enqueue: (Data, Bool) -> Bool = { data, resumesAfterLoss in
+            accepted.append(data)
+            recovered.append(resumesAfterLoss)
+            return true
+        }
+
+        XCTAssertEqual(delivery.offer(p, enqueue: enqueue), .forwarded)
+        XCTAssertEqual(delivery.offer(sps + pps, enqueue: { _, _ in false }), .queueFull)
+        XCTAssertEqual(delivery.offer(p, enqueue: enqueue), .waitingForIDR)
+        XCTAssertEqual(delivery.offer(prefix + Data([0x65]), enqueue: enqueue), .waitingForIDR)
+        XCTAssertEqual(delivery.offer(idr + p, enqueue: enqueue), .waitingForIDR)
+        XCTAssertEqual(delivery.offer(idr, enqueue: { _, _ in false }), .queueFull)
+        XCTAssertTrue(delivery.waitingForIDR)
+        XCTAssertEqual(delivery.offer(p, enqueue: enqueue), .waitingForIDR)
+        XCTAssertEqual(delivery.offer(idr, enqueue: enqueue), .resumed)
+        XCTAssertFalse(delivery.waitingForIDR)
+        XCTAssertEqual(delivery.offer(p, enqueue: enqueue), .forwarded)
+        XCTAssertEqual(accepted, [p, sps + pps + idr, p])
+        XCTAssertEqual(recovered, [false, true, false])
+    }
+
+    func testRecoveryKeepsIDROriginalParameterSetsWithoutDuplication() {
+        let prefix = Data([0, 0, 0, 1])
+        let oldConfig = prefix + Data([0x67, 0x42]) + prefix + Data([0x68, 0x11])
+        let keyframe = prefix + Data([0x67, 0x64]) + prefix + Data([0x68, 0x22]) + prefix + Data([0x65, 0xb8])
+        var delivery = CarPlayVideoDelivery()
+        XCTAssertEqual(delivery.offer(oldConfig, enqueue: { _, _ in false }), .queueFull)
+        XCTAssertEqual(delivery.offer(keyframe) { data, recovery in
+            XCTAssertEqual(data, keyframe)
+            XCTAssertTrue(recovery)
+            return true
+        }, .resumed)
+    }
+
     func testEventParserAcceptsResponsesWithoutTreatingThemAsRequests() throws {
         var parser = RTSPParser(allowResponses: true)
         let values = try parser.append(Data("RTSP/1.0 200 OK\r\nContent-Length: 0\r\n\r\nPOST /command RTSP/1.0\r\nContent-Length: 0\r\n\r\n".utf8))

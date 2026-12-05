@@ -42,6 +42,9 @@ final class EasyConnSender {
     private var dimensions = CMVideoDimensions(width: 0, height: 0)
     private var configuredDimensions = CMVideoDimensions(width: Int32(InstrumentVideoProfile.width), height: Int32(InstrumentVideoProfile.height))
     private let transcoder = InstrumentVideoTranscoder()
+    private var carPlayInputRun: UUID?
+    private var carPlayInputStream: UUID?
+    private var sourceSampleBuilder = H264SampleBufferBuilder()
     private var inputFormatForLog: CMFormatDescription?
     private var diagnosticFrameCount = 0
     private var diagnosticSawB = false
@@ -484,44 +487,58 @@ final class EasyConnSender {
         }
     }
 
-    func enqueue(_ sample: CMSampleBuffer, keyframe: Bool) {
-        guard slots.wait(timeout: .now()) == .success else {
-            VideoFrameDiagnostics.shared.record(\.transcodeQueueDropped)
-            queue.async { [weak self] in
-                guard let self else { return }
-                self.startupGOP = []; self.startupBytes = 0
-                self.h264 = []; self.h264Bytes = 0; self.awaitingKeyframe = true
-                self.transcoder.reset(); self.needKeyframe()
+    /// 接收队列直接提交压缩数据，仪表队列拥有样本构造和转码状态。
+    func enqueueCarPlay(_ accessUnit: Data, resumesAfterLoss: Bool, run: UUID, stream: UUID) -> Bool {
+        guard slots.wait(timeout: .now()) == .success else { return false }
+        queue.async { [weak self, slots] in
+            defer { slots.signal() }
+            guard let self, self.carPlayInputRun == run else { return }
+            if self.carPlayInputStream != stream {
+                self.carPlayInputStream = stream
+                self.sourceSampleBuilder = H264SampleBufferBuilder()
+                if !self.usingPlaceholder {
+                    self.lastInputKeyframe = nil
+                    self.discardVideoReferenceFrames()
+                }
             }
-            return
-        }
-        queue.async { [weak self] in
-            guard let self else { return }
-            defer { self.slots.signal() }
-            if self.usingPlaceholder {
-                guard keyframe else { self.needKeyframe(); return }
-                self.resetVideoOnQueue()
-                self.log("占位画面切换为仪表专用转码的 CarPlay 视频。")
-            }
-            guard let format = CMSampleBufferGetFormatDescription(sample) else { return }
-            let changed = self.inputFormatForLog.map { !CMFormatDescriptionEqual($0, otherFormatDescription: format) } ?? true
-            let logging = DiagnosticFileLog.shared.isEnabled
-            if changed || (logging && !self.inputDiagnosticsEnabled) {
-                self.diagnosticFrameCount = 0; self.diagnosticSawB = false; self.diagnosticUnknownSlice = false
-                self.logSourceFormat(format, origin: "CarPlay 输入")
-            }
-            self.inputDiagnosticsEnabled = logging
-            self.recordOriginalSliceTypes(sample)
-            self.inputFormatForLog = format
-            self.received += 1
-            if keyframe { self.lastInputKeyframe = sample }
-
             do {
-                if self.transcoder.needsInputKeyframe && !keyframe { self.needKeyframe(); return }
-                try self.storeLiveOutput(self.transcoder.process(sample, keyframe: keyframe))
+                guard let (sample, keyframe, _) = try self.sourceSampleBuilder.makeSample(accessUnit: accessUnit) else { return }
+                self.transcode(sample, keyframe: keyframe, resumesAfterLoss: resumesAfterLoss)
             } catch {
+                self.lastInputKeyframe = nil
                 self.recoverVideoTranscoding(after: error)
             }
+        }
+        return true
+    }
+
+    private func transcode(_ sample: CMSampleBuffer, keyframe: Bool, resumesAfterLoss: Bool) {
+        if self.usingPlaceholder {
+            guard keyframe else { self.needKeyframe(); return }
+            self.resetVideoOnQueue()
+            self.log("占位画面切换为仪表专用转码的 CarPlay 视频。")
+        } else if resumesAfterLoss {
+            self.lastInputKeyframe = nil
+            self.discardVideoReferenceFrames()
+        }
+        guard let format = CMSampleBufferGetFormatDescription(sample) else { return }
+        let changed = self.inputFormatForLog.map { !CMFormatDescriptionEqual($0, otherFormatDescription: format) } ?? true
+        let logging = DiagnosticFileLog.shared.isEnabled
+        if changed || (logging && !self.inputDiagnosticsEnabled) {
+            self.diagnosticFrameCount = 0; self.diagnosticSawB = false; self.diagnosticUnknownSlice = false
+            self.logSourceFormat(format, origin: "CarPlay 输入")
+        }
+        self.inputDiagnosticsEnabled = logging
+        self.recordOriginalSliceTypes(sample)
+        self.inputFormatForLog = format
+        self.received += 1
+        if keyframe { self.lastInputKeyframe = sample }
+
+        do {
+            if self.transcoder.needsInputKeyframe && !keyframe { self.needKeyframe(); return }
+            try self.storeLiveOutput(self.transcoder.process(sample, keyframe: keyframe))
+        } catch {
+            self.recoverVideoTranscoding(after: error)
         }
     }
     private func storeLiveOutput(_ output: (sample: CMSampleBuffer, keyframe: Bool)?) throws {
@@ -532,9 +549,15 @@ final class EasyConnSender {
 
     /// 清理失败的转码状态，等待源关键帧恢复仪表画面。
     private func recoverVideoTranscoding(after error: Error) {
+        discardVideoReferenceFrames()
+        log("视频转码失败：\(error.localizedDescription)"); needKeyframe()
+    }
+
+    /// 重启转码参考帧链，并清除还未发送的旧画面。
+    private func discardVideoReferenceFrames() {
         startupGOP = []; startupBytes = 0
         h264 = []; h264Bytes = 0; awaitingKeyframe = true
-        transcoder.reset(); log("视频转码失败：\(error.localizedDescription)"); needKeyframe()
+        transcoder.reset()
     }
 
     /// 仅复制少量切片头观察 B 类切片；未观察到 B 类切片不能作为全程无 B 帧的证明。
@@ -625,8 +648,15 @@ final class EasyConnSender {
             log("收到 CarPlay \(received) 帧，已提交发送 \(sent) 个视频包 / \(sentBytes) 字节")
         }
     }
-    func resetVideo() {
-        queue.async { [weak self] in self?.resetVideoOnQueue() }
+    /// 开关 CarPlay 输入代次，防止停止后到达的旧帧覆盖占位画面。
+    func setCarPlayInputRun(_ run: UUID?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.carPlayInputRun = run
+            self.carPlayInputStream = nil
+            self.sourceSampleBuilder = H264SampleBufferBuilder()
+            self.resetVideoOnQueue()
+        }
     }
 
     /// 对照预览只在前台启用；开关不停止仪表编码或发送。

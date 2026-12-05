@@ -25,11 +25,17 @@ final class CarPlayMediaSession {
     private var eventCipher: ControlCipher?
     private var eventParser = RTSPParser(allowResponses: true)
     private var screen: ScreenStream?
+    private var videoStreamID = UUID()
+    private var localVideoDelivery = CarPlayVideoDelivery()
+    private var instrumentVideoDelivery = CarPlayVideoDelivery()
+    private var videoRecoveryTimer: DispatchSourceTimer?
+    private var videoRecoveryStarted: TimeInterval?
     private var cseq = 0
     private var videoPackets = 0
     private var lastKeyframeRequest = -Double.infinity
     var onLog: ((String) -> Void)?
-    var onVideo: ((Data) -> Void)?
+    var onVideo: ((Data, Bool) -> Bool)?
+    var onInstrumentVideo: ((Data, Bool, UUID) -> Bool)?
     var onShortcutAvailabilityChanged: (() -> Void)?
 
     /// 视频通道存在时，即使画面静止也仍可复用该会话。
@@ -90,13 +96,15 @@ final class CarPlayMediaSession {
                 guard eventListener != nil else { throw ProtocolError.malformed("screen before initial SETUP") }
                 video?.stop(); video = nil; videoListener?.stop()
                 screen = ScreenStream(secret: secret, connectionID: connectionID.uint64Value)
+                videoStreamID = UUID()
+                resetVideoDelivery()
                 videoPackets = 0
                 let listener = try MediaTCPListener(queue: queue, peerAddress: peerAddress); videoListener = listener
                 listener.onConnection = { [weak self] connection in
                     guard let self, self.video == nil else { connection.stop(); return }
                     self.video = connection; self.onLog?("Video TCP channel connected")
-                    connection.onBytes = { [weak self] bytes in
-                        guard let self, let screen = self.screen else { return }
+                    connection.onBytes = { [weak self, weak connection] bytes in
+                        guard let self, let connection, self.video === connection, let screen = self.screen else { return }
                         do {
                             let diagnosticStart = VideoFrameDiagnostics.shared.beginVideoRead()
                             let units = try screen.append(bytes)
@@ -107,12 +115,16 @@ final class CarPlayMediaSession {
                             for unit in units {
                                 self.videoPackets += 1
                                 if self.videoPackets <= 2 { self.onLog?("Decoded video access unit \(self.videoPackets) (\(unit.count) bytes)") }
-                                self.onVideo?(unit)
-
+                                self.deliverVideo(unit)
                             }
                         } catch { self.onLog?("Video rejected: \(error)"); throw error }
                     }
-                    connection.onClose = { [weak self] in self?.video = nil; self?.onLog?("Video channel closed") }
+                    connection.onClose = { [weak self, weak connection] in
+                        guard let self, let connection, self.video === connection else { return }
+                        self.video = nil
+                        self.resetVideoDelivery()
+                        self.onLog?("Video channel closed")
+                    }
                     connection.start()
                 }
                 replies.append(["type": 110, "dataPort": listener.port])
@@ -280,6 +292,72 @@ final class CarPlayMediaSession {
             try sendEventCommand(["type": "hidSendReport", "uuid": "2a2a2a2a", "hidReport": report])
         } catch { onLog?("Touch write failed: \(error)"); event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?() }
     }
+    private func deliverVideo(_ unit: Data) {
+        VideoFrameDiagnostics.shared.record(\.received)
+        if let onInstrumentVideo {
+            let streamID = videoStreamID
+            let wasWaiting = instrumentVideoDelivery.waitingForIDR
+            let result = instrumentVideoDelivery.offer(unit) { data, resumed in
+                return onInstrumentVideo(data, resumed, streamID)
+            }
+            reportDelivery(result, wasWaiting: wasWaiting, instrument: true)
+        }
+        if let onVideo {
+            let wasWaiting = localVideoDelivery.waitingForIDR
+            let result = localVideoDelivery.offer(unit, enqueue: onVideo)
+            reportDelivery(result, wasWaiting: wasWaiting, instrument: false)
+        }
+        if localVideoDelivery.waitingForIDR || instrumentVideoDelivery.waitingForIDR {
+            scheduleVideoRecovery()
+        } else {
+            stopVideoRecoveryTimer()
+        }
+    }
+
+    private func reportDelivery(_ result: CarPlayVideoDelivery.Result, wasWaiting: Bool, instrument: Bool) {
+        let output = instrument ? "仪表" : "手机预览"
+        switch result {
+        case .forwarded:
+            break
+        case .queueFull:
+            VideoFrameDiagnostics.shared.record(instrument ? \.transcodeQueueDropped : \.mainQueueDropped)
+            if !wasWaiting { onLog?("CarPlay \(output)队列满，暂停该路视频交付，等待有效 IDR。") }
+        case .waitingForIDR:
+            VideoFrameDiagnostics.shared.record(instrument ? \.instrumentRecoverySkipped : \.recoverySkipped)
+        case .resumed:
+            if let started = videoRecoveryStarted {
+                let milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                onLog?(String(format: "CarPlay %@恢复用 IDR 已入队，本轮已等待 %.0f ms。", output, milliseconds))
+            }
+        }
+    }
+
+    private func scheduleVideoRecovery() {
+        guard videoRecoveryTimer == nil else { return }
+        videoRecoveryStarted = ProcessInfo.processInfo.systemUptime
+        requestKeyframe()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.localVideoDelivery.waitingForIDR || self.instrumentVideoDelivery.waitingForIDR else { return }
+            self.requestKeyframe()
+        }
+        videoRecoveryTimer = timer
+        timer.resume()
+    }
+
+    private func stopVideoRecoveryTimer() {
+        videoRecoveryTimer?.cancel()
+        videoRecoveryTimer = nil
+        videoRecoveryStarted = nil
+    }
+
+    private func resetVideoDelivery() {
+        stopVideoRecoveryTimer()
+        localVideoDelivery = CarPlayVideoDelivery()
+        instrumentVideoDelivery = CarPlayVideoDelivery()
+    }
+
     /// 经现有加密事件通道请求新的 IDR，限制频率以免反复重启发送端编码器。
     func requestKeyframe() {
         guard videoPackets > 0, event != nil, eventCipher != nil else { return }
@@ -294,6 +372,7 @@ final class CarPlayMediaSession {
     func stop() {
         if !stopped { logEventDiagnostics(reason: "停止会话", force: true) }
         stopped = true
+        resetVideoDelivery()
         onShortcutAvailabilityChanged?()
         recorded = false
         audio.values.forEach { $0.stop() }; audio.removeAll()

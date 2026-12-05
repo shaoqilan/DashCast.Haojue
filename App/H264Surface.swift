@@ -6,15 +6,14 @@ final class H264Surface: UIView {
     override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
     private var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
     var sampleBufferLayer: AVSampleBufferDisplayLayer { display }
-    private var format: CMVideoFormatDescription?
+    private var builder = H264SampleBufferBuilder()
+    private var format: CMVideoFormatDescription? { builder.format }
     /// 当前压缩码流的真实画面尺寸，不以视图宽高推断。
     var videoSize: InstrumentVideoProfile.Size? {
         guard let format else { return nil }
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         return InstrumentVideoProfile.Size(width: Int(dimensions.width), height: Int(dimensions.height))
     }
-    private var sps: Data?
-    private var pps: Data?
     private var pending: [(CMSampleBuffer, Int)] = []
     private var pendingBytes = 0
     private var requesting = false
@@ -26,7 +25,7 @@ final class H264Surface: UIView {
     private var recoveryBytes = 0
     var onLog: ((String) -> Void)?
     var onTouch: ((CGPoint, Bool) -> Void)?
-    var onSampleBuffer: ((CMSampleBuffer, Bool) -> Void)?
+    var onSampleBuffer: (() -> Void)?
     var onNeedsKeyframe: (() -> Void)?
 
     override init(frame: CGRect) {
@@ -44,7 +43,7 @@ final class H264Surface: UIView {
         display.stopRequestingMediaData(); requesting = false
         pending.removeAll(); pendingBytes = 0; awaitingKeyframe = false
         recoverySamples.removeAll(); recoveryBytes = 0
-        display.flushAndRemoveImage(); format = nil; sps = nil; pps = nil
+        display.flushAndRemoveImage(); builder = H264SampleBufferBuilder()
     }
     /// 进入后台时停止本机显示层，亿连输出仍可独立取得压缩视频帧。
     func suspendRendering() {
@@ -72,59 +71,30 @@ final class H264Surface: UIView {
         drain()
         onLog?("已从缓存关键帧恢复本机视频显示。")
     }
-    func enqueue(accessUnit: Data) throws -> Bool {
+    func enqueue(accessUnit: Data, resumesAfterLoss: Bool = false) throws -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
-        let units = try AnnexB.units(in: accessUnit)
-        var picture: [Data] = []
-        var changed = false
-        for unit in units {
-            switch unit.first! & 0x1f {
-            case 7: if sps != unit { sps = unit; changed = true }
-            case 8: if pps != unit { pps = unit; changed = true }
-            default: picture.append(unit)
-            }
-        }
-        if changed || format == nil, let sps, let pps {
-            var newFormat: CMVideoFormatDescription?
-            let status = sps.withUnsafeBytes { s in pps.withUnsafeBytes { p in
-                let pointers = [s.bindMemory(to: UInt8.self).baseAddress!, p.bindMemory(to: UInt8.self).baseAddress!]
-                let sizes = [sps.count, pps.count]
-                return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault,
-                    parameterSetCount: 2, parameterSetPointers: pointers, parameterSetSizes: sizes,
-                    nalUnitHeaderLength: 4, formatDescriptionOut: &newFormat)
-            } }
-            guard status == noErr else { throw ProtocolError.malformed("H.264 parameters (\(status))") }
+        let oldFormat = builder.format
+        let frame = try builder.makeSample(accessUnit: accessUnit)
+        if let format = builder.format, oldFormat.map({ !CMFormatDescriptionEqual($0, otherFormatDescription: format) }) ?? true {
             display.stopRequestingMediaData(); requesting = false
             pending.removeAll(); pendingBytes = 0
             recoverySamples.removeAll(); recoveryBytes = 0
-            display.flush(); format = newFormat
+            display.flush()
         }
-        guard !picture.isEmpty else { return false }
-        guard let format else { throw ProtocolError.malformed("H.264 frame arrived before SPS/PPS") }
-        let keyframe = picture.contains { ($0.first! & 0x1f) == 5 }
-        let bytes = try AnnexB.lengthPrefixed(picture)
-        var block: CMBlockBuffer?
-        var status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-            blockLength: bytes.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-            offsetToData: 0, dataLength: bytes.count, flags: 0, blockBufferOut: &block)
-        guard status == noErr, let block else { throw ProtocolError.malformed("video buffer allocation") }
-        status = bytes.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count) }
-        guard status == noErr else { throw ProtocolError.malformed("video buffer copy") }
-        var sample: CMSampleBuffer?
-        var size = bytes.count
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30),
-            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
-        status = CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
-            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
-            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
-        guard status == noErr, let sample else { throw ProtocolError.malformed("video sample construction") }
+        guard let (sample, keyframe, byteCount) = frame else { return false }
+        guard !resumesAfterLoss || keyframe else { throw ProtocolError.malformed("video recovery requires IDR") }
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
             attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
         }
-        onSampleBuffer?(sample, keyframe)
+        if resumesAfterLoss {
+            display.stopRequestingMediaData(); requesting = false
+            pending.removeAll(); pendingBytes = 0
+            display.flush()
+        }
+        onSampleBuffer?()
         if keyframe { recoverySamples.removeAll(); recoveryBytes = 0 }
         if keyframe || !recoverySamples.isEmpty {
-            recoverySamples.append((sample, bytes.count)); recoveryBytes += bytes.count
+            recoverySamples.append((sample, byteCount)); recoveryBytes += byteCount
             if recoverySamples.count > 240 || recoveryBytes > 8 * 1024 * 1024 {
                 // 超限后丢弃整个 GOP，不能从依赖前帧的 P 帧开始恢复。
                 recoverySamples.removeAll(); recoveryBytes = 0
@@ -145,7 +115,7 @@ final class H264Surface: UIView {
             guard keyframe else { return false }
             awaitingKeyframe = false
         }
-        pending.append((sample, bytes.count)); pendingBytes += bytes.count
+        pending.append((sample, byteCount)); pendingBytes += byteCount
         // Retain dependent compressed frames until the decoder is ready. Dropping
         // an arbitrary P-frame corrupts every dependent frame up to the next IDR.
         if !requesting {

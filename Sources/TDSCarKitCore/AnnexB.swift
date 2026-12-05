@@ -34,3 +34,64 @@ public enum AnnexB {
         return result
     }
 }
+
+/// 上游丢帧后，保留丢帧期间收到的参数集，从成功交付的 IDR 重新起播。
+struct CarPlayVideoDelivery {
+    enum Result: Equatable {
+        case forwarded, queueFull, waitingForIDR, resumed
+    }
+
+    private(set) var waitingForIDR = false
+    private var sps: Data?
+    private var pps: Data?
+
+    mutating func offer(_ data: Data, enqueue: (Data, Bool) -> Bool) -> Result {
+        if !waitingForIDR {
+            if enqueue(data, false) { return .forwarded }
+            waitingForIDR = true
+            if let units = try? AnnexB.units(in: data) { rememberParameters(in: units) }
+            return .queueFull
+        }
+
+        guard let units = try? AnnexB.units(in: data) else { return .waitingForIDR }
+        rememberParameters(in: units)
+        var hasIDR = false
+        var hasSPS = false
+        var hasPPS = false
+        for unit in units {
+            guard let header = unit.first, header & 0x80 == 0 else { return .waitingForIDR }
+            let type = header & 0x1f
+            if (1...4).contains(type) || (19...21).contains(type) { return .waitingForIDR }
+            if type == 5 {
+                guard header & 0x60 != 0, let slice = try? H264BitstreamInfo.sliceType(unit),
+                      slice == 2 || slice == 4 else { return .waitingForIDR }
+                hasIDR = true
+            }
+            if type == 7 { hasSPS = true }
+            if type == 8 { hasPPS = true }
+        }
+        guard hasIDR else { return .waitingForIDR }
+
+        var payload = Data()
+        for parameter in [hasSPS ? nil : sps, hasPPS ? nil : pps].compactMap({ $0 }) {
+            payload.append(contentsOf: [0, 0, 0, 1])
+            payload.append(parameter)
+        }
+        payload.append(data)
+        guard payload.count <= 8 * 1024 * 1024 else { return .waitingForIDR }
+        guard enqueue(payload, true) else { return .queueFull }
+        self = CarPlayVideoDelivery()
+        return .resumed
+    }
+
+    private mutating func rememberParameters(in units: [Data]) {
+        for unit in units {
+            guard let header = unit.first, header & 0x80 == 0, (2...65535).contains(unit.count) else { continue }
+            switch header & 0x1f {
+            case 7: sps = unit
+            case 8: pps = unit
+            default: break
+            }
+        }
+    }
+}
