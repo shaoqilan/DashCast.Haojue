@@ -33,7 +33,6 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
     private var videoDiagnosticsTimer: DispatchSourceTimer?
-    private var videoFrameRateObserver: ((VideoFrameDiagnostics.Sample?) -> Void)?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var inlineConstraints: [NSLayoutConstraint] = []
     private let placeholderQueue = DispatchQueue(label: "TDSCarKit.placeholder", qos: .userInitiated)
@@ -767,30 +766,18 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             ProcessInfo.processInfo.thermalState.rawValue) + " " + easyConn.healthSummary() + " " + PlaybackAudioSession.shared.diagnosticSummary() + " " + keepAlive.diagnosticSummary)
     }
 
-    /// 实验页打开时订阅实时统计，关闭页面后按诊断日志设置决定是否继续采样。
-    func setVideoFrameRateObserver(_ observer: ((VideoFrameDiagnostics.Sample?) -> Void)?) {
-        videoFrameRateObserver = observer
-        updateVideoFrameSampling()
-    }
-
     @discardableResult
     private func updateVideoFrameSampling() -> Bool {
         let logging = running && DiagnosticFileLog.shared.isEnabled
-        VideoFrameDiagnostics.shared.setSamplingEnabled(running && (logging || videoFrameRateObserver != nil),
-                                                         measureIngress: logging)
-        if !running { videoFrameRateObserver?(nil) }
+        VideoFrameDiagnostics.shared.setSamplingEnabled(logging, measureIngress: logging)
         return logging
     }
 
-    /// 实验页与诊断日志共用同一份采样结果。
+    /// 将视频分段和收流诊断写入文件日志。
     private func recordVideoFrameDiagnostics() {
-        let logging = updateVideoFrameSampling()
-        guard let sample = VideoFrameDiagnostics.shared.sample() else { return }
-        if logging {
-            let message = sample.ingress.map { sample.logMessage + " | " + $0.logMessage } ?? sample.logMessage
-            RuntimeDiagnostics.shared.record(message)
-        }
-        videoFrameRateObserver?(sample)
+        guard updateVideoFrameSampling(), let sample = VideoFrameDiagnostics.shared.sample() else { return }
+        let message = sample.ingress.map { sample.logMessage + " | " + $0.logMessage } ?? sample.logMessage
+        RuntimeDiagnostics.shared.record(message)
     }
     @objc private func audioRouteChanged(_ note: Notification) {
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0

@@ -47,7 +47,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private var originalVolume: Float?
     private var originalOutputIDs: [String] = []
     private var mediaOutputIDs: [String] = []
-    private var restoreDeadline: DispatchTime?
+    private var pendingVolumeRestore: (target: Float, deadline: DispatchTime)?
     private var playbackResumeRound: UUID?
     private var playbackResumeWork: DispatchWorkItem?
     private var playbackResumeTask: UIBackgroundTaskIdentifier = .invalid
@@ -79,7 +79,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         return saved
     }()
     private var pendingClicks: [CarPlayInputButton: DispatchTime] = [:]
-    private let doubleClickInterval = DispatchTimeInterval.milliseconds(320)
+    private let volumeDoubleClickInterval = DispatchTimeInterval.milliseconds(450)
+    private let mediaDoubleClickInterval = DispatchTimeInterval.milliseconds(320)
     var onCarPlayRequest: ((String, [[String: Any]]) -> Bool)?
 
     func binding(for action: CarPlayButtonAction) -> CarPlayButtonBinding? {
@@ -284,11 +285,9 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private func startVolumeListening() {
         let session = AVAudioSession.sharedInstance()
         generation = UUID()
-        originalVolume = session.outputVolume
         originalOutputIDs = session.currentRoute.outputs.map(\.uid)
-        restoreDeadline = nil
-        attachVolumeControl()
         observeVolume(session)
+        prepareVolumeRestoration(session)
         observeAudioSessionIfNeeded()
         publish("监听已开启 · 音量键（KVO）")
     }
@@ -322,6 +321,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             guard candidate.play() else { throw AudioUnavailable(code: nil) }
             pendingClicks.removeAll()
             updateNowPlaying()
+            prepareVolumeRestoration(audioSession)
             publish("媒体键监听已开启 · 静音播放中 · 已设置 Now Playing")
         } catch {
             let failure = error as NSError
@@ -363,10 +363,9 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         pendingClicks.removeValue(forKey: .volumeDown)
         volumeObservation?.invalidate(); volumeObservation = nil
         stopObservingAudioSessionIfIdle()
-        restoreOriginalVolume()
         originalVolume = nil
         originalOutputIDs = []
-        restoreDeadline = nil
+        pendingVolumeRestore = nil
         volumeView.removeFromSuperview()
     }
 
@@ -388,6 +387,8 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         } else {
             clearInactiveNowPlaying()
         }
+        originalVolume = nil
+        volumeView.removeFromSuperview()
         previousInfo = nil
         if acquired {
             do { try PlaybackAudioSession.shared.release(token); acquired = false }
@@ -493,10 +494,11 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     /// 只有配置了双击的按键才推迟单击；先处理超过窗口的上一击。
     private func handleInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
         let isVolume = button == .volumeUp || button == .volumeDown
+        let doubleClickInterval = isVolume ? volumeDoubleClickInterval : mediaDoubleClickInterval
         let round = isVolume ? generation : mediaGeneration
         let mediaListening = isMediaListening
         defer {
-            if isVolume && generation == round { restoreOriginalVolume() }
+            if isVolume && mediaListening && generation == round { restoreOriginalVolume() }
         }
         guard let double = mapping.resolvedBinding(for: button, doubleClick: true, mediaListening: mediaListening) else {
             performSingleClick(button, mediaListening: mediaListening)
@@ -601,11 +603,11 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                     self.stop(reason: "音频输出已更换，监听已关闭；请重新开启")
                     return
                 }
-                if let deadline = self.restoreDeadline {
-                    if DispatchTime.now() > deadline {
-                        self.restoreDeadline = nil
-                    } else if previous != volume, let original = self.originalVolume, abs(volume - original) < 0.0001 {
-                        self.restoreDeadline = nil
+                if let pending = self.pendingVolumeRestore {
+                    if receivedAt > pending.deadline {
+                        self.pendingVolumeRestore = nil
+                    } else if previous != volume, abs(volume - pending.target) < 0.0001 {
+                        self.pendingVolumeRestore = nil
                         return
                     }
                 }
@@ -659,6 +661,13 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         return AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid) == originalOutputIDs
     }
 
+    /// 两类监听都开启时，用当前音量作为本轮还原目标。
+    private func prepareVolumeRestoration(_ session: AVAudioSession) {
+        guard isMediaListening, isVolumeListening, isOnOriginalOutput else { return }
+        originalVolume = session.outputVolume
+        attachVolumeControl()
+    }
+
     /// 保留系统滑块，只将它移出可见区域和无障碍导览。
     private func attachVolumeControl() {
         guard let host = volumeControlHost, volumeView.superview !== host else { return }
@@ -668,16 +677,16 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         host.addSubview(volumeView)
     }
 
-    /// 尝试通过 MPVolumeView 的滑块还原音量，避免把原音量写入其他输出设备。
+    /// 媒体按键开启时，才通过系统滑块还原当前设备的音量。
     private func restoreOriginalVolume() {
-        guard let originalVolume, isOnOriginalOutput else { return }
+        guard isMediaListening, isVolumeListening, let originalVolume, isOnOriginalOutput else { return }
         let current = AVAudioSession.sharedInstance().outputVolume
         guard abs(current - originalVolume) >= 0.0001 else { return }
         guard let slider = volumeView.subviews.compactMap({ $0 as? UISlider }).first else {
             RuntimeDiagnostics.shared.record("[按键监听] 系统音量滑块不可用，未能提交还原")
             return
         }
-        restoreDeadline = .now() + .milliseconds(500)
+        pendingVolumeRestore = (originalVolume, .now() + .milliseconds(500))
         slider.setValue(originalVolume, animated: false)
         slider.sendActions(for: .valueChanged)
     }
