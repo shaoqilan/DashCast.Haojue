@@ -20,10 +20,10 @@ final class InstrumentSettingsViewController: UITableViewController {
         }
     }
     private enum ButtonMappingRow: Equatable {
-        case action(CarPlayButtonAction), mediaToggle, listener, volumeListening, resumePlayback
+        case action(CarPlayButtonAction), listener, volumeListening, resumePlayback, doubleClickInterval
     }
     private var buttonMappingRows: [ButtonMappingRow] {
-        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action) + [.mediaToggle, .listener, .volumeListening, .resumePlayback]
+        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action) + [.listener, .volumeListening, .resumePlayback, .doubleClickInterval]
     }
     private let purpose: Purpose
     private let embedded: Bool
@@ -45,6 +45,7 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let buttonListening = UISwitch()
     private let volumeListening = UISwitch()
     private let resumePlaybackAfterButtonListening = UISwitch()
+    private let doubleClickInterval = UIStepper()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private let screenCorners = UISegmentedControl(items: ["圆角", "直角"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -83,7 +84,12 @@ final class InstrumentSettingsViewController: UITableViewController {
         volumeListening.accessibilityLabel = "音量按键"
         volumeListening.onTintColor = .systemBlue
         volumeListening.addTarget(self, action: #selector(volumeListeningChanged), for: .valueChanged)
-        resumePlaybackAfterButtonListening.accessibilityLabel = "关闭媒体按键后恢复播放"
+        resumePlaybackAfterButtonListening.accessibilityLabel = "恢复播放"
+        doubleClickInterval.accessibilityLabel = "双击间隔"
+        doubleClickInterval.minimumValue = Double(CarPlayButtonClicks.intervalRange.lowerBound)
+        doubleClickInterval.maximumValue = Double(CarPlayButtonClicks.intervalRange.upperBound)
+        doubleClickInterval.stepValue = 100
+        doubleClickInterval.addTarget(self, action: #selector(doubleClickIntervalChanged), for: .valueChanged)
         if purpose == .settings {
             NotificationCenter.default.addObserver(self, selector: #selector(buttonListenerDidChange(_:)),
                 name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
@@ -126,6 +132,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         if purpose == .settings {
             experiments.isOn = DashCastTabBarController.experimentsEnabled
             refreshButtonListening()
+            refreshDoubleClickInterval()
         }
         refreshAudioOutput()
         updateResolutionDisplay()
@@ -242,10 +249,6 @@ final class InstrumentSettingsViewController: UITableViewController {
             case .volumeListening:
                 cell.textLabel?.text = volumeListening.accessibilityLabel
                 cell.accessoryView = volumeListening
-            case .mediaToggle:
-                cell.textLabel?.text = "切换媒体按键"
-                cell.detailTextLabel?.text = MediaButtonToggleSequence.title
-                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             case .listener:
                 cell.textLabel?.text = buttonListening.accessibilityLabel
                 cell.detailTextLabel?.text = buttonListeningStatus()
@@ -254,6 +257,10 @@ final class InstrumentSettingsViewController: UITableViewController {
                 cell.textLabel?.text = resumePlaybackAfterButtonListening.accessibilityLabel
                 cell.textLabel?.numberOfLines = 0
                 cell.accessoryView = resumePlaybackAfterButtonListening
+            case .doubleClickInterval:
+                cell.textLabel?.text = doubleClickInterval.accessibilityLabel
+                cell.detailTextLabel?.text = doubleClickIntervalTitle()
+                cell.accessoryView = doubleClickInterval
             }
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
@@ -330,6 +337,27 @@ final class InstrumentSettingsViewController: UITableViewController {
 
     @objc private func volumeListeningChanged() {
         DashCastAutomationAccess.buttonListener.setVolumeListening(volumeListening.isOn, savePreference: true)
+    }
+
+    @objc private func doubleClickIntervalChanged() {
+        let listener = DashCastAutomationAccess.buttonListener
+        listener.setDoubleClickIntervalMilliseconds(Int(doubleClickInterval.value))
+        refreshDoubleClickInterval()
+    }
+
+    private func doubleClickIntervalTitle() -> String {
+        let milliseconds = DashCastAutomationAccess.buttonListener.doubleClickIntervalMilliseconds
+        return String(format: "%.1f 秒", Double(milliseconds) / 1000)
+    }
+
+    private func refreshDoubleClickInterval() {
+        let listener = DashCastAutomationAccess.buttonListener
+        doubleClickInterval.value = Double(listener.doubleClickIntervalMilliseconds)
+        let title = doubleClickIntervalTitle()
+        doubleClickInterval.accessibilityValue = title
+        guard let row = buttonMappingRows.firstIndex(of: .doubleClickInterval) else { return }
+        let index = IndexPath(row: row, section: Section.buttonMapping.rawValue)
+        tableView.cellForRow(at: index)?.detailTextLabel?.text = title
     }
 
     @objc private func buttonListenerDidChange(_ notification: Notification) {
@@ -567,12 +595,13 @@ private final class SettingsInputEditor: UITableViewController {
     }
 }
 
-/// 按键和媒体按键条件保留在草稿中，点勾后保存。
+/// 按键、点击方式和媒体开启条件保留在草稿中，点勾后保存。
 private final class ButtonMappingPicker: UITableViewController {
     private let action: CarPlayButtonAction
     private let currentBinding: CarPlayButtonBinding?
     private let onSave: (CarPlayButtonBinding?) throws -> Void
     private var selectedButton: CarPlayInputButton?
+    private let doubleClick = UISwitch()
     private let requiresMediaListening = UISwitch()
 
     init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
@@ -592,26 +621,30 @@ private final class ButtonMappingPicker: UITableViewController {
         let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveBinding))
         save.accessibilityLabel = "保存按键映射"
         navigationItem.rightBarButtonItem = save
-        requiresMediaListening.isOn = currentBinding?.requiresMediaListening ?? true
+        doubleClick.isOn = currentBinding?.doubleClick ?? false
+        doubleClick.accessibilityLabel = "双击"
+        requiresMediaListening.isOn = action.allowsMediaCondition && (currentBinding?.requiresMediaListening ?? true)
+        requiresMediaListening.isEnabled = action.allowsMediaCondition
         requiresMediaListening.accessibilityLabel = "开启媒体按键时生效"
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? CarPlayInputButton.allCases.count + 1 : 1
+        return section == 0 ? action.allowedButtons.count + 1 : 2
     }
 
     private func button(at indexPath: IndexPath) -> CarPlayInputButton? {
         guard indexPath.row > 0 else { return nil }
-        return CarPlayInputButton.allCases[indexPath.row - 1]
+        return action.allowedButtons[indexPath.row - 1]
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell()
         if indexPath.section == 1 {
-            cell.textLabel?.text = requiresMediaListening.accessibilityLabel
-            cell.accessoryView = requiresMediaListening
+            let control = indexPath.row == 0 ? doubleClick : requiresMediaListening
+            cell.textLabel?.text = control.accessibilityLabel
+            cell.accessoryView = control
             cell.selectionStyle = .none
             return cell
         }
@@ -630,7 +663,7 @@ private final class ButtonMappingPicker: UITableViewController {
 
     @objc private func saveBinding() {
         let item = selectedButton.map {
-            CarPlayButtonBinding(button: $0, requiresMediaListening: requiresMediaListening.isOn)
+            CarPlayButtonBinding(button: $0, doubleClick: doubleClick.isOn, requiresMediaListening: requiresMediaListening.isOn)
         }
         do {
             if item != currentBinding { try onSave(item) }

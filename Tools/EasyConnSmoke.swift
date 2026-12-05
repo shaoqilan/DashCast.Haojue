@@ -154,6 +154,36 @@ enum EasyConnSmoke {
         precondition(resetPull == nil, "A reset must discard the held frame")
         print("PASS: jitter-tolerant instrument frame pacing, trailing frame and reset")
 
+        var feedbackClock = CMTime.zero
+        let feedback = InstrumentVideoTranscoder(clock: { feedbackClock })
+        feedback.showButtonFeedback(.volumeUp)
+        let beforeFirstFrame = try feedback.encodePendingFrameIfReady()
+        precondition(beforeFirstFrame == nil, "Button feedback must not create a frame before live video")
+        let firstCleanFrame = try feedback.process(sample, keyframe: true)
+        precondition(firstCleanFrame != nil)
+        feedbackClock = CMTime(value: 40, timescale: 1_000)
+        feedback.showButtonFeedback(.volumeUp)
+        let shown = try feedback.encodePendingFrameIfReady()
+        precondition(shown != nil, "A static picture must get one frame with the badge")
+        feedbackClock = CMTime(value: 100, timescale: 1_000)
+        feedback.showButtonFeedback(.volumeUp)
+        let repeated = try feedback.encodePendingFrameIfReady()
+        precondition(repeated == nil, "Repeating a visible badge must only extend its duration")
+        feedbackClock = CMTime(value: 799, timescale: 1_000)
+        let beforeExpiry = try feedback.encodePendingFrameIfReady()
+        precondition(beforeExpiry == nil)
+        feedbackClock = CMTime(value: 800, timescale: 1_000)
+        let cleared = try feedback.encodePendingFrameIfReady()
+        precondition(cleared != nil, "Expiry must send one clean frame even without new input")
+        feedbackClock = CMTime(value: 900, timescale: 1_000)
+        let afterClear = try feedback.encodePendingFrameIfReady()
+        precondition(afterClear == nil, "An unchanged static picture must not be encoded again")
+        for button in CarPlayInputButton.allCases {
+            let badge = InstrumentButtonBadge.image(for: button, in: CGRect(x: 0, y: 0, width: 800, height: 400))
+            precondition(badge?.extent == CGRect(x: 752, y: 352, width: 32, height: 32))
+        }
+        print("PASS: instrument button badge placement and static frame refresh")
+
         for (width, height) in [(1024, 600), (1280, 720), (800, 384)] {
             try transcode.configure(size: InstrumentVideoProfile.Size(width: width, height: height)!)
             let result = try transcode.process(sample, keyframe: true, forceOutput: true)!

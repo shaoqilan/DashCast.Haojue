@@ -17,9 +17,19 @@ enum CarPlayInputButton: Int, CaseIterable, Codable {
 }
 
 enum CarPlayButtonAction: String, CaseIterable, Codable {
-    case previousItem, select, nextItem, home, maps, up, down, left, right
+    case previousItem, select, nextItem, home, maps, up, down, left, right, startListening, stopListening
 
-    var eventCommands: [[String: Any]] {
+    var allowedButtons: [CarPlayInputButton] {
+        return self == .startListening ? [.volumeUp, .volumeDown] : CarPlayInputButton.allCases
+    }
+
+    var allowsMediaCondition: Bool { return self != .startListening }
+
+    func allows(_ binding: CarPlayButtonBinding) -> Bool {
+        return allowedButtons.contains(binding.button) && (allowsMediaCondition || !binding.requiresMediaListening)
+    }
+
+    var eventCommands: [[String: Any]]? {
         switch self {
         case .previousItem: return CarPlayShortcut.previousItem.eventCommands
         case .select: return CarPlayShortcut.select.eventCommands
@@ -30,6 +40,7 @@ enum CarPlayButtonAction: String, CaseIterable, Codable {
         case .down: return CarPlayDirection.down.eventCommands
         case .left: return CarPlayDirection.left.eventCommands
         case .right: return CarPlayDirection.right.eventCommands
+        case .startListening, .stopListening: return nil
         }
     }
 
@@ -44,29 +55,34 @@ enum CarPlayButtonAction: String, CaseIterable, Codable {
         case .down: return "下"
         case .left: return "左"
         case .right: return "右"
+        case .startListening: return "开启媒体按键"
+        case .stopListening: return "关闭媒体按键"
         }
     }
 }
 
-/// 绑定由按键及媒体按键是否必须开启组成。
+/// 绑定由按键、单击或双击、媒体按键是否必须开启组成。
 struct CarPlayButtonBinding: Equatable, Encodable {
     let button: CarPlayInputButton
+    let doubleClick: Bool
     let requiresMediaListening: Bool
 
-    init(button: CarPlayInputButton, requiresMediaListening: Bool = false) {
+    init(button: CarPlayInputButton, doubleClick: Bool = false, requiresMediaListening: Bool = false) {
         self.button = button
+        self.doubleClick = doubleClick
         self.requiresMediaListening = requiresMediaListening
     }
 
     var title: String {
-        return requiresMediaListening ? "\(button.title) · 媒体开启时" : button.title
+        let press = doubleClick ? "\(button.title) · 双击" : button.title
+        return requiresMediaListening ? "\(press) · 媒体开启时" : press
     }
 }
 
 struct CarPlayButtonMapping: Codable {
     private enum CodingKeys: String, CodingKey { case bindings }
 
-    /// 兼容旧绑定格式，只读取原本是单击的绑定。
+    /// 兼容缺少点击方式或媒体条件的旧格式。
     private struct SavedBinding: Decodable {
         let button: CarPlayInputButton
         let requiresMediaListening: Bool?
@@ -77,9 +93,11 @@ struct CarPlayButtonMapping: Codable {
 
     init() {
         bindings = [
-            .previousItem: .init(button: .volumeUp),
-            .select: .init(button: .playPause),
-            .nextItem: .init(button: .volumeDown)
+            .previousItem: .init(button: .volumeUp, requiresMediaListening: true),
+            .select: .init(button: .playPause, requiresMediaListening: true),
+            .nextItem: .init(button: .volumeDown, requiresMediaListening: true),
+            .startListening: .init(button: .volumeUp, doubleClick: true),
+            .stopListening: .init(button: .volumeDown, doubleClick: true, requiresMediaListening: true)
         ]
     }
 
@@ -90,8 +108,10 @@ struct CarPlayButtonMapping: Codable {
         while !saved.isAtEnd {
             let rawAction = try saved.decode(String.self)
             let entry = try saved.decode(SavedBinding.self)
-            guard let action = CarPlayButtonAction(rawValue: rawAction), entry.doubleClick != true else { continue }
-            bindings[action] = CarPlayButtonBinding(button: entry.button, requiresMediaListening: entry.requiresMediaListening ?? false)
+            guard let action = CarPlayButtonAction(rawValue: rawAction) else { continue }
+            let binding = CarPlayButtonBinding(button: entry.button, doubleClick: entry.doubleClick ?? false,
+                                               requiresMediaListening: entry.requiresMediaListening ?? false)
+            if action.allows(binding) { bindings[action] = binding }
         }
     }
 
@@ -114,60 +134,44 @@ struct CarPlayButtonMapping: Codable {
     }
 
     /// 媒体按键已开启时优先使用专用绑定，其他情况使用普通绑定。
-    func resolvedAction(for button: CarPlayInputButton, mediaListening: Bool) -> CarPlayButtonAction? {
+    func resolvedAction(for button: CarPlayInputButton, doubleClick: Bool = false, mediaListening: Bool) -> CarPlayButtonAction? {
         if mediaListening {
-            let restricted = CarPlayButtonBinding(button: button, requiresMediaListening: true)
+            let restricted = CarPlayButtonBinding(button: button, doubleClick: doubleClick, requiresMediaListening: true)
             if let action = self.action(for: restricted) { return action }
         }
-        return action(for: CarPlayButtonBinding(button: button))
+        return action(for: CarPlayButtonBinding(button: button, doubleClick: doubleClick))
     }
 
-    /// 按键和媒体开启条件相同时才冲突，保留已经保存的绑定。
+    /// 按键、点击方式及媒体开启条件相同时才冲突。
     @discardableResult
     mutating func assign(_ binding: CarPlayButtonBinding?, to action: CarPlayButtonAction) -> Bool {
-        if let binding, let existing = self.action(for: binding), existing != action { return false }
+        if let binding {
+            guard action.allows(binding) else { return false }
+            if let existing = self.action(for: binding), existing != action { return false }
+        }
         bindings[action] = binding
         return true
     }
 }
 
-/// 匹配固定的音量加、音量减、音量加序列，保留未匹配的普通输入。
-struct MediaButtonToggleSequence {
-    static let stepInterval = DispatchTimeInterval.milliseconds(1500)
-    static let buttons: [CarPlayInputButton] = [.volumeUp, .volumeDown, .volumeUp]
-    static var title: String { return buttons.map(\.title).joined(separator: " → ") }
-    private var pending: [CarPlayInputButton] = []
-    private(set) var deadline: DispatchTime?
+/// 第一击立即按单击处理，只有可执行的第二击才消费为双击。
+struct CarPlayButtonClicks {
+    static let defaultIntervalMilliseconds = 1500
+    static let intervalRange = 100...3000
+    private var firstClicks: [CarPlayInputButton: DispatchTime] = [:]
 
-    var matchedCount: Int { return pending.count }
-
-    mutating func receive(_ button: CarPlayInputButton, at receivedAt: DispatchTime)
-        -> (unmatched: [CarPlayInputButton], shouldToggle: Bool) {
-        var unmatched: [CarPlayInputButton] = []
-        if let deadline, receivedAt > deadline { unmatched = flush() }
-
-        if button == Self.buttons[pending.count] {
-            pending.append(button)
-            if pending.count == Self.buttons.count {
-                _ = flush()
-                return (unmatched, true)
-            }
-        } else {
-            unmatched.append(contentsOf: flush())
-            if button == Self.buttons[0] {
-                pending.append(button)
-            } else {
-                unmatched.append(button)
-            }
+    mutating func isDoubleClick(_ button: CarPlayInputButton, at time: DispatchTime,
+                                intervalMilliseconds: Int, hasDoubleAction: Bool) -> Bool {
+        if hasDoubleAction, let first = firstClicks[button], time >= first,
+           time <= first + .milliseconds(intervalMilliseconds) {
+            firstClicks.removeValue(forKey: button)
+            return true
         }
-        deadline = pending.isEmpty ? nil : receivedAt + Self.stepInterval
-        return (unmatched, false)
+        firstClicks[button] = time
+        return false
     }
 
-    mutating func flush() -> [CarPlayInputButton] {
-        let result = pending
-        pending.removeAll()
-        deadline = nil
-        return result
+    mutating func reset(_ buttons: [CarPlayInputButton]) {
+        for button in buttons { firstClicks.removeValue(forKey: button) }
     }
 }

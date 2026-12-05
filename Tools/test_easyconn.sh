@@ -6,6 +6,8 @@ trap 'rm -rf "$work_dir"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/App/EasyConnWire.swift" "$project_root/App/EasyConnSender.swift" "$project_root/App/RuntimeDiagnostics.swift" \
   "$project_root/App/InstrumentVideoTranscoder.swift" "$project_root/Sources/TDSCarKitCore/InstrumentVideoProfile.swift" \
+  "$project_root/App/InstrumentButtonBadge.swift" "$project_root/Sources/TDSCarKitCore/CarPlayButtonMapping.swift" \
+  "$project_root/Sources/TDSCarKitCore/CarPlayShortcut.swift" \
   "$project_root/Sources/TDSCarKitCore/InstrumentWeather.swift" \
   "$project_root/Sources/TDSCarKitCore/H264BitstreamInfo.swift" \
   "$project_root/Sources/TDSCarKitCore/AnnexB.swift" "$project_root/Sources/TDSCarKitCore/Binary.swift" \

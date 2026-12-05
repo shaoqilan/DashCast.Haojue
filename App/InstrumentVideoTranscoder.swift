@@ -21,6 +21,10 @@ final class InstrumentVideoTranscoder {
     private var epoch: CMTime?
     private var nextOutputTime: CMTime?
     private var pendingImage: CVPixelBuffer?
+    private var latestImage: CVPixelBuffer?
+    private var buttonFeedback: (button: CarPlayInputButton, expires: CMTime)?
+    private var renderedButton: CarPlayInputButton?
+    private static let buttonFeedbackDuration = CMTime(value: 700, timescale: 1000)
     private let clock: () -> CMTime
     private let frameDuration = CMTime(value: 1, timescale: Int32(InstrumentVideoProfile.maximumFPS))
     private(set) var outputSize: InstrumentVideoProfile.Size = .haojueInstrument
@@ -49,6 +53,7 @@ final class InstrumentVideoTranscoder {
         if let encoder { VTCompressionSessionInvalidate(encoder) }
         decoder = nil; encoder = nil; inputFormat = nil
         epoch = nil; nextOutputTime = nil; pendingImage = nil
+        latestImage = nil; buttonFeedback = nil; renderedButton = nil
         forceIDR = true; needsInputKeyframe = true
     }
     /// 在握手应答之前验证编码器能否使用仪表请求的尺寸。
@@ -57,6 +62,12 @@ final class InstrumentVideoTranscoder {
         if encoder == nil { try createEncoder() }
     }
     func requestKeyframe() { forceIDR = true }
+
+    /// 保留最近的按键图标；连续触发同一按键只延长显示时间。
+    func showButtonFeedback(_ button: CarPlayInputButton) {
+        guard latestImage != nil else { return }
+        buttonFeedback = (button, CMTimeAdd(clock(), Self.buttonFeedbackDuration))
+    }
 
     /// 始终先解码以保持参考帧链，仅在重新编码前按上限节流；不直接丢弃压缩 P 帧。
     func process(_ sample: CMSampleBuffer, keyframe: Bool, forceOutput: Bool = false) throws -> (sample: CMSampleBuffer, keyframe: Bool)? {
@@ -88,13 +99,17 @@ final class InstrumentVideoTranscoder {
             VideoFrameDiagnostics.shared.record(\.frameRateSkipped)
         }
         pendingImage = image
+        latestImage = image
         return try encodePendingFrameIfReady(forceOutput: forceOutput)
     }
 
-    /// 编码限帧窗口内留下的最新画面，也供输入静止后的仪表拉帧使用。
+    /// 静止时只在图标状态变化后使用最近一帧，正常输入继续沿用原有编码节奏。
     func encodePendingFrameIfReady(forceOutput: Bool = false) throws -> (sample: CMSampleBuffer, keyframe: Bool)? {
-        guard let image = pendingImage else { return nil }
+        guard pendingImage != nil || buttonFeedback != nil || renderedButton != nil else { return nil }
         let now = clock()
+        if let feedback = buttonFeedback, CMTimeCompare(now, feedback.expires) >= 0 { buttonFeedback = nil }
+        let button = buttonFeedback?.button
+        guard let image = pendingImage ?? (button != renderedButton ? latestImage : nil) else { return nil }
         if !forceOutput, let nextOutputTime, CMTimeCompare(now, nextOutputTime) < 0 { return nil }
         pendingImage = nil
         if encoder == nil { try createEncoder() }
@@ -110,7 +125,9 @@ final class InstrumentVideoTranscoder {
         let translated = resized.transformed(by: CGAffineTransform(translationX: (bounds.width - resized.extent.width) / 2 - resized.extent.minX,
             y: (bounds.height - resized.extent.height) / 2 - resized.extent.minY))
         let background = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: bounds)
-        context.render(translated.composited(over: background), to: pixels, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let video = translated.composited(over: background)
+        let badge = button.flatMap { InstrumentButtonBadge.image(for: $0, in: translated.extent.intersection(bounds)) }
+        context.render(badge?.composited(over: video) ?? video, to: pixels, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
         let origin = epoch ?? now
         epoch = origin
         let presentation = CMTimeSubtract(now, origin)
@@ -126,6 +143,7 @@ final class InstrumentVideoTranscoder {
         guard result.signal.wait(timeout: .now() + 3) == .success else { throw Failure.unavailable("编码输出超时") }
         guard result.status == noErr else { throw Failure.operation("编码输出", result.status) }
         guard let output = result.sample else { return nil }
+        renderedButton = button
         if !forceOutput, let nextOutputTime {
             // 按原时间表推进，最多保留半帧的补偿，避免迟到累积或长时间静止后突发输出。
             let scheduled = CMTimeAdd(nextOutputTime, frameDuration)

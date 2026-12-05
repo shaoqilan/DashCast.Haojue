@@ -71,6 +71,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private(set) var events: [Event] = []
     private static let mappingsKey = "dashCastButtonMappings"
     private static let volumeListeningKey = "dashCastVolumeButtonListeningEnabled"
+    private static let doubleClickIntervalKey = "dashCastDoubleClickIntervalMilliseconds"
     private var mapping: CarPlayButtonMapping = {
         guard let data = UserDefaults.standard.data(forKey: CarPlayButtonListener.mappingsKey),
               let saved = try? JSONDecoder().decode(CarPlayButtonMapping.self, from: data) else {
@@ -78,8 +79,20 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
         return saved
     }()
-    private var mediaToggleSequence = MediaButtonToggleSequence()
+    private var clicks = CarPlayButtonClicks()
     var onCarPlayRequest: ((String, [[String: Any]]) -> Bool)?
+    var onButtonFeedback: ((CarPlayInputButton) -> Void)?
+
+    var doubleClickIntervalMilliseconds: Int {
+        let saved = UserDefaults.standard.integer(forKey: Self.doubleClickIntervalKey)
+        return CarPlayButtonClicks.intervalRange.contains(saved) ? saved : CarPlayButtonClicks.defaultIntervalMilliseconds
+    }
+
+    func setDoubleClickIntervalMilliseconds(_ milliseconds: Int) {
+        guard CarPlayButtonClicks.intervalRange.contains(milliseconds) else { return }
+        UserDefaults.standard.set(milliseconds, forKey: Self.doubleClickIntervalKey)
+        clicks = CarPlayButtonClicks()
+    }
 
     func binding(for action: CarPlayButtonAction) -> CarPlayButtonBinding? {
         return mapping.binding(for: action)
@@ -100,6 +113,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         let data = try JSONEncoder().encode(updated)
         UserDefaults.standard.set(data, forKey: Self.mappingsKey)
         mapping = updated
+        clicks = CarPlayButtonClicks()
     }
 
     /// 把音量控件放到页面之外；切换标签时仍附着在根视图上。
@@ -119,6 +133,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
     /// 设置页只开启媒体按键，音量监听由独立开关控制。
     func enableMediaListening() throws {
+        guard !isMediaListening else { return }
         cancelPlaybackResume()
         cancelDeferredStart()
         try startPlayback()
@@ -148,9 +163,9 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     private func requestMediaListening(allowNewBackgroundSession: Bool) throws -> AutomationStartResult {
-        cancelPlaybackResume()
         if isMediaListening { return .running }
         if isStartPending { return .waiting }
+        cancelPlaybackResume()
         guard !acquired else {
             throw ConfigurationError("上次监听的音频会话尚未释放，请先关闭按键监听再重试。")
         }
@@ -316,7 +331,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             previousInfo = Self.isListenerNowPlaying(currentInfo) ? nil : currentInfo
             registerCommands()
             guard candidate.play() else { throw AudioUnavailable(code: nil) }
-            cancelMediaToggleSequence()
+            clicks.reset([.previousTrack, .nextTrack, .playPause])
             updateNowPlaying()
             prepareVolumeRestoration(audioSession)
             publish("媒体键监听已开启 · 静音播放中 · 已设置 Now Playing")
@@ -356,7 +371,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private func stopVolumeListening() {
         guard isVolumeListening else { return }
         generation = UUID()
-        cancelMediaToggleSequence()
+        clicks.reset([.volumeUp, .volumeDown])
         volumeObservation?.invalidate(); volumeObservation = nil
         stopObservingAudioSessionIfIdle()
         originalVolume = nil
@@ -368,7 +383,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     /// 清理本轮媒体命令，保留独立的音量监听。
     private func stopMediaListening(reason: String) {
         mediaGeneration = UUID()
-        if isMediaListening { cancelMediaToggleSequence() }
+        clicks.reset([.previousTrack, .nextTrack, .playPause])
         wasOtherAudioPlaying = false
         mediaOutputIDs = []
         for (command, target, enabled) in registrations {
@@ -475,9 +490,10 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         for (command, button) in commands {
             let enabled = command.isEnabled
             let target = command.addTarget { [weak self] _ in
+                let receivedAt = DispatchTime.now()
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.isMediaListening, self.mediaGeneration == round else { return }
-                    self.handleInput(button)
+                    self.handleInput(button, at: receivedAt)
                 }
                 return .success
             }
@@ -486,69 +502,51 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// 执行符合当前媒体状态的普通按键映射。
-    private func handleInput(_ button: CarPlayInputButton) {
-        guard let action = mapping.resolvedAction(for: button, mediaListening: isMediaListening) else {
-            recordEvent(button.title, actionTitle: nil, result: "未绑定操作")
-            return
-        }
-        let result = onCarPlayRequest?(action.title, action.eventCommands) == true ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送"
-        recordEvent(button.title, actionTitle: action.title, result: result)
-    }
-
-    /// 优先识别固定音量序列，超时或不匹配时再执行普通映射。
-    private func handleVolumeInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
-        let expired = mediaToggleSequence.deadline.map { receivedAt > $0 } ?? false
-        let step = mediaToggleSequence.receive(button, at: receivedAt)
-        if DiagnosticFileLog.shared.isEnabled {
-            let timestamp = String(format: "%.3f", Double(receivedAt.uptimeNanoseconds) / 1_000_000)
-            let matched = step.shouldToggle ? MediaButtonToggleSequence.buttons.count : mediaToggleSequence.matchedCount
-            RuntimeDiagnostics.shared.record("[媒体按键序列] \(button.title) KVO时间=\(timestamp)ms 匹配=\(matched)/3 前一步已超时=\(expired) 普通映射=\(step.unmatched.count)")
-        }
-        step.unmatched.forEach { handleInput($0) }
-        if step.shouldToggle {
-            toggleMediaListeningFromVolumeKeys()
-            return
-        }
-
-        guard let deadline = mediaToggleSequence.deadline else {
-            restoreOriginalVolume()
-            return
-        }
-
+    /// 第一击立即执行单击映射，同键第二击命中时执行双击映射。
+    private func handleInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
+        let mediaListening = isMediaListening
         let round = generation
-        DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
-            guard let self, self.generation == round, self.mediaToggleSequence.deadline == deadline else { return }
-            self.flushMediaToggleSequence()
+        let isVolume = button == .volumeUp || button == .volumeDown
+        let doubleAction = mapping.resolvedAction(for: button, doubleClick: true, mediaListening: mediaListening)
+        let doubleClick = clicks.isDoubleClick(button, at: receivedAt,
+            intervalMilliseconds: doubleClickIntervalMilliseconds, hasDoubleAction: doubleAction != nil)
+        let action = doubleClick ? doubleAction : mapping.resolvedAction(for: button, mediaListening: mediaListening)
+        let input = "\(button.title) · \(doubleClick ? "双击" : "单击")"
+        guard let action else {
+            recordEvent(input, actionTitle: nil, result: "未绑定操作")
+            return
         }
-    }
-
-    private func flushMediaToggleSequence() {
-        let inputs = mediaToggleSequence.flush()
-        guard !inputs.isEmpty else { return }
-        RuntimeDiagnostics.shared.record("[媒体按键序列] 等待下一步超时，按普通映射处理 \(inputs.map(\.title).joined(separator: " → "))")
-        inputs.forEach { handleInput($0) }
-        restoreOriginalVolume()
-    }
-
-    private func cancelMediaToggleSequence() {
-        _ = mediaToggleSequence.flush()
-    }
-
-    private func toggleMediaListeningFromVolumeKeys() {
-        let input = MediaButtonToggleSequence.title
-        let action = isMediaListening ? "关闭媒体按键" : "开启媒体按键"
+        if let commands = action.eventCommands {
+            let submitted = onCarPlayRequest?(action.title, commands) == true
+            if submitted {
+                if isVolume && mediaListening && generation == round { restoreOriginalVolume() }
+                onButtonFeedback?(button)
+            }
+            recordEvent(input, actionTitle: action.title, result: submitted ? "已提交给 CarPlay" : "CarPlay 未就绪，未发送")
+            return
+        }
         do {
-            if isMediaListening {
-                restoreOriginalVolume()
-                try disableMediaListening()
-                recordEvent(input, actionTitle: action, result: "媒体按键已关闭")
-            } else {
+            switch action {
+            case .startListening:
+                guard !isMediaListening else {
+                    recordEvent(input, actionTitle: action.title, result: "媒体按键已开启，跳过重复开启")
+                    return
+                }
                 let state = try requestMediaListening(allowNewBackgroundSession: false)
-                recordEvent(input, actionTitle: action, result: state.rawValue)
+                if state == .running { onButtonFeedback?(button) }
+                recordEvent(input, actionTitle: action.title, result: state.rawValue)
+            case .stopListening:
+                guard needsMediaStop else {
+                    recordEvent(input, actionTitle: action.title, result: "媒体按键已关闭，跳过重复关闭")
+                    return
+                }
+                try disableMediaListening()
+                if mediaListening { onButtonFeedback?(button) }
+                recordEvent(input, actionTitle: action.title, result: "媒体按键已关闭")
+            default: break
             }
         } catch {
-            recordEvent(input, actionTitle: action, result: error.localizedDescription)
+            recordEvent(input, actionTitle: action.title, result: error.localizedDescription)
         }
     }
 
@@ -618,7 +616,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                 } else {
                     return
                 }
-                self.handleVolumeInput(button, at: receivedAt)
+                self.handleInput(button, at: receivedAt)
             }
         }
     }

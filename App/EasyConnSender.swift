@@ -474,6 +474,16 @@ final class EasyConnSender {
         timer.setEventHandler { [weak self] in self?.send(EasyConnWire.business(0x70000000), id: id) }
         heartbeat = timer; timer.resume()
     }
+
+    /// 按键反馈只叠加到正在发送的真实 CarPlay 视频。
+    func showButtonFeedback(_ button: CarPlayInputButton) {
+        queue.async { [weak self] in
+            guard let self, self.connectionState == .connected, self.started,
+                  self.capture != nil, !self.usingPlaceholder else { return }
+            self.transcoder.showButtonFeedback(button)
+        }
+    }
+
     func enqueue(_ sample: CMSampleBuffer, keyframe: Bool) {
         guard slots.wait(timeout: .now()) == .success else {
             VideoFrameDiagnostics.shared.record(\.transcodeQueueDropped)
