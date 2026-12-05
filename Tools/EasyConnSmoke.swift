@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreImage
 import VideoToolbox
 
 private final class FrameResult {
@@ -250,6 +251,7 @@ enum EasyConnSmoke {
         var produceFrames = false
         let sourceRun = UUID()
         let sourceStream = UUID()
+        let mediaID = UUID()
         sender.setCarPlayInputRun(sourceRun)
         func submitFrame() {
             _ = sender.enqueueCarPlay(annex, resumesAfterLoss: false, run: sourceRun, stream: sourceStream)
@@ -264,7 +266,9 @@ enum EasyConnSmoke {
         timer.setEventHandler {
             if let command = try? String(contentsOfFile: commandPath, encoding: .utf8) {
                 // 等待 10920 的异步 accept 完成，避免把连接建立竞态误判为音乐测试失败。
-                if command.hasPrefix("music"), sender.connectionSnapshot() != .connected { return }
+                if command.hasPrefix("music") || command == "media" {
+                    guard sender.connectionSnapshot() == .connected else { return }
+                }
                 try? FileManager.default.removeItem(atPath: commandPath)
                 if command == "restart" { produceFrames = false; sender.start(host: CommandLine.arguments[1]) }
                 if command == "stop" { sender.stop() }
@@ -275,6 +279,23 @@ enum EasyConnSmoke {
                     try? "ready".write(toFile: commandPath + ".idle-ready", atomically: true, encoding: .utf8)
                 }
                 if command == "animate" { produceFrames = true }
+                if command == "media" {
+                    sender.setCarPlayInputRun(nil)
+                    let image = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.2, alpha: 1))
+                        .cropped(to: CGRect(x: 0, y: 0, width: 96, height: 64))
+                    sender.beginMedia(id: mediaID, frame: image, quality: .init()) { result in
+                        if case .failure(let error) = result { fatalError(error.localizedDescription) }
+                        sender.setCarPlayInputRun(sourceRun)
+                        submitFrame()
+                        _ = sender.snapshot()
+                        try? "ready".write(toFile: commandPath + ".media-ready", atomically: true, encoding: .utf8)
+                    }
+                }
+                if command == "media-stop" {
+                    submitFrame()
+                    produceFrames = true
+                    sender.endMedia(ids: [mediaID], placeholder: placeholder)
+                }
                 if command.hasPrefix("music"), let status = Int(command.dropFirst(5)) {
                     sender.sendMusicTest(status: status) { result in print("Music test write: \(result)") }
                 }

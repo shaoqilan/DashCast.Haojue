@@ -39,6 +39,7 @@ final class DashCastTabBarController: UITabBarController {
         set { UserDefaults.standard.set(newValue, forKey: experimentsKey) }
     }
     private var castingPage: UIViewController?
+    private var mediaPage: UIViewController?
     private var settingsPage: UIViewController?
     private let experimentPage = ExperimentViewController()
 
@@ -59,6 +60,9 @@ final class DashCastTabBarController: UITabBarController {
         let casting = CarPlayNavigationController(rootViewController: receiver)
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
+        let media = CarPlayNavigationController(rootViewController: receiver.makeMediaController())
+        media.tabBarItem = UITabBarItem(title: "媒体", image: UIImage(systemName: "photo.on.rectangle"), tag: 3)
+
         // 实验入口名称与图标固定，后续测试仅替换页面内容。
         experimentPage.tabBarItem = UITabBarItem(title: "实验", image: UIImage(systemName: "flask"), tag: 1)
 
@@ -66,6 +70,7 @@ final class DashCastTabBarController: UITabBarController {
         settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
 
         castingPage = casting
+        mediaPage = media
         settingsPage = settings
         refreshExperimentTab()
         DashCastAutomationAccess.buttonListener.setVolumeControlHost(view)
@@ -73,9 +78,9 @@ final class DashCastTabBarController: UITabBarController {
 
     /// 更新标签可见性，保留当前仍可见的页面。
     func refreshExperimentTab() {
-        guard let castingPage, let settingsPage else { return }
+        guard let castingPage, let mediaPage, let settingsPage else { return }
         let selection = selectedViewController
-        let pages = Self.experimentsEnabled ? [castingPage, experimentPage, settingsPage] : [castingPage, settingsPage]
+        let pages = Self.experimentsEnabled ? [castingPage, mediaPage, experimentPage, settingsPage] : [castingPage, mediaPage, settingsPage]
         setViewControllers(pages, animated: false)
         if let selection, pages.contains(where: { $0 === selection }) {
             selectedViewController = selection

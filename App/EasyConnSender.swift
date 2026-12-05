@@ -1,8 +1,9 @@
 import Foundation
 import Network
 import AVFoundation
+import CoreImage
 
-/// 实验性 Windows 亿连明文子集：邀请后由仪表反向连接、按需拉取真实 CarPlay 视频。
+/// 亿连明文投屏：仪表反向连接后按需拉取当前来源的 H.264 视频。
 final class EasyConnSender {
     enum ConnectionState { case disconnected, connecting, connected }
     private var connectionState = ConnectionState.disconnected
@@ -41,7 +42,13 @@ final class EasyConnSender {
     private var awaitingKeyframe = true
     private var dimensions = CMVideoDimensions(width: 0, height: 0)
     private var configuredDimensions = CMVideoDimensions(width: Int32(InstrumentVideoProfile.width), height: Int32(InstrumentVideoProfile.height))
-    private let transcoder = InstrumentVideoTranscoder()
+    private var transcoder = InstrumentVideoTranscoder()
+    private var mediaID: UUID?
+    private var mediaFrame: CIImage?
+    private let mediaSlot = DispatchSemaphore(value: 1)
+    private var carPlayQuality = InstrumentVideoProfile.Quality()
+    private var lastCarPlayFrameTime: TimeInterval?
+    private var mediaRestoration: UUID?
     private var carPlayInputRun: UUID?
     private var carPlayInputStream: UUID?
     private var sourceSampleBuilder = H264SampleBufferBuilder()
@@ -245,7 +252,14 @@ final class EasyConnSender {
             log("原始输入尺寸=\(size.width)×\(size.height)，仪表请求=\(capture.width)×\(capture.height)；经解码、等比缩放和重新编码后输出 \(configuredDimensions.width)×\(configuredDimensions.height)。")
         }
     }
-    private func needKeyframe() { transcoder.requestKeyframe(); DispatchQueue.main.async { [weak self] in self?.onNeedsKeyframe?() } }
+    private func needKeyframe() {
+        transcoder.requestKeyframe()
+        if mediaID != nil {
+            transcoder.repeatLatestFrame()
+        } else if carPlayInputRun != nil {
+            DispatchQueue.main.async { [weak self] in self?.onNeedsKeyframe?() }
+        }
+    }
     private func invite(run: UUID) {
         guard invitation == nil else { return }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: invitationPort)!, using: .tcp)
@@ -420,7 +434,7 @@ final class EasyConnSender {
                 capture = config; configurationID = UUID(); h264 = []; h264Bytes = 0; awaitingKeyframe = true
                 if !startupGOP.isEmpty {
                     h264 = startupGOP; h264Bytes = startupBytes; awaitingKeyframe = false
-                    let origin = usingPlaceholder ? "占位" : "真实 CarPlay"
+                    let origin = mediaID != nil ? "媒体" : usingPlaceholder ? "占位" : "真实 CarPlay"
                     log("已准备当前\(origin)画面供仪表起播：\(startupGOP.count) 个 H.264 样本 / \(startupBytes) 字节。")
                 }
                 let reply: Data
@@ -441,7 +455,7 @@ final class EasyConnSender {
                 needKeyframe()
             } else if command == 112, channel.phase == 2 {
                 started = true; channel.phase = 3; send(EasyConnWire.control(113), id: id)
-                status("已协商，等待仪表拉取真实 CarPlay 视频…")
+                status("已协商，等待仪表拉取画面…")
             } else {
                 let detail = String(format: "cmd=0x%04X bytes=%d phase=%d expected=%@", command, packet.body.count, channel.phase, expectedControlCommand(channel.phase))
                 throw EasyConnWire.Failure.invalid("控制命令或配置顺序不支持：" + detail)
@@ -478,7 +492,7 @@ final class EasyConnSender {
     func setButtonFeedback(_ button: CarPlayInputButton?) {
         queue.async { [weak self] in
             guard let self, self.connectionState == .connected, self.started,
-                  self.capture != nil, !self.usingPlaceholder else { return }
+                  self.capture != nil, self.mediaID == nil, !self.usingPlaceholder else { return }
             self.transcoder.setButtonFeedback(button)
         }
     }
@@ -492,15 +506,19 @@ final class EasyConnSender {
             if self.carPlayInputStream != stream {
                 self.carPlayInputStream = stream
                 self.sourceSampleBuilder = H264SampleBufferBuilder()
-                if !self.usingPlaceholder {
+                self.lastCarPlayFrameTime = nil
+                if self.mediaID == nil && !self.usingPlaceholder {
                     self.lastInputKeyframe = nil
                     self.discardVideoReferenceFrames()
                 }
             }
             do {
                 guard let (sample, keyframe, _) = try self.sourceSampleBuilder.makeSample(accessUnit: accessUnit) else { return }
+                self.lastCarPlayFrameTime = ProcessInfo.processInfo.systemUptime
+                guard self.mediaID == nil else { return }
                 self.transcode(sample, keyframe: keyframe, resumesAfterLoss: resumesAfterLoss)
             } catch {
+                guard self.mediaID == nil else { return }
                 self.lastInputKeyframe = nil
                 self.recoverVideoTranscoding(after: error)
             }
@@ -532,7 +550,9 @@ final class EasyConnSender {
 
         do {
             if self.transcoder.needsInputKeyframe && !keyframe { self.needKeyframe(); return }
-            try self.storeLiveOutput(self.transcoder.process(sample, keyframe: keyframe))
+            let output = try self.transcoder.process(sample, keyframe: keyframe)
+            try self.storeLiveOutput(output)
+            if output != nil { self.mediaRestoration = nil }
         } catch {
             self.recoverVideoTranscoding(after: error)
         }
@@ -546,6 +566,10 @@ final class EasyConnSender {
     /// 清理失败的转码状态，等待源关键帧恢复仪表画面。
     private func recoverVideoTranscoding(after error: Error) {
         discardVideoReferenceFrames()
+        if let mediaFrame {
+            do { try storeLiveOutput(transcoder.processImage(mediaFrame, forceOutput: true)) }
+            catch { log("媒体关键帧恢复失败：\(error.localizedDescription)") }
+        }
         log("视频转码失败：\(error.localizedDescription)"); needKeyframe()
     }
 
@@ -611,14 +635,25 @@ final class EasyConnSender {
 
     /// 输出队列保留完整参考帧链；每次拉帧只返回一个访问单元。
     private func storeEncoded(_ sample: CMSampleBuffer, keyframe: Bool) throws {
+        appendEncoded(try prepareEncoded(sample, keyframe: keyframe), keyframe: keyframe)
+    }
+
+    private func prepareEncoded(_ sample: CMSampleBuffer, keyframe: Bool) throws
+        -> (annex: Data, format: CMFormatDescription, size: CMVideoDimensions) {
         guard let format = CMSampleBufferGetFormatDescription(sample) else { throw EasyConnWire.Failure.invalid("编码帧缺少格式") }
         let size = CMVideoFormatDescriptionGetDimensions(format)
         guard size.width == configuredDimensions.width, size.height == configuredDimensions.height else {
             throw EasyConnWire.Failure.invalid("转码输出尺寸错误：\(size.width)×\(size.height)")
         }
-        if sourceFormat == nil { logSourceFormat(format, origin: usingPlaceholder ? "仪表占位编码输出" : "仪表 Baseline 编码输出") }
+        return (try Self.annexB(sample, keyframe: keyframe), format, size)
+    }
+
+    private func appendEncoded(_ frame: (annex: Data, format: CMFormatDescription, size: CMVideoDimensions), keyframe: Bool) {
+        let (annex, format, size) = frame
+        if sourceFormat == nil {
+            logSourceFormat(format, origin: mediaID != nil ? "仪表媒体编码输出" : usingPlaceholder ? "仪表占位编码输出" : "仪表 Baseline 编码输出")
+        }
         sourceFormat = format; dimensions = size
-        let annex = try Self.annexB(sample, keyframe: keyframe)
         encodedFrames += 1; encodedBytes += annex.count
         if keyframe { startupGOP = []; startupBytes = 0 }
         if keyframe || !startupGOP.isEmpty {
@@ -638,10 +673,11 @@ final class EasyConnSender {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastStatus >= 2 else { return }
         lastStatus = now
-        status("CarPlay 收帧 \(received) · 已发 \(sent) 帧 / \(sentBytes / 1024) KB\(sent == 0 ? " · 等待真实视频" : "")")
+        let source = mediaID != nil ? "媒体投送" : "CarPlay 收帧 \(received)"
+        status("\(source) · 已发 \(sent) 帧 / \(sentBytes / 1024) KB\(sent == 0 ? " · 等待画面" : "")")
         if now - lastStatisticsLog >= 10 {
             lastStatisticsLog = now
-            log("收到 CarPlay \(received) 帧，已提交发送 \(sent) 个视频包 / \(sentBytes) 字节")
+            log("\(source)，已提交发送 \(sent) 个视频包 / \(sentBytes) 字节")
         }
     }
     /// 开关 CarPlay 输入代次并应用该会话的画质，防止旧帧覆盖新会话或占位画面。
@@ -650,9 +686,80 @@ final class EasyConnSender {
             guard let self else { return }
             self.carPlayInputRun = run
             self.carPlayInputStream = nil
+            self.lastCarPlayFrameTime = nil
+            self.carPlayQuality = quality
             self.sourceSampleBuilder = H264SampleBufferBuilder()
+            guard self.mediaID == nil else { return }
             self.resetVideoOnQueue(quality: quality)
         }
+    }
+
+    /// 先准备新源的首张关键帧，再替换发送缓存；失败时保留当前画面。
+    func beginMedia(id: UUID, frame: CIImage, quality: InstrumentVideoProfile.Quality,
+                    completion: @escaping (Result<Void, Error>) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let result = Result {
+                guard self.connectionState == .connected else { throw EasyConnWire.Failure.invalid("请先连接仪表") }
+                guard let size = InstrumentVideoProfile.Size(width: Int(self.configuredDimensions.width),
+                                                              height: Int(self.configuredDimensions.height)) else {
+                    throw EasyConnWire.Failure.invalid("仪表画面尺寸无效")
+                }
+                let encoder = InstrumentVideoTranscoder()
+                encoder.reset(quality: quality)
+                try encoder.configure(size: size)
+                guard let output = try encoder.processImage(frame, forceOutput: true), output.keyframe else {
+                    throw EasyConnWire.Failure.invalid("无法生成媒体起播关键帧")
+                }
+                let prepared = try self.prepareEncoded(output.sample, keyframe: true)
+                self.resetVideoOnQueue()
+                self.transcoder = encoder
+                self.mediaRestoration = nil
+                self.mediaID = id
+                self.mediaFrame = frame
+                self.appendEncoded(prepared, keyframe: true)
+                VideoFrameDiagnostics.shared.record(\.encoded)
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    /// 视频解码队列最多提交一个尚未处理的像素帧。
+    func offerMediaFrame(id: UUID, frame: CIImage) -> Bool {
+        guard mediaSlot.wait(timeout: .now()) == .success else { return false }
+        queue.async { [weak self, mediaSlot] in
+            defer { mediaSlot.signal() }
+            guard let self, self.mediaID == id, self.connectionState == .connected else { return }
+            self.mediaFrame = frame
+            self.transcoder.stageImage(frame)
+        }
+        return true
+    }
+
+    /// 停止媒体，优先等待已活跃的 CarPlay 送来可解码的关键帧。
+    func endMedia(ids: Set<UUID>, placeholder: CMSampleBuffer?) {
+        queue.async { [weak self] in
+            guard let self, let id = self.mediaID, ids.contains(id) else { return }
+            self.mediaID = nil
+            self.mediaFrame = nil
+            self.resetVideoOnQueue(quality: self.carPlayQuality)
+            self.mediaRestoration = id
+            let freshCarPlay = self.lastCarPlayFrameTime.map { ProcessInfo.processInfo.systemUptime - $0 < 2 } ?? false
+            self.needKeyframe()
+            if freshCarPlay {
+                self.queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    self?.restoreMediaPlaceholder(id: id, sample: placeholder)
+                }
+            } else {
+                self.restoreMediaPlaceholder(id: id, sample: placeholder)
+            }
+        }
+    }
+
+    private func restoreMediaPlaceholder(id: UUID, sample: CMSampleBuffer?) {
+        guard mediaRestoration == id, let sample else { return }
+        do { try storePlaceholder(sample) }
+        catch { log("媒体结束后的占位帧准备失败：\(error.localizedDescription)") }
     }
 
     /// 对照预览只在前台启用；开关不停止仪表编码或发送。
@@ -707,6 +814,14 @@ final class EasyConnSender {
     /// 切换目标尺寸时清空旧尺寸 GOP，并用缓存输入关键帧重新起播。
     private func configureOutput(_ size: InstrumentVideoProfile.Size) throws {
         let changed = configuredDimensions.width != Int32(size.width) || configuredDimensions.height != Int32(size.height)
+        if let mediaFrame {
+            if changed { resetVideoOnQueue(clearInput: false) }
+            configuredDimensions = CMVideoDimensions(width: Int32(size.width), height: Int32(size.height))
+            try transcoder.configure(size: size)
+            transcoder.requestKeyframe()
+            try storeLiveOutput(transcoder.processImage(mediaFrame, forceOutput: true))
+            return
+        }
         if changed {
             let placeholder = usingPlaceholder
             resetVideoOnQueue(clearInput: false)
@@ -731,19 +846,21 @@ final class EasyConnSender {
     /// 占位帧不受实时视频丢帧限流影响；缓存供首次协商，只向已启动接收端发送一次。
     func enqueuePlaceholder(_ sample: CMSampleBuffer) {
         queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                self.resetVideoOnQueue()
-                self.lastInputKeyframe = sample
-                guard let output = try self.transcoder.process(sample, keyframe: true, forceOutput: true) else {
-                    throw EasyConnWire.Failure.invalid("占位画面未产生编码输出")
-                }
-                self.usingPlaceholder = true
-                try self.storeEncoded(output.sample, keyframe: output.keyframe)
-                self.awaitingKeyframe = false
-                self.log("未开启 CarPlay：\(self.configuredDimensions.width)×\(self.configuredDimensions.height) Baseline 占位关键帧已缓存，目标码率 \(self.transcoder.quality.bitrate.bitsPerSecond) bit/s，仅等待拉取一次。")
-            } catch { self.log("占位帧准备失败：\(error.localizedDescription)") }
+            guard let self, self.mediaID == nil else { return }
+            do { try self.storePlaceholder(sample) }
+            catch { self.log("占位帧准备失败：\(error.localizedDescription)") }
         }
+    }
+
+    private func storePlaceholder(_ sample: CMSampleBuffer) throws {
+        resetVideoOnQueue()
+        lastInputKeyframe = sample
+        guard let output = try transcoder.process(sample, keyframe: true, forceOutput: true) else {
+            throw EasyConnWire.Failure.invalid("占位画面未产生编码输出")
+        }
+        usingPlaceholder = true
+        try storeEncoded(output.sample, keyframe: output.keyframe)
+        awaitingKeyframe = false
     }
     static func annexB(_ sample: CMSampleBuffer, keyframe: Bool) throws -> Data {
         guard let format = CMSampleBufferGetFormatDescription(sample), let block = CMSampleBufferGetDataBuffer(sample) else { throw EasyConnWire.Failure.invalid("缺少压缩样本") }

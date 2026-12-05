@@ -206,6 +206,30 @@ try:
         data.sendall(struct.pack('<HHI', 114, 0, 0))
         assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Idle frame was repeated'
         print(f'PASS: cycle {run + 1}: placeholder -> live keyframes -> single placeholder on the same connection')
+        if run == 0:
+            (root / 'command').write_text('media')
+            deadline = time.monotonic() + 15
+            while not (root / 'command.media-ready').exists():
+                assert time.monotonic() < deadline, 'Media did not start'
+                time.sleep(.02)
+            data.sendall(struct.pack('<HHI', 114, 0, 0))
+            media = exact(data, struct.unpack('<I', exact(data, 4))[0])
+            types = [nal[0] & 31 for nal in media.split(b'\x00\x00\x00\x01') if nal]
+            assert {5, 7, 8}.issubset(types) and media != idle
+            data.sendall(struct.pack('<HHI', 114, 0, 0))
+            assert struct.unpack('<I', exact(data, 4))[0] == 0, 'Starting CarPlay interrupted the held media image'
+            (root / 'command').write_text('media-stop')
+            deadline = time.monotonic() + 8
+            while True:
+                assert time.monotonic() < deadline, 'CarPlay did not resume after media stopped'
+                data.sendall(struct.pack('<HHI', 114, 0, 0))
+                restored = exact(data, struct.unpack('<I', exact(data, 4))[0])
+                if restored:
+                    break
+                time.sleep(.03)
+            types = [nal[0] & 31 for nal in restored.split(b'\x00\x00\x00\x01') if nal]
+            assert {5, 7, 8}.issubset(types) and restored != media and restored != idle
+            print('PASS: media holds its picture when CarPlay starts and resumes CarPlay with a keyframe on the same connection')
         request(forward, 0x70000000)
         reverse.settimeout(6)
         command, body = read_business(reverse)

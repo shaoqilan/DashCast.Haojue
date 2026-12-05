@@ -174,7 +174,7 @@ final class CarPlayDashboardView: UIView {
     }
 
     /// 生成中性玻璃胶囊，旧系统使用同色背景回退。
-    private func configureCapsule(_ button: UIButton) {
+    static func capsuleConfiguration() -> UIButton.Configuration {
         var style: UIButton.Configuration
         if #available(iOS 26.0, macCatalyst 26.0, *) {
             style = .glass()
@@ -186,7 +186,11 @@ final class CarPlayDashboardView: UIView {
         }
         style.cornerStyle = .capsule; style.baseForegroundColor = .label
         style.contentInsets = .init(top: 0, leading: 12, bottom: 0, trailing: 12)
-        button.configuration = style
+        return style
+    }
+
+    private func configureCapsule(_ button: UIButton) {
+        button.configuration = Self.capsuleConfiguration()
         button.heightAnchor.constraint(equalToConstant: 48).isActive = true
     }
 

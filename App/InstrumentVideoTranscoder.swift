@@ -20,8 +20,8 @@ final class InstrumentVideoTranscoder {
     private var inputFormat: CMFormatDescription?
     private var epoch: CMTime?
     private var nextOutputTime: CMTime?
-    private var pendingImage: CVPixelBuffer?
-    private var latestImage: CVPixelBuffer?
+    private var pendingImage: CIImage?
+    private var latestImage: CIImage?
     private var buttonFeedback: (button: CarPlayInputButton, expires: CMTime)?
     private var renderedButton: CarPlayInputButton?
     private static let buttonFeedbackDuration = CMTime(value: 700, timescale: 1000)
@@ -100,12 +100,27 @@ final class InstrumentVideoTranscoder {
         guard decoded.status == noErr else { throw Failure.operation("解码输出", decoded.status) }
         guard let image = decoded.image else { return nil }
         needsInputKeyframe = false
+        return try processImage(CIImage(cvPixelBuffer: image), forceOutput: forceOutput)
+    }
+
+    /// 接收已解码的画面，统一应用仪表尺寸、画质和输出节奏。
+    func processImage(_ image: CIImage, forceOutput: Bool = false) throws -> (sample: CMSampleBuffer, keyframe: Bool)? {
+        stageImage(image)
+        return try encodePendingFrameIfReady(forceOutput: forceOutput)
+    }
+
+    /// 有新画面时替换待编码帧，仪表拉取时使用最新画面。
+    func stageImage(_ image: CIImage) {
         if pendingImage != nil {
             VideoFrameDiagnostics.shared.record(\.frameRateSkipped)
         }
         pendingImage = image
         latestImage = image
-        return try encodePendingFrameIfReady(forceOutput: forceOutput)
+    }
+
+    /// 画面静止时也能用最近一帧重建输出关键帧。
+    func repeatLatestFrame() {
+        if pendingImage == nil { pendingImage = latestImage }
     }
 
     /// 静止时只在图标状态变化后使用最近一帧，正常输入继续沿用原有编码节奏。
@@ -124,7 +139,7 @@ final class InstrumentVideoTranscoder {
         guard allocation == kCVReturnSuccess, let pixels else { throw Failure.operation("分配编码画面", allocation) }
         let width = outputSize.width, height = outputSize.height
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
-        let source = CIImage(cvPixelBuffer: image)
+        let source = image
         let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
         let resized = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let translated = resized.transformed(by: CGAffineTransform(translationX: (bounds.width - resized.extent.width) / 2 - resized.extent.minX,

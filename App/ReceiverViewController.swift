@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import CoreImage
 
 /// 本机 CarPlay 与仪表 H.264 投屏控制台，不提供外部接收或 iPad 发送模式。
 final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
@@ -21,8 +22,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var running = false, displayedVideo = false
     private var carPlayControlConnected = false
     private var shortcutChannelReady = false
+    private weak var mediaPage: MediaViewController?
     private var instrumentState = EasyConnSender.ConnectionState.disconnected {
         didSet {
+            mediaPage?.setInstrumentConnected(instrumentState == .connected)
             guard (oldValue == .disconnected) != (instrumentState == .disconnected) else { return }
             updateKeepAlive(reason: instrumentState == .disconnected ? "仪表连接结束" : "开始连接仪表")
         }
@@ -456,6 +459,39 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         form.onSaved = { [weak self] in self?.applySettings($0) }
         return DashCastSettingsPageViewController(form: form)
     }
+
+    func makeMediaController() -> UIViewController {
+        loadViewIfNeeded()
+        let page = MediaViewController(receiver: self, connected: instrumentState == .connected)
+        mediaPage = page
+        return page
+    }
+
+    func beginMedia(id: UUID, frame: CIImage, completion: @escaping (Result<Void, Error>) -> Void) {
+        easyConn.beginMedia(id: id, frame: frame, quality: settings.pictureQuality, completion: completion)
+        if placeholderFrame == nil { preparePlaceholder { _ in } }
+    }
+
+    /// 播放器在自己的队列送帧，直接进入发送端的有界入口。
+    func mediaFrameSink(id: UUID) -> (CIImage) -> Bool {
+        return { [weak sender = easyConn] image in
+            return sender?.offerMediaFrame(id: id, frame: image) ?? false
+        }
+    }
+
+    func endMedia(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        if let placeholderFrame {
+            easyConn.endMedia(ids: ids, placeholder: placeholderFrame)
+            return
+        }
+        preparePlaceholder { [weak self] result in
+            guard let self else { return }
+            if case .failure(let error) = result { self.log("媒体结束后的占位帧准备失败：\(error.localizedDescription)") }
+            self.easyConn.endMedia(ids: ids, placeholder: try? result.get())
+        }
+    }
+
     /// 缓存单张压缩关键帧；绘图在主线程完成，H.264 编码不阻塞界面。
     private func preparePlaceholder(completion: @escaping (Result<CMSampleBuffer, Error>) -> Void) {
         let resolution = settings.resolution
