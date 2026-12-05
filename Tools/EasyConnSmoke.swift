@@ -60,11 +60,12 @@ enum EasyConnSmoke {
         precondition(hdCapture.width == 1280 && hdCapture.height == 720 && hdCapture.framesPerSecond == 30 && hdCapture.bitrate == 4_000_000)
         var badFPS = hd; badFPS.replaceSubrange(4..<8, with: EasyConnWire.little(61))
         rejects { _ = try EasyConnWire.Capture(badFPS) }
-        var badBitrate = hd; badBitrate.replaceSubrange(20..<24, with: EasyConnWire.little(UInt32.max))
-        rejects { _ = try EasyConnWire.Capture(badBitrate) }
+        var advisoryBitrate = hd; advisoryBitrate.replaceSubrange(20..<24, with: EasyConnWire.little(UInt32.max))
+        let advisoryCapture = try EasyConnWire.Capture(advisoryBitrate)
+        precondition(advisoryCapture.bitrate == Int(UInt32.max))
         rejects { _ = try EasyConnWire.Capture(Data(config.prefix(31))) }
         print("PASS: fragmented/coalesced packets, malformed lengths, QR Unicode/special characters/duplicates and H264-only negotiation")
-        print("PASS: legacy zero quality fields and 720p / 30 fps / 4 Mbps capture; invalid FPS and bitrate rejected")
+        print("PASS: legacy zero quality fields, nonzero FPS and advisory bitrate accepted; FPS above 60 rejected")
 
         var capabilities = config
         capabilities.replaceSubrange(12..<16, with: EasyConnWire.little(2))
@@ -153,6 +154,13 @@ enum EasyConnSmoke {
         clock = CMTime(value: 350, timescale: 1_000)
         let resetPull = try paced.encodePendingFrameIfReady()
         precondition(resetPull == nil, "A reset must discard the held frame")
+        paced.reset(quality: .init(frameRate: .fps60, bitrate: .mbps8))
+        clock = .zero
+        let firstFastFrame = try paced.process(sample, keyframe: true)
+        clock = CMTime(value: 17, timescale: 1_000)
+        let secondFastFrame = try paced.process(sample, keyframe: true)
+        precondition(firstFastFrame != nil && secondFastFrame != nil, "60 fps must allow output at the 17 ms slot")
+        precondition(paced.outputSize == .haojueInstrument && paced.quality.bitrate.bitsPerSecond == 8_000_000)
         print("PASS: jitter-tolerant instrument frame pacing, trailing frame and reset")
 
         var feedbackClock = CMTime.zero

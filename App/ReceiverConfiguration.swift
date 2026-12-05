@@ -10,12 +10,20 @@ struct ReceiverConfiguration {
     var port: UInt16 = 7000
     var width = InstrumentVideoProfile.width
     var height = InstrumentVideoProfile.height
+    var maximumFPS = InstrumentVideoProfile.maximumFPS
     var wifiChannel: UInt8 = 36
     var squareCarPlay = false
     // 本机模式只接收视频，音乐仍由 iPhone 输出；不声明虚拟 CarPlay 音频接收能力。
     var audioEnabled = false
     var rightHandDrive = false
     let deviceID: String
+
+    mutating func setDisplay(quality: InstrumentVideoProfile.Quality, instrumentSize: InstrumentVideoProfile.Size) {
+        let dimensions = quality.clarity.inputDimensions(for: instrumentSize)
+        width = dimensions.width
+        height = dimensions.height
+        maximumFPS = quality.frameRate.rawValue
+    }
 
     static func localIPv4Addresses() -> [String] {
         var first: UnsafeMutablePointer<ifaddrs>?

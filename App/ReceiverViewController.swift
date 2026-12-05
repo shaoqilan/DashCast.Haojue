@@ -368,18 +368,18 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         config.port = value.carPlayPort
         config.rightHandDrive = value.rightHandDrive
         config.squareCarPlay = value.squareCarPlay
-        config.width = value.resolution.dimensions.width
-        config.height = value.resolution.dimensions.height
+        let quality = value.pictureQuality
+        config.setDisplay(quality: quality, instrumentSize: value.resolution)
         try config.validate()
         logAudioRoute("CarPlay 启动")
         log("CarPlay 与仪表共用设置中的网络配置，信道=\(network.channel)；手机需连接该 Wi-Fi，不自动读取或覆盖当前 SSID。")
         log("CarPlay 配置的控制端口：\(config.port)；实际监听端口以监听就绪日志为准。")
-        log("请求 CarPlay 分辨率：\(value.resolution.title)；实际视频尺寸以收到的码流为准。")
+        log("请求 CarPlay 分辨率：\(config.width) × \(config.height)，帧率上限 \(config.maximumFPS) fps；实际尺寸和帧率以收到的码流为准。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
         updateVideoFrameSampling()
         displayedVideo = false; lastVideoTime = 0
         let videoRun = UUID()
-        easyConn.setCarPlayInputRun(videoRun)
+        easyConn.setCarPlayInputRun(videoRun, quality: quality)
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(reason: "开始启动 CarPlay")
         pipPlaybackAllowed = true
@@ -504,7 +504,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         let keepAliveEvent: KeepAliveEvent = !previous.locationKeepAlive && value.locationKeepAlive ? .locationEnabledByUser : .stateChanged
         updateKeepAlive(reason: "保活设置更新", event: keepAliveEvent)
         if running { refreshButtons() }
-        if running && (previous.carPlayPort != value.carPlayPort || previous.resolution != value.resolution || previous.rightHandDrive != value.rightHandDrive || previous.ssid != value.ssid || previous.password != value.password || previous.wifiChannel != value.wifiChannel || previous.squareCarPlay != value.squareCarPlay) {
+        if running && (previous.carPlayPort != value.carPlayPort || previous.resolution != value.resolution || previous.rightHandDrive != value.rightHandDrive || previous.ssid != value.ssid || previous.password != value.password || previous.wifiChannel != value.wifiChannel || previous.squareCarPlay != value.squareCarPlay || previous.pictureQuality != value.pictureQuality) {
             log("设置已保存，重新开启 CarPlay 后生效")
         }
     }

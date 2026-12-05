@@ -99,9 +99,9 @@ try:
         # control packet, with no preceding 0x0030 version query.
 
         config = bytearray(32)
-        struct.pack_into('<HHI', config, 0, width, height, 0)
+        struct.pack_into('<HHI', config, 0, width, height, (0, 30, 60)[run])
         struct.pack_into('<I', config, 8, 2)
-        struct.pack_into('<HHI', config, 16, 40, 60000, 4_194_304)
+        struct.pack_into('<HHI', config, 16, 40, 60000, (4_194_304, 6_000_000, 0xFFFFFFFF)[run])
         if run == 2:
             struct.pack_into('<I', config, 12, 2)
             config[24:32] = bytes([9, 1, 1, 0, 0, 1, 7, 0])

@@ -32,6 +32,7 @@ struct InstrumentSettings: Equatable {
     var instrumentName: String = ""
     var rightHandDrive: Bool = false
     var resolution: Resolution = .haojueInstrument
+    var pictureQuality = InstrumentVideoProfile.Quality()
     static let weatherCacheOptions = [5, 10, 30, 60]
     var weatherCacheMinutes: Int = 30
     var carPlayPort: UInt16 = 7000
@@ -64,6 +65,10 @@ struct InstrumentSettings: Equatable {
             instrumentName: defaults.string(forKey: "instrumentName") ?? "",
             rightHandDrive: defaults.object(forKey: "rightHandDrive") as? Bool ?? false,
             resolution: lastConnectedResolution ?? .haojueInstrument,
+            pictureQuality: InstrumentVideoProfile.Quality(
+                clarity: InstrumentVideoProfile.Clarity(rawValue: defaults.integer(forKey: "pictureQualityClarity")) ?? .standard,
+                frameRate: InstrumentVideoProfile.FrameRate(rawValue: defaults.integer(forKey: "pictureQualityFrameRate")) ?? .fps30,
+                bitrate: InstrumentVideoProfile.Bitrate(rawValue: defaults.integer(forKey: "pictureQualityBitrate")) ?? .mbps4),
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
             carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
             passwordIsKnown: false)
@@ -130,6 +135,9 @@ struct InstrumentSettings: Equatable {
         defaults.set(resumePlaybackAfterButtonListening, forKey: Self.resumePlaybackKey)
         defaults.set(squareCarPlay, forKey: "squareCarPlay")
         defaults.set(rightHandDrive, forKey: "rightHandDrive")
+        defaults.set(pictureQuality.clarity.rawValue, forKey: "pictureQualityClarity")
+        defaults.set(pictureQuality.frameRate.rawValue, forKey: "pictureQualityFrameRate")
+        defaults.set(pictureQuality.bitrate.rawValue, forKey: "pictureQualityBitrate")
         return self
     }
 

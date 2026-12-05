@@ -115,7 +115,8 @@ final class EasyConnSender {
                 }
                 try self.configureOutput(size)
                 self.log("仪表视频模式：解码并重新编码为 H.264 Baseline。")
-                self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceWidth)×\(sourceHeight)，按需拉帧，编码上限 \(InstrumentVideoProfile.maximumFPS) fps，目标码率 \(InstrumentVideoProfile.bitrate) bit/s，H.264 Baseline。")
+                let quality = self.transcoder.quality
+                self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceWidth)×\(sourceHeight)，按需拉帧，编码上限 \(quality.frameRate.rawValue) fps，目标码率 \(quality.bitrate.bitsPerSecond) bit/s，H.264 Baseline。")
                 guard invitationPort > 0 else { throw EasyConnWire.Failure.invalid("仪表邀请端口无效") }
                 self.invitationPort = invitationPort
                 self.log("连接诊断：仪表目标=\(self.host):\(invitationPort)，手机监听=10922/10921/10920，进程=\(ProcessInfo.processInfo.processIdentifier)，会话=\(self.generation.uuidString.prefix(8))")
@@ -415,12 +416,6 @@ final class EasyConnSender {
                 guard let size = InstrumentVideoProfile.Size(width: config.width, height: config.height) else {
                     throw EasyConnWire.Failure.invalid("仪表尺寸必须为 16～2048 的偶数宽高，实际 \(config.width)×\(config.height)")
                 }
-                guard config.framesPerSecond == InstrumentVideoProfile.pullFrameRate else {
-                    throw EasyConnWire.Failure.invalid("本仪表适配按需拉帧 fps=0，实际请求 fps=\(config.framesPerSecond)")
-                }
-                guard config.bitrate == 0 || config.bitrate == InstrumentVideoProfile.bitrate else {
-                    throw EasyConnWire.Failure.invalid("本仪表固定目标码率 \(InstrumentVideoProfile.bitrate)，实际请求 \(config.bitrate)")
-                }
                 try configureOutput(size)
                 capture = config; configurationID = UUID(); h264 = []; h264Bytes = 0; awaitingKeyframe = true
                 if !startupGOP.isEmpty {
@@ -437,7 +432,8 @@ final class EasyConnSender {
                 }
                 channel.phase = 2; send(EasyConnWire.control(17, reply), id: id)
                 log("仪表请求：\(config.width)×\(config.height)，fps=\(config.framesPerSecond)（0 为按需拉帧），\(config.bitrate) bit/s。")
-                log("已协商 H.264 Baseline：\(width)×\(height)；按需拉帧，编码上限 \(InstrumentVideoProfile.maximumFPS) fps，实际编码目标 \(InstrumentVideoProfile.bitrate) bit/s。")
+                let quality = transcoder.quality
+                log("已协商 H.264 Baseline：\(width)×\(height)；按需拉帧，编码上限 \(quality.frameRate.rawValue) fps，实际编码目标 \(quality.bitrate.bitsPerSecond) bit/s。")
                 if Int(width) != config.width || Int(height) != config.height {
                     throw EasyConnWire.Failure.invalid("编码输出与仪表尺寸不一致：\(width)×\(height)，请求 \(config.width)×\(config.height)")
                 }
@@ -648,14 +644,14 @@ final class EasyConnSender {
             log("收到 CarPlay \(received) 帧，已提交发送 \(sent) 个视频包 / \(sentBytes) 字节")
         }
     }
-    /// 开关 CarPlay 输入代次，防止停止后到达的旧帧覆盖占位画面。
-    func setCarPlayInputRun(_ run: UUID?) {
+    /// 开关 CarPlay 输入代次并应用该会话的画质，防止旧帧覆盖新会话或占位画面。
+    func setCarPlayInputRun(_ run: UUID?, quality: InstrumentVideoProfile.Quality = .init()) {
         queue.async { [weak self] in
             guard let self else { return }
             self.carPlayInputRun = run
             self.carPlayInputStream = nil
             self.sourceSampleBuilder = H264SampleBufferBuilder()
-            self.resetVideoOnQueue()
+            self.resetVideoOnQueue(quality: quality)
         }
     }
 
@@ -724,13 +720,13 @@ final class EasyConnSender {
             log("仪表目标尺寸已切换为 \(size.title)，旧尺寸缓存已清空；后续帧统一重新编码。")
         } else { try transcoder.configure(size: size) }
     }
-    private func resetVideoOnQueue(clearInput: Bool = true) {
+    private func resetVideoOnQueue(clearInput: Bool = true, quality: InstrumentVideoProfile.Quality? = nil) {
         resetOutputPreview()
         if clearInput { lastInputKeyframe = nil }
         h264 = []; h264Bytes = 0; awaitingKeyframe = true
         dimensions = CMVideoDimensions(width: 0, height: 0); sourceFormat = nil
         startupGOP = []; startupBytes = 0; usingPlaceholder = false
-        inputFormatForLog = nil; inputDiagnosticsEnabled = false; transcoder.reset()
+        inputFormatForLog = nil; inputDiagnosticsEnabled = false; transcoder.reset(quality: quality)
     }
     /// 占位帧不受实时视频丢帧限流影响；缓存供首次协商，只向已启动接收端发送一次。
     func enqueuePlaceholder(_ sample: CMSampleBuffer) {
@@ -745,7 +741,7 @@ final class EasyConnSender {
                 self.usingPlaceholder = true
                 try self.storeEncoded(output.sample, keyframe: output.keyframe)
                 self.awaitingKeyframe = false
-                self.log("未开启 CarPlay：\(self.configuredDimensions.width)×\(self.configuredDimensions.height) Baseline 占位关键帧已缓存，目标码率 \(InstrumentVideoProfile.bitrate) bit/s，仅等待拉取一次。")
+                self.log("未开启 CarPlay：\(self.configuredDimensions.width)×\(self.configuredDimensions.height) Baseline 占位关键帧已缓存，目标码率 \(self.transcoder.quality.bitrate.bitsPerSecond) bit/s，仅等待拉取一次。")
             } catch { self.log("占位帧准备失败：\(error.localizedDescription)") }
         }
     }

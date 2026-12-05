@@ -10,7 +10,8 @@ enum InstrumentSettingsSmoke {
         let keys = ["wifiSSID", "easyConnHost", "speakerAudio", "liveActivityBLEKeepAlive", "silentAudioKeepAlive", "residentSilentAudioKeepAlive", "locationKeepAlive", "instrumentButtonBindings", "rightHandDrive", "carPlayResolution", "lastConnectedInstrumentResolution", "autoConnectInstrument", "autoStartCarPlay", "autoStopCarPlayOnDisconnect", "wifiChannel", "squareCarPlay", "discoverInstrument", "instrumentName", "weatherCacheMinutes", "carPlayPort", "mediaButtonTest"]
         let retiredVideoKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither", "videoExperimentPassthrough"]
         let previousVideoKeys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("videoExperiment") }
-        let previous = Set(keys + retiredVideoKeys + previousVideoKeys).map { ($0, defaults.object(forKey: $0)) }
+        let pictureQualityKeys = ["pictureQualityClarity", "pictureQualityFrameRate", "pictureQualityBitrate"]
+        let previous = Set(keys + retiredVideoKeys + previousVideoKeys + pictureQualityKeys).map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
                 if let value { defaults.set(value, forKey: key) }
@@ -25,6 +26,25 @@ enum InstrumentSettingsSmoke {
         _ = try InstrumentSettings.empty.save()
         precondition(retiredVideoKeys.allSatisfy { defaults.object(forKey: $0) == nil })
         print("PASS: settings load and save remove legacy video quality preferences")
+        for key in pictureQualityKeys { defaults.removeObject(forKey: key) }
+        let defaultQuality = InstrumentSettings.preferences().pictureQuality
+        precondition(defaultQuality.clarity == .standard && defaultQuality.frameRate == .fps30)
+        precondition(defaultQuality.bitrate == .mbps4 && defaultQuality.bitrate.bitsPerSecond == 4_194_304)
+        var custom = InstrumentSettings.empty
+        custom.pictureQuality = .init(clarity: .extreme, frameRate: .fps60, bitrate: .mbps8)
+        _ = custom.saveImmediatePreferences()
+        let restored = InstrumentSettings.preferences()
+        precondition(restored.pictureQuality == custom.pictureQuality)
+        let size = InstrumentSettings.Resolution.haojueInstrument
+        var receiver = ReceiverConfiguration(address: "127.0.0.1", ssid: "", password: "", deviceID: "02:00:00:00:00:01")
+        receiver.setDisplay(quality: restored.pictureQuality, instrumentSize: size)
+        let displays = CarPlayInfo.build(receiver)["displays"] as! [[String: Any]]
+        precondition(displays[0]["widthPixels"] as? Int == 3200 && displays[0]["heightPixels"] as? Int == 1536)
+        precondition(displays[0]["maxFPS"] as? Int == 60)
+        for key in pictureQualityKeys { defaults.set(-1, forKey: key) }
+        precondition(InstrumentSettings.preferences().pictureQuality == defaultQuality)
+        for key in pictureQualityKeys { defaults.removeObject(forKey: key) }
+        print("PASS: picture quality defaults, persistence, invalid preference fallback and scaled CarPlay display")
         defaults.set(Data([1,2,3]), forKey: "instrumentButtonBindings")
         _ = InstrumentSettings.preferences()
         precondition(defaults.object(forKey: "mediaButtonTest") == nil)

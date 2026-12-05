@@ -6,16 +6,30 @@ import AVKit
 final class InstrumentSettingsViewController: UITableViewController {
     enum Purpose { case settings, connect }
     private enum Section: Int, CaseIterable {
-        case network, instrument, automatic, carPlay, background, buttonMapping, about
+        case network, instrument, carPlay, pictureQuality, automatic, background, buttonMapping, about
         var title: String {
             switch self {
             case .network: return "网络设置"
             case .instrument: return "仪表设置"
-            case .automatic: return "自动连接"
             case .carPlay: return "CarPlay"
+            case .pictureQuality: return "画面质量"
+            case .automatic: return "自动连接"
             case .background: return "后台运行"
             case .buttonMapping: return "按键映射"
             case .about: return "关于"
+            }
+        }
+    }
+    private enum PictureQualityRow: String, CaseIterable {
+        case clarity = "清晰度"
+        case frameRate = "目标帧率"
+        case bitrate = "编码码率"
+
+        func detail(in quality: InstrumentVideoProfile.Quality) -> String {
+            switch self {
+            case .clarity: return quality.clarity.title
+            case .frameRate: return quality.frameRate.title
+            case .bitrate: return quality.bitrate.title
             }
         }
     }
@@ -172,6 +186,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         case .instrument: return 2
         case .automatic: return 3
         case .carPlay: return 5
+        case .pictureQuality: return PictureQualityRow.allCases.count
         case .background: return backgroundRows.count
         case .buttonMapping: return buttonMappingRows.count
         case .about: return 3
@@ -184,6 +199,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         guard purpose == .settings else { return nil }
         switch Section(rawValue: section) {
         case .carPlay: return "驾驶位置和画面边角在下次开启 CarPlay 时生效。"
+        case .pictureQuality: return "画面质量在下次开启 CarPlay 时生效。"
         case .background: return "「锁屏后台运行-定位」需要「始终」定位权限。请在 iPhone 的设置中打开「仪表投屏 → 位置」，选择「始终」。连接仪表或运行 CarPlay 时会使用定位。"
         default: return nil
         }
@@ -198,7 +214,8 @@ final class InstrumentSettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let section = Section(rawValue: indexPath.section)
         let input = settingInput(at: indexPath)
-        let detail = input != nil || (purpose == .settings && (section == .instrument || section == .carPlay || section == .buttonMapping || section == .about))
+        let detail = input != nil || (purpose == .settings && (section == .instrument || section == .carPlay
+            || section == .pictureQuality || section == .buttonMapping || section == .about))
         let cell = UITableViewCell(style: detail ? .value1 : .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if purpose == .settings && section == .instrument && indexPath.row == 1 {
@@ -232,6 +249,12 @@ final class InstrumentSettingsViewController: UITableViewController {
             case 3: cell.textLabel?.text = "画面边角"; cell.accessoryView = screenCorners
             default: break
             }
+        } else if section == .pictureQuality {
+            let row = PictureQualityRow.allCases[indexPath.row]
+            cell.textLabel?.text = row.rawValue
+            cell.detailTextLabel?.text = row.detail(in: lastLoadedSettings.pictureQuality)
+            cell.selectionStyle = .default
+            cell.accessoryType = .disclosureIndicator
         } else if section == .background {
             let row = backgroundRows[indexPath.row]
             cell.textLabel?.text = row.title
@@ -284,7 +307,17 @@ final class InstrumentSettingsViewController: UITableViewController {
             showInputEditor(for: input)
             return
         }
-        guard purpose == .settings, indexPath.section == Section.buttonMapping.rawValue else { return }
+        guard purpose == .settings else { return }
+        if indexPath.section == Section.pictureQuality.rawValue {
+            let row = PictureQualityRow.allCases[indexPath.row]
+            switch row {
+            case .clarity: showPictureQualityOptions(row, at: indexPath, setting: \.clarity, title: \.title)
+            case .frameRate: showPictureQualityOptions(row, at: indexPath, setting: \.frameRate, title: \.title)
+            case .bitrate: showPictureQualityOptions(row, at: indexPath, setting: \.bitrate, title: \.title)
+            }
+            return
+        }
+        guard indexPath.section == Section.buttonMapping.rawValue else { return }
         let row = buttonMappingRows[indexPath.row]
         let listener = DashCastAutomationAccess.buttonListener
         let editor: UIViewController
@@ -310,6 +343,28 @@ final class InstrumentSettingsViewController: UITableViewController {
         let navigation = UINavigationController(rootViewController: editor)
         navigation.modalPresentationStyle = .formSheet
         present(navigation, animated: true)
+    }
+
+    private func showPictureQualityOptions<Option: CaseIterable & Equatable>(
+        _ row: PictureQualityRow, at indexPath: IndexPath,
+        setting: WritableKeyPath<InstrumentVideoProfile.Quality, Option>, title: (Option) -> String
+    ) {
+        let current = (settingsProvider?() ?? lastLoadedSettings).pictureQuality[keyPath: setting]
+        let alert = UIAlertController(title: row.rawValue, message: nil, preferredStyle: .alert)
+        for option in Option.allCases {
+            let action = UIAlertAction(title: title(option), style: .default) { [weak self] _ in
+                guard let self else { return }
+                var value = self.settingsProvider?() ?? self.lastLoadedSettings
+                value.pictureQuality[keyPath: setting] = option
+                self.lastLoadedSettings = value.saveImmediatePreferences()
+                self.onSaved?(self.lastLoadedSettings)
+                self.tableView.reloadRows(at: [indexPath], with: .none)
+            }
+            alert.addAction(action)
+            if option == current { alert.preferredAction = action }
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
     }
 
     private func settingInput(at indexPath: IndexPath) -> InstrumentSettings.Input? {
@@ -467,6 +522,25 @@ final class InstrumentSettingsViewController: UITableViewController {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default)); present(alert, animated: true)
     }
+}
+
+private extension InstrumentVideoProfile.Clarity {
+    var title: String {
+        switch self {
+        case .standard: return "标准"
+        case .clear: return "清晰"
+        case .high: return "高清"
+        case .extreme: return "极致"
+        }
+    }
+}
+
+private extension InstrumentVideoProfile.FrameRate {
+    var title: String { return "\(rawValue) fps" }
+}
+
+private extension InstrumentVideoProfile.Bitrate {
+    var title: String { return "\(rawValue) Mbps" }
 }
 
 private extension InstrumentSettings.Input {

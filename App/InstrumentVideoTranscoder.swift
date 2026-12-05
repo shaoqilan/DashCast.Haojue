@@ -26,7 +26,7 @@ final class InstrumentVideoTranscoder {
     private var renderedButton: CarPlayInputButton?
     private static let buttonFeedbackDuration = CMTime(value: 700, timescale: 1000)
     private let clock: () -> CMTime
-    private let frameDuration = CMTime(value: 1, timescale: Int32(InstrumentVideoProfile.maximumFPS))
+    private(set) var quality = InstrumentVideoProfile.Quality()
     private(set) var outputSize: InstrumentVideoProfile.Size = .haojueInstrument
     private var forceIDR = true
     private(set) var needsInputKeyframe = true
@@ -48,13 +48,14 @@ final class InstrumentVideoTranscoder {
     }
 
     deinit { reset() }
-    func reset() {
+    func reset(quality: InstrumentVideoProfile.Quality? = nil) {
         if let decoder { VTDecompressionSessionInvalidate(decoder) }
         if let encoder { VTCompressionSessionInvalidate(encoder) }
         decoder = nil; encoder = nil; inputFormat = nil
         epoch = nil; nextOutputTime = nil; pendingImage = nil
         latestImage = nil; buttonFeedback = nil; renderedButton = nil
         forceIDR = true; needsInputKeyframe = true
+        if let quality { self.quality = quality }
     }
     /// 在握手应答之前验证编码器能否使用仪表请求的尺寸。
     func configure(size: InstrumentVideoProfile.Size) throws {
@@ -137,6 +138,7 @@ final class InstrumentVideoTranscoder {
         let presentation = CMTimeSubtract(now, origin)
         let result = EncodedFrame()
         let properties = forceIDR ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let frameDuration = CMTime(value: 1, timescale: Int32(quality.frameRate.rawValue))
         let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: pixels, presentationTimeStamp: presentation,
             duration: frameDuration, frameProperties: properties, infoFlagsOut: nil) { status, _, sample in
                 result.status = status; result.sample = sample; result.signal.signal()
@@ -166,25 +168,31 @@ final class InstrumentVideoTranscoder {
         let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey: outputSize.width, kCVPixelBufferHeightKey: outputSize.height,
             kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
+        var session: VTCompressionSession?
         let status = VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(outputSize.width),
             height: Int32(outputSize.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
             imageBufferAttributes: attributes as CFDictionary, compressedDataAllocator: nil, outputCallback: nil,
-            refcon: nil, compressionSessionOut: &encoder)
-        guard status == noErr, let encoder else { throw Failure.operation("创建编码器", status) }
+            refcon: nil, compressionSessionOut: &session)
+        guard status == noErr, let encoder = session else { throw Failure.operation("创建编码器", status) }
+        defer {
+            if self.encoder == nil { VTCompressionSessionInvalidate(encoder) }
+        }
+        let frameRate = quality.frameRate.rawValue
+        let bitrate = quality.bitrate.bitsPerSecond
         // 预留少量码率给 Annex B 参数集和帧边界；网络协议自身仍有额外开销。
-        let byteLimit = max(1, InstrumentVideoProfile.bitrate * 99 / 100 / 8)
+        let byteLimit = max(1, bitrate * 99 / 100 / 8)
         let limits = [NSNumber(value: byteLimit), NSNumber(value: 1)] as CFArray
-        // 800×384 保留已验证的 Level 3.0；更大尺寸让编码器选择合规等级。
+        // 满足 Level 3.0 的画面大小和每秒宏块限制时沿用该等级，超出时由编码器选择。
         let macroblocks = ((outputSize.width + 15) / 16) * ((outputSize.height + 15) / 16)
-        let profile = macroblocks <= 1620 && macroblocks * InstrumentVideoProfile.maximumFPS <= 40500
+        let profile = macroblocks <= 1620 && macroblocks * frameRate <= 40500
             ? kVTProfileLevel_H264_Baseline_3_0 : kVTProfileLevel_H264_Baseline_AutoLevel
         let properties: [(CFString, CFTypeRef)] = [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
             (kVTCompressionPropertyKey_ProfileLevel, profile),
-            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: InstrumentVideoProfile.maximumFPS)),
-            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: InstrumentVideoProfile.bitrate)),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: frameRate)),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: frameRate)),
+            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: bitrate)),
             (kVTCompressionPropertyKey_DataRateLimits, limits)]
         for (key, value) in properties {
             let result = VTSessionSetProperty(encoder, key: key, value: value)
@@ -198,5 +206,6 @@ final class InstrumentVideoTranscoder {
         }
         let prepared = VTCompressionSessionPrepareToEncodeFrames(encoder)
         guard prepared == noErr else { throw Failure.operation("准备编码", prepared) }
+        self.encoder = encoder
     }
 }
