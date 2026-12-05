@@ -1,3 +1,4 @@
+import Dispatch
 import XCTest
 @testable import TDSCarKitCore
 
@@ -123,21 +124,33 @@ final class CarPlayShortcutTests: XCTestCase {
 
     func testFixedMediaToggleSequenceConsumesOnlyTheCompletePattern() {
         var sequence = MediaButtonToggleSequence()
-        XCTAssertEqual(sequence.receive(.volumeDown).unmatched, [.volumeDown])
-        XCTAssertFalse(sequence.receive(.volumeUp).shouldToggle)
-        XCTAssertTrue(sequence.isWaiting)
-        XCTAssertEqual(sequence.receive(.volumeUp).unmatched, [.volumeUp])
-        XCTAssertFalse(sequence.receive(.volumeDown).shouldToggle)
-        let completed = sequence.receive(.volumeUp)
+        let time = DispatchTime(uptimeNanoseconds: 9_000_000_000)
+        XCTAssertEqual(sequence.receive(.volumeDown, at: time).unmatched, [.volumeDown])
+        XCTAssertFalse(sequence.receive(.volumeUp, at: time + .milliseconds(100)).shouldToggle)
+        XCTAssertEqual(sequence.matchedCount, 1)
+        XCTAssertEqual(sequence.receive(.volumeUp, at: time + .milliseconds(200)).unmatched, [.volumeUp])
+        XCTAssertFalse(sequence.receive(.volumeDown, at: time + .milliseconds(1183)).shouldToggle)
+        let completed = sequence.receive(.volumeUp, at: time + .milliseconds(2180))
         XCTAssertTrue(completed.shouldToggle)
         XCTAssertTrue(completed.unmatched.isEmpty)
-        XCTAssertFalse(sequence.isWaiting)
-        XCTAssertFalse(sequence.receive(.volumeUp).shouldToggle)
-        XCTAssertFalse(sequence.receive(.volumeDown).shouldToggle)
-        XCTAssertEqual(sequence.receive(.volumeDown).unmatched, [.volumeUp, .volumeDown, .volumeDown])
-        XCTAssertFalse(sequence.receive(.volumeUp).shouldToggle)
+        XCTAssertNil(sequence.deadline)
+        XCTAssertFalse(sequence.receive(.volumeUp, at: time + .milliseconds(2400)).shouldToggle)
+        XCTAssertFalse(sequence.receive(.volumeDown, at: time + .milliseconds(2500)).shouldToggle)
+        XCTAssertEqual(sequence.receive(.volumeDown, at: time + .milliseconds(2600)).unmatched, [.volumeUp, .volumeDown, .volumeDown])
+        XCTAssertFalse(sequence.receive(.volumeUp, at: time + .milliseconds(2700)).shouldToggle)
         XCTAssertEqual(sequence.flush(), [.volumeUp])
-        XCTAssertFalse(sequence.isWaiting)
+        XCTAssertNil(sequence.deadline)
+    }
+
+    func testFixedMediaToggleSequenceExpiresAStalePrefix() {
+        var sequence = MediaButtonToggleSequence()
+        let time = DispatchTime(uptimeNanoseconds: 9_000_000_000)
+        _ = sequence.receive(.volumeUp, at: time)
+        XCTAssertEqual(sequence.deadline, time + .milliseconds(1500))
+        let expired = sequence.receive(.volumeDown, at: time + .milliseconds(1501))
+        XCTAssertEqual(expired.unmatched, [.volumeUp, .volumeDown])
+        XCTAssertFalse(expired.shouldToggle)
+        XCTAssertNil(sequence.deadline)
     }
 
     /// 四个方向使用 X/Y 绝对轴并回中，不发送滚轮增量。

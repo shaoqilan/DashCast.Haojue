@@ -79,7 +79,6 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         return saved
     }()
     private var mediaToggleSequence = MediaButtonToggleSequence()
-    private var mediaToggleDeadline: DispatchTime?
     var onCarPlayRequest: ((String, [[String: Any]]) -> Bool)?
 
     func binding(for action: CarPlayButtonAction) -> CarPlayButtonBinding? {
@@ -499,41 +498,40 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
     /// 优先识别固定音量序列，超时或不匹配时再执行普通映射。
     private func handleVolumeInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
-        if let deadline = mediaToggleDeadline, receivedAt > deadline {
-            flushMediaToggleSequence()
+        let expired = mediaToggleSequence.deadline.map { receivedAt > $0 } ?? false
+        let step = mediaToggleSequence.receive(button, at: receivedAt)
+        if DiagnosticFileLog.shared.isEnabled {
+            let timestamp = String(format: "%.3f", Double(receivedAt.uptimeNanoseconds) / 1_000_000)
+            let matched = step.shouldToggle ? MediaButtonToggleSequence.buttons.count : mediaToggleSequence.matchedCount
+            RuntimeDiagnostics.shared.record("[媒体按键序列] \(button.title) KVO时间=\(timestamp)ms 匹配=\(matched)/3 前一步已超时=\(expired) 普通映射=\(step.unmatched.count)")
         }
-        let step = mediaToggleSequence.receive(button)
+        step.unmatched.forEach { handleInput($0) }
         if step.shouldToggle {
-            mediaToggleDeadline = nil
             toggleMediaListeningFromVolumeKeys()
             return
         }
 
-        step.unmatched.forEach { handleInput($0) }
-        guard mediaToggleSequence.isWaiting else {
-            mediaToggleDeadline = nil
+        guard let deadline = mediaToggleSequence.deadline else {
             restoreOriginalVolume()
             return
         }
 
-        let deadline = receivedAt + MediaButtonToggleSequence.stepInterval
-        mediaToggleDeadline = deadline
         let round = generation
         DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
-            guard let self, self.generation == round, self.mediaToggleDeadline == deadline else { return }
+            guard let self, self.generation == round, self.mediaToggleSequence.deadline == deadline else { return }
             self.flushMediaToggleSequence()
         }
     }
 
     private func flushMediaToggleSequence() {
-        mediaToggleDeadline = nil
         let inputs = mediaToggleSequence.flush()
+        guard !inputs.isEmpty else { return }
+        RuntimeDiagnostics.shared.record("[媒体按键序列] 等待下一步超时，按普通映射处理 \(inputs.map(\.title).joined(separator: " → "))")
         inputs.forEach { handleInput($0) }
-        if !inputs.isEmpty { restoreOriginalVolume() }
+        restoreOriginalVolume()
     }
 
     private func cancelMediaToggleSequence() {
-        mediaToggleDeadline = nil
         _ = mediaToggleSequence.flush()
     }
 

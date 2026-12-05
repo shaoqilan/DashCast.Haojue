@@ -133,35 +133,41 @@ struct CarPlayButtonMapping: Codable {
 
 /// 匹配固定的音量加、音量减、音量加序列，保留未匹配的普通输入。
 struct MediaButtonToggleSequence {
-    static let stepInterval = DispatchTimeInterval.milliseconds(600)
+    static let stepInterval = DispatchTimeInterval.milliseconds(1500)
     static let buttons: [CarPlayInputButton] = [.volumeUp, .volumeDown, .volumeUp]
     static var title: String { return buttons.map(\.title).joined(separator: " → ") }
     private var pending: [CarPlayInputButton] = []
+    private(set) var deadline: DispatchTime?
 
-    var isWaiting: Bool { return !pending.isEmpty }
+    var matchedCount: Int { return pending.count }
 
-    mutating func receive(_ button: CarPlayInputButton) -> (unmatched: [CarPlayInputButton], shouldToggle: Bool) {
+    mutating func receive(_ button: CarPlayInputButton, at receivedAt: DispatchTime)
+        -> (unmatched: [CarPlayInputButton], shouldToggle: Bool) {
+        var unmatched: [CarPlayInputButton] = []
+        if let deadline, receivedAt > deadline { unmatched = flush() }
+
         if button == Self.buttons[pending.count] {
             pending.append(button)
             if pending.count == Self.buttons.count {
-                pending.removeAll()
-                return ([], true)
+                _ = flush()
+                return (unmatched, true)
             }
-            return ([], false)
-        }
-
-        var unmatched = flush()
-        if button == Self.buttons[0] {
-            pending.append(button)
         } else {
-            unmatched.append(button)
+            unmatched.append(contentsOf: flush())
+            if button == Self.buttons[0] {
+                pending.append(button)
+            } else {
+                unmatched.append(button)
+            }
         }
+        deadline = pending.isEmpty ? nil : receivedAt + Self.stepInterval
         return (unmatched, false)
     }
 
     mutating func flush() -> [CarPlayInputButton] {
         let result = pending
         pending.removeAll()
+        deadline = nil
         return result
     }
 }

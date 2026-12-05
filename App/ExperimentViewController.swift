@@ -11,7 +11,7 @@ final class ExperimentViewController: UIViewController {
         var displayName: String {
             switch self {
             case .kvo: return "KVO"
-            case .system: return "系统通知"
+            case .system: return "SystemVolumeDidChange"
             case .legacy: return "旧版通知"
             }
         }
@@ -24,6 +24,8 @@ final class ExperimentViewController: UIViewController {
     private var volumeObservation: NSKeyValueObservation?
     private var volumeNotifications: [NSObjectProtocol] = []
     private var volumeCounts: [VolumeSource: Int] = [:]
+    private var distinctVolumeCounts: [VolumeSource: Int] = [:]
+    private var lastVolumes: [VolumeSource: Float] = [:]
     private var volumeEvents: [String] = []
     private let clock: DateFormatter = {
         let formatter = DateFormatter()
@@ -117,7 +119,9 @@ final class ExperimentViewController: UIViewController {
     private func startVolumeListening() {
         guard volumeObservation == nil else { return }
         let session = AVAudioSession.sharedInstance()
-        let initial = String(format: "%.3f", session.outputVolume)
+        let currentVolume = session.outputVolume
+        lastVolumes[.kvo] = currentVolume
+        let initial = String(format: "%.3f", currentVolume)
         volumeEvents = ["\(clock.string(from: Date()))  开始监听 · 当前音量 \(initial)"]
         volumeOutput.text = volumeEvents[0]
         volumeOutput.setContentOffset(.zero, animated: false)
@@ -125,10 +129,11 @@ final class ExperimentViewController: UIViewController {
 
         volumeObservation = session.observe(\.outputVolume, options: [.old, .new]) { [weak self] _, change in
             let time = Date()
+            let volume = change.newValue
             let old = change.oldValue.map { String(format: "%.3f", $0) } ?? "—"
-            let new = change.newValue.map { String(format: "%.3f", $0) } ?? "—"
+            let new = volume.map { String(format: "%.3f", $0) } ?? "—"
             DispatchQueue.main.async { [weak self] in
-                self?.recordVolumeEvent(.kvo, detail: "\(old) → \(new)", at: time)
+                self?.recordVolumeEvent(.kvo, volume: volume, detail: "\(old) → \(new)", at: time)
             }
         }
         volumeNotifications = [VolumeSource.system, .legacy].map { source in
@@ -136,28 +141,40 @@ final class ExperimentViewController: UIViewController {
                 let time = Date()
                 let info = note.userInfo
                 let value = (info?["Volume"] ?? info?["AVSystemController_AudioVolumeNotificationParameter"]) as? NSNumber
+                let numericVolume = value?.floatValue
                 let reason = (info?["Reason"] ?? info?["AVSystemController_AudioVolumeChangeReasonNotificationParameter"]) as? String
                 let volume = value.map { String(format: "%.3f", $0.doubleValue) } ?? "无音量值"
                 let detail = reason.map { "\(volume) · \($0)" } ?? volume
                 DispatchQueue.main.async { [weak self] in
-                    self?.recordVolumeEvent(source, detail: detail, at: time)
+                    self?.recordVolumeEvent(source, volume: numericVolume, detail: detail, at: time)
                 }
             }
         }
     }
 
-    private func recordVolumeEvent(_ source: VolumeSource, detail: String, at time: Date) {
+    private func recordVolumeEvent(_ source: VolumeSource, volume: Float?, detail: String, at time: Date) {
         volumeCounts[source, default: 0] += 1
+        var duplicate = false
+        if let volume {
+            duplicate = lastVolumes[source].map { abs($0 - volume) < 0.0001 } ?? false
+            if !duplicate {
+                lastVolumes[source] = volume
+                distinctVolumeCounts[source, default: 0] += 1
+            }
+        }
         updateVolumeCounts()
         let stamp = clock.string(from: time)
-        volumeEvents.insert("\(stamp)  \(source.displayName) · \(detail)", at: 0)
+        let suffix = duplicate ? " · 重复" : ""
+        volumeEvents.insert("\(stamp)  \(source.displayName) · \(detail)\(suffix)", at: 0)
         if volumeEvents.count > 30 { volumeEvents.removeLast() }
         volumeOutput.text = volumeEvents.joined(separator: "\n")
-        DiagnosticFileLog.shared.append("[音量监听] 回调时间=\(stamp) \(source.rawValue) · \(detail)")
+        DiagnosticFileLog.shared.append("[音量监听] 回调时间=\(stamp) \(source.rawValue) · \(detail)\(suffix)")
     }
 
     private func updateVolumeCounts() {
-        volumeCountsLabel.text = VolumeSource.allCases.map { "\($0.displayName) \(volumeCounts[$0, default: 0])" }.joined(separator: "   ")
+        volumeCountsLabel.text = VolumeSource.allCases.map { source in
+            return "\(source.displayName)  原始 \(volumeCounts[source, default: 0]) · 去重 \(distinctVolumeCounts[source, default: 0])"
+        }.joined(separator: "\n")
     }
 
     private func makeSectionTitle(_ title: String) -> UILabel {
