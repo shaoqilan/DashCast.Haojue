@@ -205,7 +205,7 @@ enum EasyConnWire {
                 throw Failure.invalid("视频尺寸不支持：\(width)×\(height)，范围 16–2048")
             }
             guard encoder == 2 else { throw Failure.invalid("仅支持 H.264，实际 encoder=\(encoder)") }
-            guard (InstrumentVideoProfile.pullFrameRate...60).contains(framesPerSecond) else { throw Failure.invalid("帧率不支持：fps=\(framesPerSecond)，范围 0–60") }
+            guard (0...60).contains(framesPerSecond) else { throw Failure.invalid("帧率不支持：fps=\(framesPerSecond)，范围 0–60") }
             // 低四位为拉伸、单线程、软件编码和固定码率偏好；转发已有 H.264 时不重编码。
             guard captureMode & ~0x0F == 0 else { throw Failure.invalid("采集模式不支持：capScreenMode=\(captureMode)") }
             guard (0...4).contains(orientation) else { throw Failure.invalid("方向不支持：orientation=\(orientation)") }
