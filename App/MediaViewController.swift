@@ -172,7 +172,7 @@ final class MediaViewController: UIViewController, UITableViewDataSource, UITabl
             content.text = isImage ? "图片" : "视频"
             content.image = UIImage(systemName: isImage ? "photo" : "play.rectangle",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 20))
-            content.imageProperties.tintColor = .secondaryLabel
+            content.imageProperties.tintColor = .label
             cell.contentConfiguration = content
             cell.accessoryType = .disclosureIndicator
             cell.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
