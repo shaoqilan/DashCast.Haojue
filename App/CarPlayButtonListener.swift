@@ -326,6 +326,12 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     private func startVolumeListening() {
         let session = AVAudioSession.sharedInstance()
         generation = UUID()
+        if let volumeObservation {
+            volumeObservation.invalidate()
+            clicks.reset([.volumeUp, .volumeDown])
+            originalVolume = nil
+            pendingVolumeRestore = nil
+        }
         originalOutputIDs = session.currentRoute.outputs.map(\.uid)
         observeVolume(session)
         prepareVolumeRestoration(session)
@@ -642,7 +648,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
                 let previous = oldVolume ?? self.previousVolume
                 self.previousVolume = volume
                 guard self.isOnOriginalOutput else {
-                    self.stop(reason: "音频输出已更换，监听已关闭；请重新开启")
+                    self.handleAudioOutputChanged()
                     return
                 }
                 if let pending = self.pendingVolumeRestore {
@@ -685,13 +691,18 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
             self?.stop(reason: "系统媒体服务已失效，监听已关闭；请重新开启")
         })
         observers.append(AudioSessionNotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
-            guard let self else { return }
-            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
-            let volumeRouteChanged = self.isVolumeListening && outputs != self.originalOutputIDs
-            let mediaRouteChanged = self.isMediaListening && outputs != self.mediaOutputIDs
-            guard volumeRouteChanged || mediaRouteChanged else { return }
-            self.stop(reason: "音频输出已更换，监听已关闭；请重新开启")
+            self?.handleAudioOutputChanged()
         })
+    }
+
+    /// 更换输出时重新注册已开启的音量监听，旧输出的媒体监听按原规则关闭。
+    private func handleAudioOutputChanged() {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
+        if isMediaListening, outputs != mediaOutputIDs {
+            finishMediaListening(reason: "音频输出已更换，媒体键已关闭；请重新开启", resumePreviousAudio: false)
+        }
+        guard ButtonMappingDevice.current == .media, isVolumeListening, !isOnOriginalOutput else { return }
+        startVolumeListening()
     }
 
     private func stopObservingAudioSessionIfIdle() {
