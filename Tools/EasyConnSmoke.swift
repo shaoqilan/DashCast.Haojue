@@ -252,15 +252,16 @@ enum EasyConnSmoke {
         let sourceRun = UUID()
         let sourceStream = UUID()
         let mediaID = UUID()
-        sender.setCarPlayInputRun(sourceRun)
+        let quality = InstrumentVideoProfile.Quality()
+        sender.setCarPlayInputRun(sourceRun, quality: quality)
         func submitFrame() {
             _ = sender.enqueueCarPlay(annex, resumesAfterLoss: false, run: sourceRun, stream: sourceStream)
         }
         // 先产生一张真实压缩帧，再保持静止；协商请求本身不产生新帧。
         sender.onNeedsKeyframe = { if produceFrames { submitFrame() } }
         sender.setOutputPreviewEnabled(true)
-        sender.enqueuePlaceholder(placeholder)
-        sender.start(host: CommandLine.arguments[1])
+        sender.start(host: CommandLine.arguments[1], invitationPort: 10930, sourceSize: .haojueInstrument,
+                     quality: quality, placeholder: placeholder)
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 0.1, repeating: .milliseconds(100))
         timer.setEventHandler {
@@ -270,7 +271,10 @@ enum EasyConnSmoke {
                     guard sender.connectionSnapshot() == .connected else { return }
                 }
                 try? FileManager.default.removeItem(atPath: commandPath)
-                if command == "restart" { produceFrames = false; sender.start(host: CommandLine.arguments[1]) }
+                if command == "restart" {
+                    produceFrames = false
+                    sender.start(host: CommandLine.arguments[1], invitationPort: 10930, sourceSize: .haojueInstrument, quality: quality)
+                }
                 if command == "stop" { sender.stop() }
                 if command == "idle" {
                     produceFrames = false; sender.enqueuePlaceholder(placeholder)
@@ -282,12 +286,12 @@ enum EasyConnSmoke {
                 if command == "preview-off" { sender.setOutputPreviewEnabled(false) }
                 if command == "preview-on" { sender.setOutputPreviewEnabled(true) }
                 if command == "media" {
-                    sender.setCarPlayInputRun(nil)
+                    sender.setCarPlayInputRun(nil, quality: quality)
                     let image = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.2, alpha: 1))
                         .cropped(to: CGRect(x: 0, y: 0, width: 96, height: 64))
                     sender.beginMedia(id: mediaID, frame: image, quality: .init()) { result in
                         if case .failure(let error) = result { fatalError(error.localizedDescription) }
-                        sender.setCarPlayInputRun(sourceRun)
+                        sender.setCarPlayInputRun(sourceRun, quality: quality)
                         submitFrame()
                         _ = sender.snapshot()
                         try? "ready".write(toFile: commandPath + ".media-ready", atomically: true, encoding: .utf8)
@@ -316,13 +320,16 @@ enum EasyConnSmoke {
         let run = UUID()
         let stream = UUID()
         let finished = DispatchSemaphore(value: 0)
-        probe.setCarPlayInputRun(run)
+        let quality = InstrumentVideoProfile.Quality(frameRate: .fps60)
+        probe.setCarPlayInputRun(run, quality: quality)
         DispatchQueue.global().async {
             precondition(probe.enqueueCarPlay(annex, resumesAfterLoss: false, run: run, stream: stream))
             precondition(probe.healthSummary().contains("编码输出=1帧"))
-            probe.setCarPlayInputRun(nil)
+            probe.setCarPlayInputRun(nil, quality: quality)
             precondition(probe.enqueueCarPlay(annex, resumesAfterLoss: false, run: run, stream: stream))
-            precondition(probe.healthSummary().contains("编码输出=1帧"), "Stopped CarPlay input must ignore queued frames")
+            let summary = probe.healthSummary()
+            precondition(summary.contains("编码输出=1帧"), "Stopped CarPlay input must ignore queued frames")
+            precondition(summary.contains("编码上限=60 fps"), "Stopped CarPlay must retain the configured frame rate")
             finished.signal()
         }
         // 主线程不处理任何回调，后台仍应能完成样本构造和编码。
