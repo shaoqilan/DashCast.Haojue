@@ -3,6 +3,7 @@ import UIKit
 /// 媒体按键设置及已分配的操作。
 final class MediaButtonSettingsViewController: UITableViewController {
     private let listener = DashCastAutomationAccess.buttonListener
+    private let media = UISwitch()
     private let volume = UISwitch()
     private let resume = UISwitch()
     private let feedback = UISwitch()
@@ -26,19 +27,21 @@ final class MediaButtonSettingsViewController: UITableViewController {
         super.viewDidLoad()
         title = "媒体按键"
         navigationItem.rightBarButtonItem = addButtonMappingItem(target: self, action: #selector(addMapping))
-        for (control, label) in [(volume, "音量按键"), (resume, "恢复播放"), (feedback, "按键提示")] {
+        for (control, label) in [(media, "媒体按键"), (volume, "音量按键"), (resume, "恢复播放"), (feedback, "按键提示")] {
             control.accessibilityLabel = label
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(preferenceChanged(_:)), for: .valueChanged)
         }
-        volume.isOn = listener.isVolumeListeningPreferred
         resume.isOn = InstrumentSettings.isPlaybackResumeEnabled()
         feedback.isOn = listener.isButtonFeedbackEnabled
+        NotificationCenter.default.addObserver(self, selector: #selector(listeningStateChanged(_:)),
+                                               name: CarPlayButtonListener.stateChanged, object: listener)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
+        refreshListeningControls()
         reloadMappings()
     }
 
@@ -49,17 +52,18 @@ final class MediaButtonSettingsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? 4 : actions.count
+        return section == 0 ? 5 : actions.count
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
         if path.section == 0 {
-            let controls: [UISwitch?] = [volume, resume, nil, feedback]
+            let controls: [UISwitch?] = [media, volume, resume, nil, feedback]
             if let control = controls[path.row] {
                 cell.textLabel?.text = control.accessibilityLabel
                 cell.accessoryView = control
                 cell.selectionStyle = .none
+                if control === media { cell.detailTextLabel?.text = mediaListeningDetail }
             } else {
                 let interval = DoubleClickSettingsEditor.intervalTitle(listener.doubleClickIntervalMilliseconds)
                 cell.textLabel?.text = "按键双击"
@@ -78,7 +82,7 @@ final class MediaButtonSettingsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: true)
-        if path.section == 0, path.row == 2 {
+        if path.section == 0, path.row == 3 {
             let editor = DoubleClickSettingsEditor(milliseconds: listener.doubleClickIntervalMilliseconds,
                                                     keepsSingleClick: listener.keepsSingleClickOnDoubleClick) { [weak self] interval, keepsSingle in
                 guard let self else { return }
@@ -126,6 +130,7 @@ final class MediaButtonSettingsViewController: UITableViewController {
 
     @objc private func preferenceChanged(_ control: UISwitch) {
         switch control {
+        case media: changeMediaListening()
         case volume: listener.setVolumeListening(control.isOn, savePreference: true)
         case resume:
             InstrumentSettings.setPlaybackResumeEnabled(control.isOn)
@@ -134,6 +139,37 @@ final class MediaButtonSettingsViewController: UITableViewController {
         case feedback: listener.isButtonFeedbackEnabled = control.isOn
         default: break
         }
+    }
+
+    private var mediaListeningDetail: String? {
+        return listener.isStartPending ? "等待音频恢复" : nil
+    }
+
+    private func changeMediaListening() {
+        do {
+            if media.isOn {
+                try listener.enableMediaListening()
+            } else {
+                try listener.disableMediaListening()
+            }
+        } catch {
+            let alert = UIAlertController(title: "媒体按键", message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+        }
+        refreshListeningControls()
+    }
+
+    @objc private func listeningStateChanged(_ notification: Notification) {
+        refreshListeningControls()
+    }
+
+    private func refreshListeningControls() {
+        let mappingUsesMedia = ButtonMappingDevice.current == .media
+        media.isEnabled = mappingUsesMedia
+        media.isOn = listener.needsMediaStop
+        volume.isOn = mappingUsesMedia ? listener.isVolumeListening : listener.isVolumeListeningPreferred
+        tableView.cellForRow(at: IndexPath(row: 0, section: 0))?.detailTextLabel?.text = mediaListeningDetail
     }
 }
 
@@ -222,52 +258,12 @@ final class BLEButtonSettingsViewController: UITableViewController {
 
     private func showDevices() {
         let editor = BLEDeviceSettingsViewController(mapping: mapping)
-        let navigation = UINavigationController(rootViewController: editor)
-        navigation.modalPresentationStyle = .pageSheet
-        navigation.sheetPresentationController?.detents = [.medium(), .large()]
-        navigation.sheetPresentationController?.prefersGrabberVisible = true
-        navigation.presentationController?.delegate = editor
-        present(navigation, animated: true)
+        editor.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(editor, animated: true)
     }
 
-    private func edit(_ action: CarPlayButtonAction, suggestedValue: String? = nil) {
-        let current = mapping.bindings[action]
-        let alert = UIAlertController(title: action.title, message: "按下外设按键自动录入，也可以输入十六进制键值。", preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "例如 05 11 02"
-            field.text = suggestedValue ?? current?.buttonHex
-            field.autocorrectionType = .no
-            field.autocapitalizationType = .allCharacters
-        }
-        var awaitingFirstPress = true
-        mapping.onCapture = { [weak alert] value in
-            guard awaitingFirstPress, let field = alert?.textFields?.first else { return }
-            awaitingFirstPress = false
-            field.text = value.buttonHex
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
-            self?.mapping.onCapture = nil
-        })
-        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
-            guard let self else { return }
-            self.mapping.onCapture = nil
-            let text = alert?.textFields?.first?.text ?? ""
-            guard let value = Data(buttonHex: text) else {
-                self.showBindingError("请输入完整的十六进制键值。", action: action, value: text)
-                return
-            }
-            do { try self.mapping.assign(value, to: action) }
-            catch { self.showBindingError(error.localizedDescription, action: action, value: text) }
-        })
-        present(alert, animated: true)
-    }
-
-    private func showBindingError(_ message: String, action: CarPlayButtonAction, value: String? = nil) {
-        let alert = UIAlertController(title: "按键映射", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "返回编辑", style: .default) { [weak self] _ in
-            self?.edit(action, suggestedValue: value)
-        })
-        present(alert, animated: true)
+    private func edit(_ action: CarPlayButtonAction) {
+        presentButtonEditor(BLEButtonValueEditor(mapping: mapping, action: action))
     }
 
     @objc private func mappingChanged(_ notification: Notification) {
@@ -280,9 +276,62 @@ final class BLEButtonSettingsViewController: UITableViewController {
     }
 }
 
-/// 在弹窗中配置已绑定的外设并搜索附近设备。
-private final class BLEDeviceSettingsViewController: UITableViewController, UIAdaptivePresentationControllerDelegate {
+/// 使用通用表单手动编辑或录入外设键值。
+private final class BLEButtonValueEditor: SettingsInputEditor {
     private let mapping: BLEButtonMapping
+    private var awaitingFirstPress = true
+
+    init(mapping: BLEButtonMapping, action: CarPlayButtonAction) {
+        self.mapping = mapping
+        super.init(title: action.title, fieldLabel: "按键值", placeholder: "例如 05 11 02",
+                   keyboard: .asciiCapable, text: mapping.bindings[action]?.buttonHex ?? "",
+                   focusesInputOnAppearance: false) { text in
+            guard let value = Data(buttonHex: text) else {
+                throw ConfigurationError("请输入完整的十六进制键值。")
+            }
+            try mapping.assign(value, to: action)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        field.autocapitalizationType = .allCharacters
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        mapping.startCapture(owner: self) { [weak self] value in
+            guard let self, self.awaitingFirstPress else { return }
+            self.awaitingFirstPress = false
+            self.field.text = value.buttonHex
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        mapping.stopCapture(owner: self)
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        return "按键值"
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        return "按下外设按键自动录入，也可以手动输入十六进制键值。"
+    }
+}
+
+/// 查看当前外设、设置按键特征并搜索附近设备。
+private final class BLEDeviceSettingsViewController: UITableViewController {
+    private let mapping: BLEButtonMapping
+    private var pendingDeviceID: UUID?
+
+    private var isSwitchingDevice: Bool {
+        guard let pendingDeviceID else { return false }
+        return pendingDeviceID != mapping.selectedDeviceID
+    }
 
     init(mapping: BLEButtonMapping) {
         self.mapping = mapping
@@ -294,14 +343,24 @@ private final class BLEDeviceSettingsViewController: UITableViewController, UIAd
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "设备"
-        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self,
-                                                           action: #selector(close))
+        let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self,
+                                   action: #selector(saveDevice))
+        save.accessibilityLabel = "保存设备"
+        save.isEnabled = false
+        navigationItem.rightBarButtonItem = save
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(search), for: .valueChanged)
         refreshControl = refresh
         NotificationCenter.default.addObserver(self, selector: #selector(mappingChanged(_:)),
                                                name: BLEButtonMapping.changed, object: mapping)
         search()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || navigationController == nil || navigationController?.isBeingDismissed == true {
+            mapping.stopScanning()
+        }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
@@ -319,16 +378,22 @@ private final class BLEDeviceSettingsViewController: UITableViewController, UIAd
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? 1 : max(1, mapping.deviceList.count)
+        return section == 0 ? 2 : max(1, mapping.deviceList.count)
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
-        if path.section == 0 {
+        if path.section == 0, path.row == 0 {
+            cell.textLabel?.text = "当前设备"
+            cell.detailTextLabel?.text = mapping.deviceName ?? "未绑定设备"
+            cell.detailTextLabel?.lineBreakMode = .byTruncatingTail
+            cell.selectionStyle = .none
+        } else if path.section == 0 {
             cell.textLabel?.text = "按键特征"
-            cell.detailTextLabel?.text = mapping.feature?.characteristic ?? "未选择"
+            cell.detailTextLabel?.text = isSwitchingDevice ? "保存设备后设置" : (mapping.feature?.characteristic ?? "未选择")
             cell.detailTextLabel?.lineBreakMode = .byTruncatingMiddle
-            cell.accessoryType = .disclosureIndicator
+            cell.accessoryType = isSwitchingDevice ? .none : .disclosureIndicator
+            cell.selectionStyle = isSwitchingDevice ? .none : .default
         } else {
             let devices = mapping.deviceList
             if devices.isEmpty {
@@ -339,7 +404,7 @@ private final class BLEDeviceSettingsViewController: UITableViewController, UIAd
             } else {
                 let device = devices[path.row]
                 cell.textLabel?.text = device.name
-                cell.accessoryType = device.id == mapping.selectedDeviceID ? .checkmark : .none
+                cell.accessoryType = device.id == (pendingDeviceID ?? mapping.selectedDeviceID) ? .checkmark : .none
             }
         }
         return cell
@@ -348,16 +413,15 @@ private final class BLEDeviceSettingsViewController: UITableViewController, UIAd
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: true)
         if path.section == 0 {
+            guard path.row == 1, !isSwitchingDevice else { return }
             showFeatures()
         } else {
             let devices = mapping.deviceList
             guard devices.indices.contains(path.row) else { return }
-            mapping.connect(to: devices[path.row].id)
+            let id = devices[path.row].id
+            pendingDeviceID = id == mapping.selectedDeviceID && mapping.isConnected ? nil : id
+            reloadDevices()
         }
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        mapping.stopScanning()
     }
 
     private func showFeatures() {
@@ -381,13 +445,25 @@ private final class BLEDeviceSettingsViewController: UITableViewController, UIAd
         mapping.scan()
     }
 
-    @objc private func close() {
-        mapping.stopScanning()
-        dismiss(animated: true)
+    @objc private func saveDevice() {
+        guard let pendingDeviceID else { return }
+        guard mapping.connect(to: pendingDeviceID) else {
+            reloadDevices()
+            let alert = UIAlertController(title: "无法连接设备", message: "请重新搜索并选择设备。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        navigationController?.popViewController(animated: true)
     }
 
     @objc private func mappingChanged(_ notification: Notification) {
         if !mapping.isSearching { refreshControl?.endRefreshing() }
+        reloadDevices()
+    }
+
+    private func reloadDevices() {
+        navigationItem.rightBarButtonItem?.isEnabled = mapping.deviceList.contains { $0.id == pendingDeviceID }
         tableView.reloadData()
     }
 }

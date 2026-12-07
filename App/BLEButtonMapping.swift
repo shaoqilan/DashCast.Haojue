@@ -71,7 +71,8 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     private(set) var status = "未连接"
     private(set) var isSearching = false
     private(set) var searchStatus: String?
-    var onCapture: ((Data) -> Void)?
+    private weak var captureOwner: AnyObject?
+    private var onCapture: ((Data) -> Void)?
 
     var deviceName: String? { return selected.flatMap { profiles[$0]?.name } }
     var isConnected: Bool { return peripheral?.state == .connected }
@@ -85,6 +86,17 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     var bindings: [CarPlayButtonAction: Data] {
         guard let selected, let feature else { return [:] }
         return profiles[selected]?.bindings[feature.key] ?? [:]
+    }
+
+    func startCapture(owner: AnyObject, onCapture: @escaping (Data) -> Void) {
+        captureOwner = owner
+        self.onCapture = onCapture
+    }
+
+    func stopCapture(owner: AnyObject) {
+        guard captureOwner === owner else { return }
+        captureOwner = nil
+        onCapture = nil
     }
 
     func scan() {
@@ -128,10 +140,10 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         publish()
     }
 
-    func connect(to id: UUID) {
-        guard let manager, manager.state == .poweredOn, let (device, name) = candidates[id] else { return }
+    func connect(to id: UUID) -> Bool {
+        guard let manager, manager.state == .poweredOn, let (device, name) = candidates[id] else { return false }
         if let previous = peripheral {
-            if previous.identifier == id, previous.state == .connected || previous.state == .connecting { return }
+            if previous.identifier == id, previous.state == .connected || previous.state == .connecting { return true }
             if previous !== device {
                 previous.delegate = nil
                 peripheral = nil
@@ -146,6 +158,7 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         saveProfiles()
         UserDefaults.standard.set(id.uuidString, forKey: Self.selectedKey)
         connect(device, using: manager)
+        return true
     }
 
     func selectFeature(_ feature: Feature) {
@@ -341,7 +354,7 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     func peripheral(_ device: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard device === peripheral, characteristic === activeCharacteristic, characteristic.isNotifying,
               error == nil, let value = characteristic.value, !value.isEmpty else { return }
-        if let onCapture {
+        if captureOwner != nil, let onCapture {
             onCapture(value)
         } else if ButtonMappingDevice.current == .bluetooth,
                   let action = bindings.first(where: { $0.value == value })?.key,

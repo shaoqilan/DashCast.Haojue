@@ -152,6 +152,17 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         RuntimeDiagnostics.shared.record("[按键监听] 已清理遗留的播放器卡片")
     }
 
+    /// 从设置页开启媒体键监听，音量监听由独立开关控制。
+    func enableMediaListening() throws {
+        guard ButtonMappingDevice.current == .media else {
+            throw ConfigurationError("请先将映射设备设为媒体按键。")
+        }
+        guard !isMediaListening else { return }
+        cancelPlaybackResume()
+        cancelDeferredStart()
+        try startPlayback()
+    }
+
     /// 进程启动时应用上次的选择；首次使用默认开启。
     func restoreVolumeListeningPreference() {
         setVolumeListening(isVolumeListeningPreferred)

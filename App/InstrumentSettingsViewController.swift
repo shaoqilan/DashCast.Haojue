@@ -528,15 +528,25 @@ private extension InstrumentSettings.Input {
 }
 
 /// 弹窗保留本次输入，点勾后才保存该字段。
-private final class SettingsInputEditor: UITableViewController {
-    private let input: InstrumentSettings.Input
-    private let field = UITextField()
+class SettingsInputEditor: UITableViewController {
+    let field = UITextField()
+    private let focusesInputOnAppearance: Bool
     private let onSave: (String) throws -> Void
 
-    init(input: InstrumentSettings.Input, text: String, onSave: @escaping (String) throws -> Void) {
-        self.input = input
+    convenience init(input: InstrumentSettings.Input, text: String, onSave: @escaping (String) throws -> Void) {
+        self.init(title: input.title, fieldLabel: input.title, placeholder: input.placeholder,
+                  keyboard: input.keyboard, text: text, onSave: onSave)
+    }
+
+    init(title: String, fieldLabel: String, placeholder: String, keyboard: UIKeyboardType, text: String,
+         focusesInputOnAppearance: Bool = true, onSave: @escaping (String) throws -> Void) {
+        self.focusesInputOnAppearance = focusesInputOnAppearance
         self.onSave = onSave
         super.init(style: .insetGrouped)
+        self.title = title
+        field.accessibilityLabel = fieldLabel
+        field.placeholder = placeholder
+        field.keyboardType = keyboard
         field.text = text
     }
 
@@ -544,14 +554,10 @@ private final class SettingsInputEditor: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = input.title
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
         let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveInput))
-        save.accessibilityLabel = "保存" + input.title
+        save.accessibilityLabel = "保存" + (field.accessibilityLabel ?? "")
         navigationItem.rightBarButtonItem = save
-        field.accessibilityLabel = input.title
-        field.placeholder = input.placeholder
-        field.keyboardType = input.keyboard
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
         field.smartQuotesType = .no
@@ -564,7 +570,7 @@ private final class SettingsInputEditor: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        field.becomeFirstResponder()
+        if focusesInputOnAppearance { field.becomeFirstResponder() }
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
