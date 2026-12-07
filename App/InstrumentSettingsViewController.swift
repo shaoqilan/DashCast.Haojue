@@ -33,13 +33,6 @@ final class InstrumentSettingsViewController: UITableViewController {
             }
         }
     }
-    private enum ButtonMappingRow: Equatable {
-        case action(CarPlayButtonAction), listener, volumeListening, resumePlayback, doubleClick, buttonFeedback
-    }
-    private var buttonMappingRows: [ButtonMappingRow] {
-        return CarPlayButtonAction.allCases.map(ButtonMappingRow.action)
-            + [.listener, .volumeListening, .resumePlayback, .doubleClick, .buttonFeedback]
-    }
     private let purpose: Purpose
     private let embedded: Bool
     private var lastLoadedSettings: InstrumentSettings
@@ -57,10 +50,6 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let autoStop = UISwitch()
     private let diagnosticLogging = UISwitch()
     private let experiments = UISwitch()
-    private let buttonListening = UISwitch()
-    private let volumeListening = UISwitch()
-    private let resumePlaybackAfterButtonListening = UISwitch()
-    private let buttonFeedback = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private let screenCorners = UISegmentedControl(items: ["圆角", "直角"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -93,20 +82,6 @@ final class InstrumentSettingsViewController: UITableViewController {
         experiments.accessibilityLabel = "实验功能"
         experiments.onTintColor = .systemBlue
         experiments.addTarget(self, action: #selector(experimentsChanged), for: .valueChanged)
-        buttonListening.accessibilityLabel = "媒体按键"
-        buttonListening.onTintColor = .systemBlue
-        buttonListening.addTarget(self, action: #selector(buttonListeningChanged), for: .valueChanged)
-        volumeListening.accessibilityLabel = "音量按键"
-        volumeListening.onTintColor = .systemBlue
-        volumeListening.addTarget(self, action: #selector(volumeListeningChanged), for: .valueChanged)
-        resumePlaybackAfterButtonListening.accessibilityLabel = "恢复播放"
-        buttonFeedback.accessibilityLabel = "按键提示"
-        buttonFeedback.onTintColor = .systemBlue
-        buttonFeedback.addTarget(self, action: #selector(buttonFeedbackChanged), for: .valueChanged)
-        if purpose == .settings {
-            NotificationCenter.default.addObserver(self, selector: #selector(buttonListenerDidChange(_:)),
-                name: CarPlayButtonListener.stateChanged, object: DashCastAutomationAccess.buttonListener)
-        }
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         for row in backgroundRows {
             row.control.accessibilityLabel = row.title
@@ -120,8 +95,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         audioRoutePicker.tintColor = .systemBlue
         audioRoutePicker.activeTintColor = .systemBlue
         audioRoutePicker.accessibilityLabel = "选择音频输出设备"
-        for control in [liveActivity, silentAudio, locationKeepAlive, autoConnect, autoStart, autoStop,
-                        resumePlaybackAfterButtonListening] {
+        for control in [liveActivity, silentAudio, locationKeepAlive, autoConnect, autoStart, autoStop] {
             control.onTintColor = .systemBlue
             control.addTarget(self, action: #selector(applyImmediateSettings), for: .valueChanged)
         }
@@ -144,8 +118,6 @@ final class InstrumentSettingsViewController: UITableViewController {
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
         if purpose == .settings {
             experiments.isOn = DashCastTabBarController.experimentsEnabled
-            refreshButtonListening()
-            buttonFeedback.isOn = DashCastAutomationAccess.buttonListener.isButtonFeedbackEnabled
         }
         refreshAudioOutput()
         updateResolutionDisplay()
@@ -160,7 +132,6 @@ final class InstrumentSettingsViewController: UITableViewController {
         locationKeepAlive.isOn = value.locationKeepAlive
         autoConnect.isOn = value.autoConnectInstrument; autoStart.isOn = value.autoStartCarPlay
         autoStop.isOn = value.autoStopCarPlayOnDisconnect
-        resumePlaybackAfterButtonListening.isOn = value.resumePlaybackAfterButtonListening
         drivingSide.selectedSegmentIndex = value.rightHandDrive ? 1 : 0
         screenCorners.selectedSegmentIndex = value.squareCarPlay ? 1 : 0
     }
@@ -188,7 +159,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         case .carPlay: return 5
         case .pictureQuality: return PictureQualityRow.allCases.count
         case .background: return backgroundRows.count
-        case .buttonMapping: return buttonMappingRows.count
+        case .buttonMapping: return 3
         case .about: return 3
         }
     }
@@ -261,35 +232,10 @@ final class InstrumentSettingsViewController: UITableViewController {
             cell.textLabel?.numberOfLines = 0
             cell.accessoryView = row.control
         } else if section == .buttonMapping {
-            switch buttonMappingRows[indexPath.row] {
-            case .action(let action):
-                cell.textLabel?.text = action.title
-                cell.detailTextLabel?.text = DashCastAutomationAccess.buttonListener.binding(for: action)?.title ?? "未设置"
-                cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
-                cell.accessoryType = .disclosureIndicator
-                cell.selectionStyle = .default
-            case .volumeListening:
-                cell.textLabel?.text = volumeListening.accessibilityLabel
-                cell.accessoryView = volumeListening
-            case .listener:
-                cell.textLabel?.text = buttonListening.accessibilityLabel
-                cell.detailTextLabel?.text = buttonListeningStatus()
-                cell.accessoryView = buttonListening
-            case .resumePlayback:
-                cell.textLabel?.text = resumePlaybackAfterButtonListening.accessibilityLabel
-                cell.textLabel?.numberOfLines = 0
-                cell.accessoryView = resumePlaybackAfterButtonListening
-            case .doubleClick:
-                let listener = DashCastAutomationAccess.buttonListener
-                let interval = DoubleClickSettingsEditor.intervalTitle(listener.doubleClickIntervalMilliseconds)
-                cell.textLabel?.text = "按键双击"
-                cell.detailTextLabel?.text = listener.keepsSingleClickOnDoubleClick ? "\(interval) · 单击保留" : interval
-                cell.accessoryType = .disclosureIndicator
-                cell.selectionStyle = .default
-            case .buttonFeedback:
-                cell.textLabel?.text = buttonFeedback.accessibilityLabel
-                cell.accessoryView = buttonFeedback
-            }
+            cell.textLabel?.text = ["映射设备", "媒体按键", "蓝牙外设"][indexPath.row]
+            if indexPath.row == 0 { cell.detailTextLabel?.text = ButtonMappingDevice.current.title }
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .default
         } else if section == .about && indexPath.row == 0 {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
         } else if section == .about && indexPath.row == 1 {
@@ -318,31 +264,51 @@ final class InstrumentSettingsViewController: UITableViewController {
             return
         }
         guard indexPath.section == Section.buttonMapping.rawValue else { return }
-        let row = buttonMappingRows[indexPath.row]
-        let listener = DashCastAutomationAccess.buttonListener
-        let editor: UIViewController
-        switch row {
-        case .action(let action):
-            editor = ButtonMappingPicker(action: action, binding: listener.binding(for: action)) { [weak self] binding in
-                try listener.assign(binding, to: action)
-                self?.tableView.reloadRows(at: [indexPath], with: .none)
-            }
-        case .doubleClick:
-            editor = DoubleClickSettingsEditor(
-                milliseconds: listener.doubleClickIntervalMilliseconds,
-                keepsSingleClick: listener.keepsSingleClickOnDoubleClick
-            ) { [weak self] milliseconds, keepsSingleClick in
-                if milliseconds != listener.doubleClickIntervalMilliseconds {
-                    listener.setDoubleClickIntervalMilliseconds(milliseconds)
+        switch indexPath.row {
+        case 0:
+            let alert = UIAlertController(title: "映射设备", message: nil, preferredStyle: .alert)
+            for device in ButtonMappingDevice.allCases {
+                let action = UIAlertAction(title: device.title, style: .default) { [weak self] _ in
+                    do {
+                        try device.activate()
+                        self?.tableView.reloadRows(at: [indexPath], with: .none)
+                    } catch { self?.showMessage(error.localizedDescription) }
                 }
-                listener.keepsSingleClickOnDoubleClick = keepsSingleClick
-                self?.tableView.reloadRows(at: [indexPath], with: .none)
+                alert.addAction(action)
+                if device == ButtonMappingDevice.current { alert.preferredAction = action }
             }
-        default: return
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            present(alert, animated: true)
+        case 1:
+            let editor = MediaButtonSettingsViewController()
+            editor.onResumeChanged = { [weak self] enabled in
+                guard let self else { return }
+                var value = self.settingsProvider?() ?? self.lastLoadedSettings
+                value.resumePlaybackAfterButtonListening = enabled
+                self.lastLoadedSettings = value
+                self.onSaved?(value)
+            }
+            showButtonSettings(editor)
+        case 2: showButtonSettings(BLEButtonSettingsViewController())
+        default: break
         }
-        let navigation = UINavigationController(rootViewController: editor)
-        navigation.modalPresentationStyle = .formSheet
-        present(navigation, animated: true)
+    }
+
+    private func showButtonSettings(_ editor: UIViewController) {
+        if let navigationController {
+            editor.hidesBottomBarWhenPushed = true
+            navigationController.pushViewController(editor, animated: true)
+        } else {
+            editor.navigationItem.leftBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .close, target: self, action: #selector(closeButtonSettings))
+            let navigation = UINavigationController(rootViewController: editor)
+            navigation.modalPresentationStyle = .formSheet
+            present(navigation, animated: true)
+        }
+    }
+
+    @objc private func closeButtonSettings() {
+        dismiss(animated: true)
     }
 
     private func showPictureQualityOptions<Option: CaseIterable & Equatable>(
@@ -396,45 +362,6 @@ final class InstrumentSettingsViewController: UITableViewController {
         (tabBarController as? DashCastTabBarController)?.refreshExperimentTab()
     }
 
-    @objc private func buttonListeningChanged() {
-        let listener = DashCastAutomationAccess.buttonListener
-        do {
-            if buttonListening.isOn {
-                try listener.enableMediaListening()
-            } else {
-                try listener.disableMediaListening()
-            }
-        } catch {
-            showMessage(error.localizedDescription)
-        }
-        refreshButtonListening()
-    }
-
-    @objc private func volumeListeningChanged() {
-        DashCastAutomationAccess.buttonListener.setVolumeListening(volumeListening.isOn, savePreference: true)
-    }
-
-    @objc private func buttonFeedbackChanged() {
-        DashCastAutomationAccess.buttonListener.isButtonFeedbackEnabled = buttonFeedback.isOn
-    }
-
-    @objc private func buttonListenerDidChange(_ notification: Notification) {
-        refreshButtonListening()
-    }
-
-    /// 按各监听源的实际状态同步开关，等待媒体键启动时也能取消。
-    private func refreshButtonListening() {
-        let listener = DashCastAutomationAccess.buttonListener
-        volumeListening.isOn = listener.isVolumeListening
-        buttonListening.isOn = listener.needsMediaStop
-        guard let row = buttonMappingRows.firstIndex(of: .listener) else { return }
-        let index = IndexPath(row: row, section: Section.buttonMapping.rawValue)
-        tableView.cellForRow(at: index)?.detailTextLabel?.text = buttonListeningStatus()
-    }
-
-    private func buttonListeningStatus() -> String? {
-        return DashCastAutomationAccess.buttonListener.isStartPending ? "等待媒体键音频恢复" : nil
-    }
     /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
     @objc private func showAudioOutputPicker() {
         view.endEditing(true)
@@ -496,7 +423,6 @@ final class InstrumentSettingsViewController: UITableViewController {
         config.autoConnectInstrument = autoConnect.isOn
         config.autoStartCarPlay = autoStart.isOn
         config.autoStopCarPlayOnDisconnect = autoStop.isOn
-        config.resumePlaybackAfterButtonListening = resumePlaybackAfterButtonListening.isOn
         config.squareCarPlay = screenCorners.selectedSegmentIndex == 1
         config.rightHandDrive = drivingSide.selectedSegmentIndex == 1
         let value = config.saveImmediatePreferences()
@@ -672,7 +598,7 @@ private final class SettingsInputEditor: UITableViewController {
     }
 }
 
-private final class DoubleClickSettingsEditor: UITableViewController {
+final class DoubleClickSettingsEditor: UITableViewController {
     private let interval = UIStepper()
     private let keepsSingleClick = UISwitch()
     private let onSave: (Int, Bool) -> Void
@@ -742,7 +668,7 @@ private final class DoubleClickSettingsEditor: UITableViewController {
 }
 
 /// 按键、点击方式和媒体开启条件保留在草稿中，点勾后保存。
-private final class ButtonMappingPicker: UITableViewController {
+final class ButtonMappingPicker: UITableViewController {
     private let action: CarPlayButtonAction
     private let currentBinding: CarPlayButtonBinding?
     private let onSave: (CarPlayButtonBinding?) throws -> Void
@@ -795,7 +721,8 @@ private final class ButtonMappingPicker: UITableViewController {
             return cell
         }
         let item = button(at: indexPath)
-        cell.textLabel?.text = item?.title ?? "未设置"
+        cell.textLabel?.text = item?.title ?? (currentBinding == nil ? "未设置" : "删除映射")
+        if item == nil, currentBinding != nil { cell.textLabel?.textColor = .systemRed }
         if item == selectedButton { cell.accessoryType = .checkmark }
         return cell
     }
@@ -833,6 +760,7 @@ final class DashCastSettingsPageViewController: UIViewController {
     init(form: InstrumentSettingsViewController) {
         self.form = form
         super.init(nibName: nil, bundle: nil)
+        title = "设置"
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }

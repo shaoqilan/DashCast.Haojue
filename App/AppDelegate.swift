@@ -6,6 +6,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         DashCastAppShortcuts.updateAppShortcutParameters()
         DashCastAutomationAccess.buttonListener.restoreVolumeListeningPreference()
+        if ButtonMappingDevice.current == .bluetooth { BLEButtonMapping.shared.restoreConnection() }
         return true
     }
 

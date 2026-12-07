@@ -6,6 +6,7 @@ import UIKit
 @MainActor
 final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     enum AutomationStartResult: String {
+        case inactiveDevice = "当前映射设备为蓝牙外设，已跳过"
         case running = "媒体按键已开启"
         case waiting = "等待系统音频恢复后开启媒体按键"
     }
@@ -151,25 +152,21 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         RuntimeDiagnostics.shared.record("[按键监听] 已清理遗留的播放器卡片")
     }
 
-    /// 设置页只开启媒体按键，音量监听由独立开关控制。
-    func enableMediaListening() throws {
-        guard !isMediaListening else { return }
-        cancelPlaybackResume()
-        cancelDeferredStart()
-        try startPlayback()
-    }
-
     /// 进程启动时应用上次的选择；首次使用默认开启。
     func restoreVolumeListeningPreference() {
-        let saved = UserDefaults.standard.object(forKey: Self.volumeListeningKey) as? Bool
-        setVolumeListening(saved ?? true)
+        setVolumeListening(isVolumeListeningPreferred)
+    }
+
+    var isVolumeListeningPreferred: Bool {
+        return UserDefaults.standard.object(forKey: Self.volumeListeningKey) as? Bool ?? true
     }
 
     /// 独立启停音量 KVO；设置页的手动切换保存为下次启动的偏好。
     func setVolumeListening(_ enabled: Bool, savePreference: Bool = false) {
         if savePreference { UserDefaults.standard.set(enabled, forKey: Self.volumeListeningKey) }
-        guard enabled != isVolumeListening else { return }
-        if enabled {
+        let shouldListen = enabled && ButtonMappingDevice.current == .media
+        guard shouldListen != isVolumeListening else { return }
+        if shouldListen {
             startVolumeListening()
         } else {
             stopVolumeListening()
@@ -183,6 +180,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     private func requestMediaListening(allowNewBackgroundSession: Bool) throws -> AutomationStartResult {
+        guard ButtonMappingDevice.current == .media else { return .inactiveDevice }
         if isMediaListening { return .running }
         if isStartPending { return .waiting }
         cancelPlaybackResume()
@@ -275,7 +273,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     private func retryDeferredStart(id: UUID) {
-        guard var request = deferredStart, request.id == id else { return }
+        guard ButtonMappingDevice.current == .media, var request = deferredStart, request.id == id else { return }
         deferredStartRetry = nil
         guard DispatchTime.now() < request.deadline else {
             finishWaiting(id: id, reason: "等待系统音频恢复超时，媒体键未开启")
@@ -524,6 +522,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
     /// 第一击立即执行单击；第二击命中双击时可按偏好执行两个动作。
     private func handleInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
+        guard ButtonMappingDevice.current == .media else { return }
         let mediaListening = isMediaListening
         let round = generation
         let isVolume = button == .volumeUp || button == .volumeDown

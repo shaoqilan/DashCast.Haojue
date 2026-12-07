@@ -16,11 +16,11 @@ extension DashCastProjectionState: AppEnum {
 
 /// 快捷指令可用此状态区分排队中的请求和已启动的监听。
 enum DashCastButtonListeningState: String, AppEnum {
-    case stopped, waiting, running
+    case stopped, waiting, running, inactiveDevice
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "媒体按键状态"
     static var caseDisplayRepresentations: [DashCastButtonListeningState: DisplayRepresentation] = [
-        .stopped: "未开启", .waiting: "等待音频恢复", .running: "已开启"
+        .stopped: "未开启", .waiting: "等待音频恢复", .running: "已开启", .inactiveDevice: "当前设备不适用"
     ]
 }
 
@@ -170,7 +170,7 @@ struct PerformDashCastCarPlayShortcutIntent: AppIntent {
 /// 保留音频播放意图，以支持后台开启媒体按键。
 struct StartDashCastMediaButtonTestIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "开启媒体按键"
-    static var description = IntentDescription("开启上一曲、下一曲和播放/暂停的监听，可能需要等待音频恢复。")
+    static var description = IntentDescription("映射设备为媒体按键时开启监听，可能需要等待音频恢复。")
     static var openAppWhenRun: Bool = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -186,13 +186,14 @@ struct StartDashCastMediaButtonTestIntent: AudioPlaybackIntent {
 /// 关闭设置中的媒体按键并释放媒体音频会话。
 struct StopDashCastButtonListeningIntent: AppIntent {
     static var title: LocalizedStringResource = "关闭媒体按键"
-    static var description = IntentDescription("停止媒体按键监听并释放音频会话，按设置尝试恢复之前的播放。")
+    static var description = IntentDescription("映射设备为媒体按键时停止监听并释放音频会话，按设置尝试恢复播放。")
     static var openAppWhenRun: Bool = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
     func perform() async throws -> some IntentResult {
         _ = try runDashCastAutomation("关闭媒体按键") {
+            guard ButtonMappingDevice.current == .media else { return "当前映射设备为蓝牙外设，已跳过" }
             try DashCastAutomationAccess.buttonListener.disableMediaListening()
             return "媒体按键已关闭"
         }
@@ -203,13 +204,14 @@ struct StopDashCastButtonListeningIntent: AppIntent {
 /// 查询本进程的媒体按键状态，不申请音频或启动监听。
 struct GetDashCastButtonListeningStateIntent: AppIntent {
     static var title: LocalizedStringResource = "获取媒体按键状态"
-    static var description = IntentDescription("返回未开启、等待音频恢复或已开启，可在快捷指令中作为判断条件。")
+    static var description = IntentDescription("返回媒体监听状态；映射设备为蓝牙外设时返回当前设备不适用。")
     static var openAppWhenRun: Bool = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<DashCastButtonListeningState> {
         let state = try runDashCastAutomation("获取媒体按键状态") {
+            guard ButtonMappingDevice.current == .media else { return DashCastButtonListeningState.inactiveDevice }
             let listener = DashCastAutomationAccess.buttonListener
             if listener.isStartPending { return DashCastButtonListeningState.waiting }
             if listener.isMediaListening { return DashCastButtonListeningState.running }

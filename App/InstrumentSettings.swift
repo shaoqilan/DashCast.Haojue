@@ -76,6 +76,11 @@ struct InstrumentSettings: Equatable {
     static var empty: InstrumentSettings {
         InstrumentSettings(ssid: "", password: "", host: "", passwordIsKnown: false)
     }
+    /// 独立保存恢复播放偏好。
+    static func setPlaybackResumeEnabled(_ enabled: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: resumePlaybackKey)
+    }
+
     /// 只读取恢复播放偏好，不重新加载网络或钥匙串配置。
     static func isPlaybackResumeEnabled(in defaults: UserDefaults = .standard) -> Bool {
         return defaults.bool(forKey: resumePlaybackKey)
