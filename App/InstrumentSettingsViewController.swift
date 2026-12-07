@@ -232,8 +232,15 @@ final class InstrumentSettingsViewController: UITableViewController {
             cell.textLabel?.numberOfLines = 0
             cell.accessoryView = row.control
         } else if section == .buttonMapping {
-            cell.textLabel?.text = ["映射设备", "媒体按键", "蓝牙外设"][indexPath.row]
-            if indexPath.row == 0 { cell.detailTextLabel?.text = ButtonMappingDevice.current.title }
+            let current = ButtonMappingDevice.current
+            if indexPath.row == 0 {
+                cell.textLabel?.text = "映射设备"
+                cell.detailTextLabel?.text = current.title
+            } else {
+                let device: ButtonMappingDevice = indexPath.row == 1 ? .media : .bluetooth
+                cell.textLabel?.text = device.title
+                cell.detailTextLabel?.text = device == current ? "已启用" : "未启用"
+            }
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
         } else if section == .about && indexPath.row == 0 {
@@ -271,7 +278,7 @@ final class InstrumentSettingsViewController: UITableViewController {
                 let action = UIAlertAction(title: device.title, style: .default) { [weak self] _ in
                     do {
                         try device.activate()
-                        self?.tableView.reloadRows(at: [indexPath], with: .none)
+                        self?.tableView.reloadSections(IndexSet(integer: Section.buttonMapping.rawValue), with: .none)
                     } catch { self?.showMessage(error.localizedDescription) }
                 }
                 alert.addAction(action)
@@ -692,6 +699,7 @@ final class ButtonMappingPicker: UITableViewController {
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
         let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveBinding))
         save.accessibilityLabel = "保存按键映射"
+        save.isEnabled = selectedButton != nil
         navigationItem.rightBarButtonItem = save
         doubleClick.isOn = currentBinding?.doubleClick ?? false
         doubleClick.accessibilityLabel = "双击"
@@ -703,12 +711,7 @@ final class ButtonMappingPicker: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? action.allowedButtons.count + 1 : 2
-    }
-
-    private func button(at indexPath: IndexPath) -> CarPlayInputButton? {
-        guard indexPath.row > 0 else { return nil }
-        return action.allowedButtons[indexPath.row - 1]
+        return section == 0 ? action.allowedButtons.count : 2
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -720,9 +723,8 @@ final class ButtonMappingPicker: UITableViewController {
             cell.selectionStyle = .none
             return cell
         }
-        let item = button(at: indexPath)
-        cell.textLabel?.text = item?.title ?? (currentBinding == nil ? "未设置" : "删除映射")
-        if item == nil, currentBinding != nil { cell.textLabel?.textColor = .systemRed }
+        let item = action.allowedButtons[indexPath.row]
+        cell.textLabel?.text = item.title
         if item == selectedButton { cell.accessoryType = .checkmark }
         return cell
     }
@@ -730,14 +732,15 @@ final class ButtonMappingPicker: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.section == 0 else { return }
-        selectedButton = button(at: indexPath)
+        selectedButton = action.allowedButtons[indexPath.row]
+        navigationItem.rightBarButtonItem?.isEnabled = true
         tableView.reloadSections(IndexSet(integer: 0), with: .none)
     }
 
     @objc private func saveBinding() {
-        let item = selectedButton.map {
-            CarPlayButtonBinding(button: $0, doubleClick: doubleClick.isOn, requiresMediaListening: requiresMediaListening.isOn)
-        }
+        guard let selectedButton else { return }
+        let item = CarPlayButtonBinding(button: selectedButton, doubleClick: doubleClick.isOn,
+                                        requiresMediaListening: requiresMediaListening.isOn)
         do {
             if item != currentBinding { try onSave(item) }
             dismiss(animated: true)

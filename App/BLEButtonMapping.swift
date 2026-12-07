@@ -63,17 +63,19 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     private var pendingServices = Set<ObjectIdentifier>()
     private var activeCharacteristic: CBCharacteristic?
     private var scanTimeout: DispatchWorkItem?
-    private var shouldScan = false
     private var profiles = UserDefaults.standard.data(forKey: BLEButtonMapping.profilesKey).flatMap {
         try? JSONDecoder().decode([UUID: Profile].self, from: $0)
     } ?? [:]
     private var selected = UserDefaults.standard.string(forKey: BLEButtonMapping.selectedKey).flatMap(UUID.init(uuidString:))
 
     private(set) var status = "未连接"
-    private(set) var latestValue: Data?
+    private(set) var isSearching = false
+    private(set) var searchStatus: String?
     var onCapture: ((Data) -> Void)?
 
     var deviceName: String? { return selected.flatMap { profiles[$0]?.name } }
+    var isConnected: Bool { return peripheral?.state == .connected }
+    var selectedDeviceID: UUID? { return selected }
     var feature: Feature? { return selected.flatMap { profiles[$0]?.feature } }
     var deviceList: [(id: UUID, name: String)] {
         return candidates.map { (id: $0.key, name: $0.value.1) }
@@ -86,11 +88,23 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     }
 
     func scan() {
-        disconnect()
-        shouldScan = true
-        status = "正在启动蓝牙…"
-        manager = CBCentralManager(delegate: self, queue: .main)
+        stopScanning()
+        candidates.removeAll()
+        isSearching = true
+        searchStatus = "正在启动蓝牙…"
+        if let manager {
+            centralManagerDidUpdateState(manager)
+        } else {
+            manager = CBCentralManager(delegate: self, queue: .main)
+        }
         publish()
+    }
+
+    func stopScanning() {
+        scanTimeout?.cancel()
+        scanTimeout = nil
+        if manager?.isScanning == true { manager?.stopScan() }
+        isSearching = false
     }
 
     func restoreConnection() {
@@ -101,33 +115,36 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     }
 
     func disconnect() {
-        scanTimeout?.cancel()
-        scanTimeout = nil
-        manager?.stopScan()
+        stopScanning()
         if let peripheral { manager?.cancelPeripheralConnection(peripheral) }
         peripheral?.delegate = nil
         manager?.delegate = nil
         manager = nil
         peripheral = nil
-        shouldScan = false
         candidates.removeAll()
         clearSubscription()
         status = "未连接"
+        searchStatus = nil
         publish()
     }
 
     func connect(to id: UUID) {
         guard let manager, manager.state == .poweredOn, let (device, name) = candidates[id] else { return }
-        scanTimeout?.cancel()
-        manager.stopScan()
-        shouldScan = false
+        if let previous = peripheral {
+            if previous.identifier == id, previous.state == .connected || previous.state == .connecting { return }
+            if previous !== device {
+                previous.delegate = nil
+                peripheral = nil
+                manager.cancelPeripheralConnection(previous)
+            }
+        }
+        clearSubscription()
         selected = id
         var profile = profiles[id] ?? Profile(name: name)
         profile.name = name
         profiles[id] = profile
         saveProfiles()
         UserDefaults.standard.set(id.uuidString, forKey: Self.selectedKey)
-        candidates.removeAll()
         connect(device, using: manager)
     }
 
@@ -138,7 +155,6 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         profiles[selected]?.feature = feature
         saveProfiles()
         activeCharacteristic = characteristic
-        latestValue = nil
         if let previous, previous !== characteristic { peripheral?.setNotifyValue(false, for: previous) }
         status = "正在订阅按键特征…"
         peripheral?.setNotifyValue(true, for: characteristic)
@@ -160,25 +176,29 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     private func connect(_ device: CBPeripheral, using central: CBCentralManager) {
         peripheral = device
         device.delegate = self
-        status = "正在连接 \(deviceName ?? "蓝牙外设")…"
         if device.state == .connected {
+            status = "正在读取按键特征…"
             device.discoverServices(nil)
         } else {
+            status = "正在连接 \(deviceName ?? "蓝牙外设")…"
             central.connect(device, options: nil)
         }
         publish()
     }
 
     private func beginDiscovery(using central: CBCentralManager) {
-        status = "正在搜索蓝牙外设…"
+        searchStatus = "正在搜索蓝牙外设…"
         for device in central.retrieveConnectedPeripherals(withServices: [CBUUID(string: Self.simulator.service)]) {
             candidates[device.identifier] = (device, device.name ?? "蓝牙手把")
         }
+        if let peripheral, isConnected {
+            candidates[peripheral.identifier] = (peripheral, deviceName ?? peripheral.name ?? "未命名设备")
+        }
         central.scanForPeripherals(withServices: nil)
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.shouldScan else { return }
-            self.manager?.stopScan()
-            self.status = self.candidates.isEmpty ? "没有发现可连接的外设" : "请选择设备"
+            guard let self, self.isSearching else { return }
+            self.stopScanning()
+            self.searchStatus = self.candidates.isEmpty ? "没有发现可连接的外设，下拉重新搜索。" : nil
             self.publish()
         }
         scanTimeout = work
@@ -190,7 +210,6 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         characteristics.removeAll()
         pendingServices.removeAll()
         activeCharacteristic = nil
-        latestValue = nil
     }
 
     private func saveProfiles() {
@@ -207,7 +226,7 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         guard central === manager else { return }
         switch central.state {
         case .poweredOn:
-            if shouldScan {
+            if isSearching {
                 beginDiscovery(using: central)
             } else if let selected, let device = central.retrievePeripherals(withIdentifiers: [selected]).first {
                 connect(device, using: central)
@@ -216,7 +235,8 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
                 publish()
             }
         case .poweredOff, .unauthorized, .unsupported, .resetting:
-            scanTimeout?.cancel()
+            let wasSearching = isSearching
+            stopScanning()
             peripheral?.delegate = nil
             peripheral = nil
             candidates.removeAll()
@@ -227,17 +247,22 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
             case .unsupported: status = "此设备不支持 BLE"
             default: status = "蓝牙正在重置…"
             }
+            if wasSearching { searchStatus = status }
             publish()
         case .unknown: break
         @unknown default:
             status = "蓝牙不可用"
+            if isSearching {
+                stopScanning()
+                searchStatus = status
+            }
             publish()
         }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover device: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard central === manager, shouldScan, peripheral == nil,
+        guard central === manager, isSearching, central.isScanning,
               (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue != false else { return }
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? device.name ?? "未命名设备"
         if candidates[device.identifier]?.1 != name {
@@ -248,7 +273,10 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
 
     func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
         guard central === manager, device === peripheral else { return }
+        status = "正在读取按键特征…"
+        if isSearching { candidates[device.identifier] = (device, deviceName ?? device.name ?? "未命名设备") }
         device.discoverServices(nil)
+        publish()
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect device: CBPeripheral, error: Error?) {
@@ -313,7 +341,6 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     func peripheral(_ device: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard device === peripheral, characteristic === activeCharacteristic, characteristic.isNotifying,
               error == nil, let value = characteristic.value, !value.isEmpty else { return }
-        latestValue = value
         if let onCapture {
             onCapture(value)
         } else if ButtonMappingDevice.current == .bluetooth,
@@ -321,7 +348,6 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
                   let commands = action.eventCommands {
             _ = DashCastAutomationAccess.buttonListener.onCarPlayRequest?(action.title, commands)
         }
-        publish()
     }
 }
 
