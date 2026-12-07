@@ -22,11 +22,20 @@ public enum AccessoryMessages {
         IAP2Parameter(id: id, value: try values.reduce(into: Data()) { $0.append(try $1.encoded()) })
     }
     public static func identification(name: String, deviceID: String) throws -> IAP2Message {
+        return try identification(name: name, deviceID: deviceID, routeGuidance: false)
+    }
+    static func identification(name: String, deviceID: String, routeGuidance: Bool) throws -> IAP2Message {
         let mac = deviceID.split(separator: ":").compactMap { UInt8($0, radix: 16) }
         guard mac.count == 6 else { throw ProtocolError.malformed("accessory device ID") }
+        var sent = Data([0x43, 1, 0x50, 0, 0x50, 2])
+        var received = Data([0x43, 0, 0x50, 1])
+        if routeGuidance {
+            [RouteGuidanceMessages.startID, RouteGuidanceMessages.stopID].forEach { sent.putBE16($0) }
+            [RouteGuidanceMessages.routeID, RouteGuidanceMessages.maneuverID].forEach { received.putBE16($0) }
+        }
         var fields = [string(0, name), string(1, "CP-Receiver-1"), string(2, "OEM"), string(3, "SN000001"),
             string(4, "1.0.0"), string(5, "1.0.0"),
-            IAP2Parameter(id: 6, value: Data([0x43, 1, 0x50, 0, 0x50, 2])), IAP2Parameter(id: 7, value: Data([0x43, 0, 0x50, 1])),
+            IAP2Parameter(id: 6, value: sent), IAP2Parameter(id: 7, value: received),
             IAP2Parameter(id: 8, value: Data([0])), IAP2Parameter(id: 9, value: Data([0, 0])),
             string(12, "en"), string(13, "en")]
         fields.append(try group(16, [IAP2Parameter(id: 0, value: Data([0, 1])), string(1, "USBHost"),
@@ -35,6 +44,9 @@ public enum AccessoryMessages {
             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 3, value: Data(mac))]))
         fields.append(try group(24, [IAP2Parameter(id: 0, value: Data([0, 3])), string(1, "WiFiCarPlay"),
             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 4, value: Data())]))
+        if routeGuidance {
+            fields.append(try RouteGuidanceMessages.identificationComponent())
+        }
         return IAP2Message(id: 0x1d01, parameters: fields)
     }
     public static func startSession(address: String, port: UInt16, deviceID: String, wifi: WiFi? = nil) throws -> IAP2Message {

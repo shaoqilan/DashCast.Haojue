@@ -191,8 +191,8 @@ final class MediaViewController: UIViewController, UITableViewDataSource, UITabl
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.section == 0, let cell = tableView.cellForRow(at: indexPath) else { return }
-        choose(indexPath.row == 0 ? .image : .video, anchor: cell)
+        guard indexPath.section == 0 else { return }
+        choose(indexPath.row == 0 ? .image : .video)
     }
 
     private func makeStatus() -> UIStackView {
@@ -292,16 +292,15 @@ final class MediaViewController: UIViewController, UITableViewDataSource, UITabl
         pauseButton.configuration = button
     }
 
-    private func choose(_ kind: InstrumentMediaKind, anchor: UIView) {
+    private func choose(_ kind: InstrumentMediaKind) {
         guard connected else { showAlert("请先连接仪表"); return }
         guard pendingID == nil else { return }
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "从相册选择", style: .default) { [weak self] _ in self?.showPhotos(kind) })
-        sheet.addAction(UIAlertAction(title: "从文件选择", style: .default) { [weak self] _ in self?.showFiles(kind) })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        sheet.popoverPresentationController?.sourceView = anchor
-        sheet.popoverPresentationController?.sourceRect = anchor.bounds
-        present(sheet, animated: true)
+        let title = kind == .image ? "选择图片" : "选择视频"
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "从相册选择", style: .default) { [weak self] _ in self?.showPhotos(kind) })
+        alert.addAction(UIAlertAction(title: "从文件选择", style: .default) { [weak self] _ in self?.showFiles(kind) })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
     }
 
     private func showPhotos(_ kind: InstrumentMediaKind) {

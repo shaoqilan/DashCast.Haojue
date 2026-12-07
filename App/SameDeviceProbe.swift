@@ -2,6 +2,7 @@ import Foundation
 
 /// Main-queue session for the direct accessory transport.
 final class SameDeviceProbe {
+    let routeGuidance = RouteGuidanceManager()
     private let transport = DirectAccessoryTransport()
     private var parser = IAP2Parser()
     private var generation = UUID()
@@ -19,6 +20,7 @@ final class SameDeviceProbe {
     private var messageBytes = Data()
     private var requested = false
     private var controlConnected = false
+    private var routeRequestsScheduled = false
     private var expectsLocalControl = true
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
@@ -27,6 +29,7 @@ final class SameDeviceProbe {
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
+        routeGuidance.beginSession()
         self.expectsLocalControl = expectsLocalControl
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
@@ -54,6 +57,8 @@ final class SameDeviceProbe {
         } catch { finish("本机传输连接失败：\(error.localizedDescription)") }
     }
     func stop() {
+        routeGuidance.endSession(send: send)
+        routeRequestsScheduled = false
         if active && metadataSubscribed { try? send(IAP2Message(id: 0x5002, parameters: [])) }
         metadataSubscribed = false
         onPlayback?(nil)
@@ -65,6 +70,21 @@ final class SameDeviceProbe {
         guard active else { return }
         controlConnected = true
         stage("CarPlay control connected; negotiating session")
+        requestRouteGuidanceIfReady()
+    }
+
+    private func requestRouteGuidanceIfReady() {
+        guard routeGuidance.enabled, authenticated, identified, controlConnected, !routeRequestsScheduled else { return }
+        routeRequestsScheduled = true
+        let log = onLog ?? { _ in }
+        routeGuidance.requestUpdates(send: send, log: log)
+        let run = generation
+        for delay in [3.0, 7.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.active, self.generation == run else { return }
+                self.routeGuidance.requestUpdates(send: self.send, log: self.onLog ?? { _ in })
+            }
+        }
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
         let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
@@ -80,7 +100,14 @@ final class SameDeviceProbe {
         sequence &+= 1
         try transport.send(IAP2Packet(control: 0x40, sequence: sequence, acknowledgement: acknowledgement,
             session: session, payload: message.encoded()).encoded())
-        onLog?(String(format: "TX iAP2 message 0x%04X", message.id))
+        logMessage(message, direction: "TX")
+    }
+    private func logMessage(_ message: IAP2Message, direction: String) {
+        let summary = String(format: "%@ iAP2 message 0x%04X", direction, message.id)
+        guard routeGuidance.enabled else { onLog?(summary); return }
+        let fields = message.parameters.prefix(32).map { String(format: "0x%04X=%d B", $0.id, $0.value.count) }
+        let suffix = message.parameters.count > 32 ? ", …" : ""
+        onLog?("\(summary) · TLV [\(fields.joined(separator: ", "))\(suffix)]")
     }
     private func receive(_ data: Data) {
         guard active else { return }
@@ -107,9 +134,24 @@ final class SameDeviceProbe {
                         let count = Int(messageBytes[messageBytes.startIndex + 2]) * 256 + Int(messageBytes[messageBytes.startIndex + 3])
                         guard count >= 6 else { throw ProtocolError.malformed("control length") }
                         guard messageBytes.count >= count else { break }
-                        let message = try IAP2Message.parse(Data(messageBytes.prefix(count)))
+                        let bytes = Data(messageBytes.prefix(count))
                         messageBytes = Data(messageBytes.dropFirst(count))
-                        try handle(message)
+                        let id = bytes.be16(4)
+                        let isRouteMessage = routeGuidance.enabled && bytes.starts(with: [0x40, 0x40]) &&
+                            (id == RouteGuidanceMessages.routeID || id == RouteGuidanceMessages.maneuverID)
+                        if isRouteMessage {
+                            guard authenticated, identified else { continue }
+                            do {
+                                let message = try IAP2Message.parse(bytes)
+                                logMessage(message, direction: "RX")
+                                routeGuidance.receive(message, bytes: bytes, log: onLog ?? { _ in })
+                            } catch {
+                                routeGuidance.recordMalformedFrame(bytes, id: id)
+                                onLog?("忽略无效导航报文：\(error.localizedDescription)")
+                            }
+                            continue
+                        }
+                        try handle(IAP2Message.parse(bytes))
                         if !active { return }
                     }
                 }
@@ -118,7 +160,7 @@ final class SameDeviceProbe {
     }
     private func handle(_ message: IAP2Message) throws {
         guard let identity, let configuration else { return }
-        onLog?(String(format: "RX iAP2 message 0x%04X", message.id))
+        logMessage(message, direction: "RX")
         switch message.id {
         case 0xaa00:
             try send(IAP2Message(id: 0xaa01, parameters: [IAP2Parameter(id: 0, value: identity.certificateChain)]))
@@ -126,8 +168,12 @@ final class SameDeviceProbe {
             guard let challenge = message.parameters.first(where: { $0.id == 0 })?.value else { throw ProtocolError.malformed("missing authentication challenge") }
             try send(IAP2Message(id: 0xaa03, parameters: [IAP2Parameter(id: 0, value: identity.sign(challenge: challenge))]))
         case 0xaa04: finish("iOS 拒绝了配件认证（0xAA04）")
-        case 0xaa05: authenticated = true; stage("iOS accepted accessory authentication")
-        case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
+        case 0xaa05:
+            authenticated = true; stage("iOS accepted accessory authentication")
+            requestRouteGuidanceIfReady()
+        case 0x1d00:
+            try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID,
+                                                      routeGuidance: routeGuidance.enabled))
         case 0x1d02:
             identified = true; stage("iOS accepted accessory identification; waiting for CarPlay availability")
             if !metadataSubscribed {
@@ -136,6 +182,7 @@ final class SameDeviceProbe {
                     onLog?("已订阅手机音乐播放状态。")
                 } catch { onLog?("音乐状态订阅失败：\(error.localizedDescription)；继续 CarPlay 会话。") }
             }
+            requestRouteGuidanceIfReady()
         case 0x5001:
             guard authenticated, identified else { return }
             do {
@@ -144,6 +191,7 @@ final class SameDeviceProbe {
                 }
             } catch { onLog?("忽略无效音乐状态：\(error.localizedDescription)") }
         case 0x1d03:
+            routeGuidance.rejectIdentification()
             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
             finish("iOS 拒绝了配件识别（0x1D03）：\(rejected)")
         case 0x4300:

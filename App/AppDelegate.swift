@@ -42,7 +42,8 @@ final class DashCastTabBarController: UITabBarController {
     private var castingPage: UIViewController?
     private var mediaPage: UIViewController?
     private var settingsPage: UIViewController?
-    private let experimentPage = ExperimentViewController()
+    private lazy var experimentPage = ExperimentViewController(
+        routeGuidance: DashCastAutomationAccess.session.controllerForDisplay().routeGuidance)
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let presentedViewController { return presentedViewController.supportedInterfaceOrientations }

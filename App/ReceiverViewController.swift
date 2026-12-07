@@ -8,6 +8,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private static var handledAppLaunch = false
     private let receiver = NativeReceiver()
     private let sameDevice = SameDeviceProbe()
+    var routeGuidance: RouteGuidanceManager { sameDevice.routeGuidance }
     private let easyConn = EasyConnSender()
     private let pictureInPicture = CarPlayPictureInPicture()
     private let video = H264Surface()
