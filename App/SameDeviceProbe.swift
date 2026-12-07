@@ -176,6 +176,7 @@ final class SameDeviceProbe {
                                                       routeGuidance: routeGuidance.enabled))
         case 0x1d02:
             identified = true; stage("iOS accepted accessory identification; waiting for CarPlay availability")
+            routeGuidance.acceptIdentification()
             if !metadataSubscribed {
                 do {
                     try send(CarPlayMusicControl.subscription()); metadataSubscribed = true

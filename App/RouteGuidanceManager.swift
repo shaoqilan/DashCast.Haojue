@@ -2,13 +2,26 @@ import Foundation
 
 /// 在 iAP2 会话所在的主队列上合并导航增量，并保留有限的实验诊断数据。
 final class RouteGuidanceManager {
+    struct FrameReport {
+        let id: UInt16
+        let sequence: Int
+        let fields: [RouteGuidanceMessages.Field]
+        let error: String?
+    }
+
     private(set) var enabled = false
     private(set) var sessionOpen = false
     private(set) var snapshot = RouteGuidanceState()
     private(set) var status = "导航实验已关闭"
     private(set) var lastUpdate: Date?
     private(set) var receivedCount = 0
-    private(set) var rawFrames: [String] = []
+    private(set) var decodedCount = 0
+    private(set) var subscriptionAttempts = 0
+    private(set) var frameReports: [UInt16: FrameReport] = [:]
+    private var recentFrames: [UInt16: [(sequence: Int, text: String)]] = [:]
+    var rawFrames: [String] {
+        return recentFrames.values.flatMap { $0 }.sorted { $0.sequence > $1.sequence }.map { $0.text }
+    }
     private var startSent = false
     private var rejected = false
     var onChange: (() -> Void)?
@@ -31,6 +44,7 @@ final class RouteGuidanceManager {
 
     func requestUpdates(send: (IAP2Message) throws -> Void, log: (String) -> Void) {
         guard enabled, sessionOpen, !rejected, lastUpdate == nil else { return }
+        subscriptionAttempts += 1
         do {
             try send(RouteGuidanceMessages.startRequest())
             startSent = true
@@ -39,6 +53,12 @@ final class RouteGuidanceManager {
             status = "导航订阅发送失败：\(error.localizedDescription)"
             log(status)
         }
+        onChange?()
+    }
+
+    func acceptIdentification() {
+        guard enabled, sessionOpen, subscriptionAttempts == 0 else { return }
+        status = "配件识别已通过，等待订阅条件就绪"
         onChange?()
     }
 
@@ -63,40 +83,53 @@ final class RouteGuidanceManager {
         recordFrame(bytes, id: message.id)
         defer { onChange?() }
         do {
-            guard let update = try RouteGuidanceMessages.decode(message) else {
-                status = "收到导航报文，但显示组件 ID 不匹配"
+            guard let frame = try RouteGuidanceMessages.decode(message) else {
+                recordFailure(id: message.id, reason: "显示组件 ID 缺失、格式无效或不匹配")
                 log(status)
                 return
             }
             if lastUpdate == nil { log("已收到首条有效导航报文") }
             lastUpdate = Date()
-            status = "已收到导航数据"
-            snapshot.apply(update)
+            decodedCount += 1
+            status = frame.fields.contains(where: \.invalid) ? "已解析导航报文，部分字段格式无效" : "已解析导航报文"
+            frameReports[message.id] = FrameReport(id: message.id, sequence: receivedCount, fields: frame.fields, error: nil)
+            snapshot.apply(frame.update)
         } catch {
-            status = "收到无法解析的导航报文"
-            log("\(status)：\(error.localizedDescription)")
+            recordFailure(id: message.id, reason: error.localizedDescription)
+            log(status)
         }
     }
 
     func recordMalformedFrame(_ bytes: Data, id: UInt16) {
         guard enabled, sessionOpen else { return }
         recordFrame(bytes, id: id)
-        status = "收到格式无效的导航报文"
+        recordFailure(id: id, reason: "iAP2 TLV 格式无效")
         onChange?()
+    }
+
+    private func recordFailure(id: UInt16, reason: String) {
+        status = "导航报文解析失败：\(reason)"
+        frameReports[id] = FrameReport(id: id, sequence: receivedCount, fields: [], error: reason)
     }
 
     private func recordFrame(_ bytes: Data, id: UInt16) {
         receivedCount += 1
         let hex = bytes.prefix(192).map { String(format: "%02X", $0) }.joined(separator: " ")
         let suffix = bytes.count > 192 ? " …" : ""
-        rawFrames.insert(String(format: "RX 0x%04X", id) + " · \(bytes.count) 字节\n\(hex)\(suffix)", at: 0)
-        if rawFrames.count > 6 { rawFrames.removeLast() }
+        let text = "#\(receivedCount) " + String(format: "RX 0x%04X", id) + " · \(bytes.count) 字节\n\(hex)\(suffix)"
+        var frames = recentFrames[id, default: []]
+        frames.insert((receivedCount, text), at: 0)
+        if frames.count > 3 { frames.removeLast() }
+        recentFrames[id] = frames
     }
 
     private func resetData() {
         snapshot = RouteGuidanceState()
         lastUpdate = nil
         receivedCount = 0
-        rawFrames.removeAll()
+        decodedCount = 0
+        subscriptionAttempts = 0
+        frameReports.removeAll()
+        recentFrames.removeAll()
     }
 }

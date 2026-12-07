@@ -6,7 +6,10 @@ final class RouteGuidanceExperimentView: UIStackView {
     private let toggle = UISwitch()
     private let status = UILabel()
     private let details = UILabel()
+    private let parsed = UITextView()
     private let raw = UITextView()
+    private let parsedTitle = UILabel()
+    private let rawTitle = UILabel()
 
     init(manager: RouteGuidanceManager) {
         self.manager = manager
@@ -30,18 +33,17 @@ final class RouteGuidanceExperimentView: UIStackView {
             label.numberOfLines = 0
         }
         status.textColor = .secondaryLabel
-        raw.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
-        raw.adjustsFontForContentSizeCategory = true
-        raw.isEditable = false
-        raw.backgroundColor = .secondarySystemGroupedBackground
-        raw.layer.cornerRadius = 16
-        raw.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
-        raw.accessibilityLabel = "最近收到的导航报文"
-        let rawHeight = raw.heightAnchor.constraint(equalToConstant: 100)
-        rawHeight.priority = UILayoutPriority(999)
-        rawHeight.isActive = true
+        parsedTitle.text = "最近报文解析"
+        rawTitle.text = "原始报文"
+        for heading in [parsedTitle, rawTitle] {
+            heading.font = .preferredFont(forTextStyle: .subheadline)
+            heading.adjustsFontForContentSizeCategory = true
+            heading.accessibilityTraits.insert(.header)
+        }
+        configureLog(parsed, height: 176, label: "最近路线和转向报文的解析结果")
+        configureLog(raw, height: 100, label: "最近收到的原始导航报文")
 
-        [header, status, details, raw].forEach { addArrangedSubview($0) }
+        [header, status, details, parsedTitle, parsed, rawTitle, raw].forEach { addArrangedSubview($0) }
         manager.onChange = { [weak self] in self?.refresh() }
         refresh()
     }
@@ -52,38 +54,101 @@ final class RouteGuidanceExperimentView: UIStackView {
         manager.setEnabled(toggle.isOn)
     }
 
+    private func configureLog(_ view: UITextView, height: CGFloat, label: String) {
+        view.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
+        view.adjustsFontForContentSizeCategory = true
+        view.isEditable = false
+        view.backgroundColor = .secondarySystemGroupedBackground
+        view.layer.cornerRadius = 16
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+        view.accessibilityLabel = label
+        let preferredHeight = view.heightAnchor.constraint(equalToConstant: height)
+        preferredHeight.priority = UILayoutPriority(999)
+        preferredHeight.isActive = true
+    }
+
     private func refresh() {
         toggle.isOn = manager.enabled
         toggle.isEnabled = !manager.sessionOpen
         let lastUpdate = manager.lastUpdate.map { " · 最近更新 \($0.formatted(date: .omitted, time: .standard))" } ?? ""
-        let count = manager.receivedCount > 0 ? "\n已收 \(manager.receivedCount) 条\(lastUpdate)" : ""
+        let count = manager.receivedCount > 0 ? "\n收到 \(manager.receivedCount) 条，解析 \(manager.decodedCount) 条\(lastUpdate)" : ""
+        let attempts = manager.subscriptionAttempts > 0 ? "\n订阅请求 0x5200 尝试 \(manager.subscriptionAttempts) 次" : ""
         let hint = manager.sessionOpen ? "\n断开 CarPlay 后可更改开关。" : ""
-        status.text = manager.status + count + hint
+        status.text = manager.status + attempts + count + hint
 
         let value = manager.snapshot
         let maneuver = value.nextManeuver
         let maneuverType = maneuver?.type
         let fields: [(String, String?)] = [
             ("导航应用", value.source),
-            ("路线状态", value.state.map { $0 == 0 ? "未导航" : String($0) }),
+            ("应用支持导航引导", value.sourceSupportsGuidance.map { $0 ? "是" : "否" }),
+            ("路线状态", value.state.map { Self.routeState($0) }),
             ("当前道路", value.currentRoad), ("目的地", value.destination),
-            ("下一步", maneuver?.instruction), ("转向类型", maneuverType.map { String($0) }),
+            ("下一步索引", value.nextIndex.map { String($0) }),
+            ("下一步", maneuver?.instruction), ("转向类型", maneuverType.map { Self.turnType($0) }),
             ("下一道路", maneuver?.nextRoad),
             ("距下一步", value.nextDistance.map { "\($0) 米" }),
             ("剩余距离", value.remainingDistance.map { "\($0) 米" }),
-            ("剩余时间", value.remainingTime.map { "\($0) 秒" })
+            ("剩余时间", value.remainingTime.map { "\($0) 秒" }),
+            ("预计到达", value.arrivalTime.flatMap { Self.arrivalText($0) })
         ]
         details.text = fields.compactMap { label, text in
             guard let text, !text.isEmpty else { return nil }
             return "\(label)  \(text)"
         }.joined(separator: "\n")
         details.isHidden = details.text?.isEmpty != false
-        raw.isHidden = manager.rawFrames.isEmpty
-        let frames = manager.rawFrames.joined(separator: "\n\n")
-        if raw.text != frames {
-            let offset = raw.contentOffset
-            raw.text = frames
-            raw.setContentOffset(offset, animated: false)
+        let reports = [RouteGuidanceMessages.routeID, RouteGuidanceMessages.maneuverID].compactMap { manager.frameReports[$0] }
+        let reportText = reports.map { Self.reportText($0) }.joined(separator: "\n\n")
+        updateLog(parsed, title: parsedTitle, text: reportText)
+        updateLog(raw, title: rawTitle, text: manager.rawFrames.joined(separator: "\n\n"))
+    }
+
+    private func updateLog(_ view: UITextView, title: UILabel, text: String) {
+        view.isHidden = text.isEmpty
+        title.isHidden = text.isEmpty
+        guard view.text != text else { return }
+        let offset = view.contentOffset
+        view.text = text
+        view.setContentOffset(offset, animated: false)
+    }
+
+    private static func reportText(_ report: RouteGuidanceManager.FrameReport) -> String {
+        let name = report.id == RouteGuidanceMessages.routeID ? "路线更新" : "转向更新"
+        let heading = "#\(report.sequence) " + String(format: "0x%04X", report.id) + " \(name)"
+        if let error = report.error { return heading + "\n" + error }
+        let fields = report.fields.map { "\(String(format: "0x%04X", $0.id)) \($0.name)  \($0.value)" }
+        return ([heading] + fields).joined(separator: "\n")
+    }
+
+    private static func routeState(_ state: UInt8) -> String {
+        switch state {
+        case 0: return "未导航 (0)"
+        case 1: return "导航中 (1)"
+        case 2: return "已到达 (2)"
+        case 3: return "路线加载中 (3)"
+        case 4: return "定位中 (4)"
+        case 5: return "重新规划 (5)"
+        case 6: return "前往路线 (6)"
+        default: return "状态码 \(state)"
+        }
+    }
+
+    private static func arrivalText(_ timestamp: UInt64) -> String? {
+        guard (1..<253_402_300_800).contains(timestamp) else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(timestamp)).formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private static func turnType(_ type: UInt8) -> String {
+        switch type {
+        case 0: return "无转向 (0)"
+        case 1: return "左转 (1)"
+        case 2: return "右转 (2)"
+        case 3: return "直行 (3)"
+        case 4: return "掉头 (4)"
+        case 6: return "进入环岛 (6)"
+        case 7: return "驶出环岛 (7)"
+        case 28...46: return "环岛第 \(type - 27) 出口 (\(type))"
+        default: return "类型码 \(type)"
         }
     }
 }

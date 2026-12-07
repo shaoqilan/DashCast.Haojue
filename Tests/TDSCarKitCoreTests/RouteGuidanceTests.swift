@@ -34,22 +34,56 @@ final class RouteGuidanceTests: XCTestCase {
         ]
         for frame in frames {
             let roundTrip = try IAP2Message.parse(frame.encoded())
-            state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(roundTrip)))
+            state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(roundTrip)).update)
         }
         XCTAssertEqual(state.currentRoad, "人民路")
         XCTAssertEqual(state.nextManeuver?.instruction, "右转")
         XCTAssertEqual(state.nextDistance, 300)
-        state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(message(0x5201, [.init(id: 1, value: Data([0]))]))))
+        state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(message(0x5201, [.init(id: 1, value: Data([0]))]))).update)
         XCTAssertEqual(state.state, 0)
         XCTAssertNil(state.currentRoad)
         XCTAssertNil(state.nextDistance)
         XCTAssertNil(state.nextManeuver)
     }
 
-    func testRejectsWrongComponentAndMalformedFields() throws {
+    func testRejectsWrongComponentAndMissingManeuverIndex() throws {
         XCTAssertNil(try RouteGuidanceMessages.decode(.init(id: 0x5201, parameters: [.init(id: 0, value: Data([0, 9]))])))
-        XCTAssertThrowsError(try RouteGuidanceMessages.decode(message(0x5201, [.init(id: 7, value: Data([1]))])))
         XCTAssertThrowsError(try RouteGuidanceMessages.decode(message(0x5202, [])))
+    }
+
+    func testDiagnosticsKeepValidFieldsWhenAnotherFieldIsInvalid() throws {
+        let route = message(0x5201, [.init(id: 0x04, value: Data("人民广场\0".utf8)),
+                                     .init(id: 0x05, value: Data([0, 0, 0, 0, 0x69, 0xb2, 0xd8, 0])),
+                                     .init(id: 0x07, value: Data([1])), .init(id: 0x14, value: Data([0])),
+                                     .init(id: 0x1a, value: Data([0xaa, 0x01]))])
+        let frame = try XCTUnwrap(RouteGuidanceMessages.decode(route))
+        var state = RouteGuidanceState()
+        state.apply(frame.update)
+        XCTAssertEqual(state.destination, "人民广场")
+        XCTAssertEqual(state.arrivalTime, 0x69b2d800)
+        XCTAssertEqual(state.sourceSupportsGuidance, false)
+        XCTAssertNil(state.remainingDistance)
+        XCTAssertTrue(frame.fields.contains { $0.id == 7 && $0.invalid })
+        XCTAssertTrue(frame.fields.contains { $0.id == 0x1a && $0.value.contains("AA 01") })
+    }
+
+    func testRepeatedAnglesAndPartialManeuverUpdates() throws {
+        let turn = message(0x5202, [.init(id: 1, value: Data([0, 8])), .init(id: 2, value: Data("左转\0".utf8)),
+                                    .init(id: 0x0a, value: Data([0xff, 0xa6])), .init(id: 0x0a, value: Data([0, 90]))])
+        let frame = try XCTUnwrap(RouteGuidanceMessages.decode(turn))
+        XCTAssertEqual(frame.fields.filter { $0.id == 0x0a }.map(\.value), ["-90°", "90°"])
+        let partial = message(0x5202, [.init(id: 1, value: Data([0, 8])), .init(id: 3, value: Data([1]))])
+        let route = message(0x5201, [.init(id: 1, value: Data([1])), .init(id: 0x0d, value: Data([0, 7, 0, 8, 0, 9]))])
+        var state = RouteGuidanceState()
+        state.apply(frame.update)
+        state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(partial)).update)
+        state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(route)).update)
+        XCTAssertEqual(state.nextManeuver?.instruction, "左转")
+        XCTAssertEqual(state.nextManeuver?.type, 1)
+
+        let noNext = message(0x5201, [.init(id: 0x0d, value: Data([0xff, 0xff]))])
+        state.apply(try XCTUnwrap(RouteGuidanceMessages.decode(noNext)).update)
+        XCTAssertNil(state.nextManeuver)
     }
 
     private func message(_ id: UInt16, _ fields: [IAP2Parameter]) -> IAP2Message {
