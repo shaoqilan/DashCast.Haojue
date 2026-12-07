@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.3</string>
 	<key>CFBundleVersion</key>
-	<string>112</string>
+	<string>113</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
@@ -48,7 +48,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>用于投屏期间的蓝牙扫描实验，观察锁屏连接稳定性；不主动连接附近设备。</string>
+	<string>用于投屏连接和扫描实验，以及连接手把模拟器接收按键。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_EasyConn._tcp</string>

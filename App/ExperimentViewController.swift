@@ -1,7 +1,7 @@
 import AVFoundation
 import UIKit
 
-/// 展示音量回调和按键监听记录。
+/// 展示音量回调和按键监听记录，并连接 BLE 手把模拟器。
 final class ExperimentViewController: UIViewController {
     private enum VolumeSource: String, CaseIterable {
         case kvo = "KVO"
@@ -21,6 +21,12 @@ final class ExperimentViewController: UIViewController {
     private let output = UITextView()
     private let volumeCountsLabel = UILabel()
     private let volumeOutput = UITextView()
+    private let handlebar = BLEHandlebarClient()
+    private let handlebarConnection = UIButton(type: .system)
+    private let handlebarStatus = UILabel()
+    private let handlebarDevices = UIStackView()
+    private let handlebarOutput = UITextView()
+    private var handlebarEvents: [String] = []
     private var volumeObservation: NSKeyValueObservation?
     private var volumeNotifications: [NSObjectProtocol] = []
     private var volumeCounts: [VolumeSource: Int] = [:]
@@ -55,10 +61,12 @@ final class ExperimentViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         let volumePanel = makeVolumePanel()
-        let content = UIStackView(arrangedSubviews: [header, volumePanel, eventsHeading, output])
+        let handlebarPanel = makeHandlebarPanel()
+        let content = UIStackView(arrangedSubviews: [header, handlebarPanel, volumePanel, eventsHeading, output])
         content.axis = .vertical
         content.spacing = 8
         content.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
+        content.setCustomSpacing(16, after: handlebarPanel)
         content.setCustomSpacing(16, after: volumePanel)
         content.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(content)
@@ -90,8 +98,73 @@ final class ExperimentViewController: UIViewController {
     }
 
     deinit {
+        handlebar.stop()
         volumeObservation?.invalidate()
         volumeNotifications.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private func makeHandlebarPanel() -> UIStackView {
+        handlebarConnection.setTitle("连接手把模拟器", for: .normal)
+        handlebarConnection.contentHorizontalAlignment = .leading
+        handlebarConnection.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        handlebarConnection.addTarget(self, action: #selector(toggleHandlebarConnection), for: .touchUpInside)
+        handlebarStatus.text = "未连接手把模拟器"
+        handlebarStatus.font = .preferredFont(forTextStyle: .footnote)
+        handlebarStatus.adjustsFontForContentSizeCategory = true
+        handlebarStatus.textColor = .secondaryLabel
+        handlebarStatus.numberOfLines = 0
+        handlebarDevices.axis = .vertical
+        handlebarDevices.isHidden = true
+        handlebarOutput.font = .preferredFont(forTextStyle: .footnote)
+        handlebarOutput.adjustsFontForContentSizeCategory = true
+        handlebarOutput.isEditable = false
+        handlebarOutput.backgroundColor = .secondarySystemGroupedBackground
+        handlebarOutput.layer.cornerRadius = 16
+        handlebarOutput.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+        handlebarOutput.accessibilityLabel = "BLE 手把按键记录"
+        handlebarOutput.text = "暂无 BLE 按键记录。"
+        handlebarOutput.heightAnchor.constraint(equalToConstant: 96).isActive = true
+
+        handlebar.onStatus = { [weak self] message in
+            guard let self else { return }
+            self.handlebarStatus.text = message
+            self.handlebarConnection.setTitle(self.handlebar.isActive ? "断开或取消连接" : "连接手把模拟器", for: .normal)
+        }
+        handlebar.onDevices = { [weak self] devices in
+            guard let self else { return }
+            self.handlebarDevices.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for device in devices {
+                let button = UIButton(type: .system)
+                button.setTitle("\(device.name) · \(device.id.uuidString.suffix(6))", for: .normal)
+                button.contentHorizontalAlignment = .leading
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                button.addAction(UIAction { [weak self] _ in self?.handlebar.connect(to: device.id) }, for: .touchUpInside)
+                self.handlebarDevices.addArrangedSubview(button)
+            }
+            self.handlebarDevices.isHidden = devices.isEmpty
+        }
+        handlebar.onButton = { [weak self] event in
+            guard let self else { return }
+            let line = "\(self.clock.string(from: Date()))  \(event)"
+            self.handlebarEvents.insert(line, at: 0)
+            if self.handlebarEvents.count > 30 { self.handlebarEvents.removeLast() }
+            self.handlebarOutput.text = self.handlebarEvents.joined(separator: "\n")
+            self.handlebarOutput.setContentOffset(.zero, animated: false)
+            DiagnosticFileLog.shared.append("[BLE 手把] " + line)
+        }
+        let panel = UIStackView(arrangedSubviews: [makeSectionTitle("BLE 手把按键模拟"),
+                                                  handlebarConnection, handlebarStatus, handlebarDevices, handlebarOutput])
+        panel.axis = .vertical
+        panel.spacing = 6
+        return panel
+    }
+
+    @objc private func toggleHandlebarConnection() {
+        if handlebar.isActive {
+            handlebar.stop()
+        } else {
+            handlebar.start()
+        }
     }
 
     private func makeVolumePanel() -> UIStackView {
