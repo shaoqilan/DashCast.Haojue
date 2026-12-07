@@ -119,19 +119,22 @@ final class EasyConnSender {
         }
     }
 
-    func start(host: String, invitationPort: UInt16 = 10930, sourceWidth: Int = InstrumentVideoProfile.width, sourceHeight: Int = InstrumentVideoProfile.height) {
+    func start(host: String, invitationPort: UInt16, sourceSize: InstrumentVideoProfile.Size,
+               quality: InstrumentVideoProfile.Quality, placeholder: CMSampleBuffer? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopOnQueue()
             do {
                 self.host = try EasyConnInvitation.ipv4(host)
-                guard let size = InstrumentVideoProfile.Size(width: sourceWidth, height: sourceHeight) else {
-                    throw EasyConnWire.Failure.invalid("配置的视频尺寸不受支持：\(sourceWidth)×\(sourceHeight)")
+                self.carPlayQuality = quality
+                try self.configureOutput(sourceSize, quality: self.mediaID == nil ? quality : nil)
+                if let placeholder, self.mediaID == nil {
+                    do { try self.storePlaceholder(placeholder) }
+                    catch { self.log("占位帧准备失败：\(error.localizedDescription)") }
                 }
-                try self.configureOutput(size)
                 self.log("仪表视频模式：解码并重新编码为 H.264 Baseline。")
-                let quality = self.transcoder.quality
-                self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceWidth)×\(sourceHeight)，按需拉帧，编码上限 \(quality.frameRate.rawValue) fps，目标码率 \(quality.bitrate.bitsPerSecond) bit/s，H.264 Baseline。")
+                let outputQuality = self.transcoder.quality
+                self.log("仪表初始视频输出（连接后按仪表尺寸协商）：\(sourceSize.width)×\(sourceSize.height)，按需拉帧，编码上限 \(outputQuality.frameRate.rawValue) fps，目标码率 \(outputQuality.bitrate.bitsPerSecond) bit/s，H.264 Baseline。")
                 guard invitationPort > 0 else { throw EasyConnWire.Failure.invalid("仪表邀请端口无效") }
                 self.invitationPort = invitationPort
                 self.log("连接诊断：仪表目标=\(self.host):\(invitationPort)，手机监听=10922/10921/10920，进程=\(ProcessInfo.processInfo.processIdentifier)，会话=\(self.generation.uuidString.prefix(8))")
@@ -231,7 +234,7 @@ final class EasyConnSender {
             let pulls = channels.values.filter { $0.port == 10920 }.reduce(0) { $0 + $1.receivedPackets }
             let elapsed = max(0.001, ProcessInfo.processInfo.systemUptime - encodingStarted)
             let rate = String(format: "%.1f fps / %.0f bit/s", Double(encodedFrames) / elapsed, Double(encodedBytes * 8) / elapsed)
-            return "亿连连接=\(channels.count) 视频拉帧请求=\(pulls) 视频包=\(sent) 待发视频=\(h264Bytes)B 编码输出=\(encodedFrames)帧 运行均值=\(rate)"
+            return "亿连连接=\(channels.count) 视频拉帧请求=\(pulls) 视频包=\(sent) 待发视频=\(h264Bytes)B 编码上限=\(transcoder.quality.frameRate.rawValue) fps 编码输出=\(encodedFrames)帧 运行均值=\(rate)"
         }
     }
     /// 仅记录尺寸、编码档次及标准色彩标记，不记录图像或完整参数集。
@@ -689,7 +692,7 @@ final class EasyConnSender {
         }
     }
     /// 开关 CarPlay 输入代次并应用该会话的画质，防止旧帧覆盖新会话或占位画面。
-    func setCarPlayInputRun(_ run: UUID?, quality: InstrumentVideoProfile.Quality = .init()) {
+    func setCarPlayInputRun(_ run: UUID?, quality: InstrumentVideoProfile.Quality) {
         queue.async { [weak self] in
             guard let self else { return }
             self.carPlayInputRun = run
@@ -857,20 +860,20 @@ final class EasyConnSender {
             self.onOutputPreview?(preview)
         }
     }
-    /// 切换目标尺寸时清空旧尺寸 GOP，并用缓存输入关键帧重新起播。
-    private func configureOutput(_ size: InstrumentVideoProfile.Size) throws {
-        let changed = configuredDimensions.width != Int32(size.width) || configuredDimensions.height != Int32(size.height)
+    /// 切换输出尺寸或画质时清空旧 GOP，并用缓存输入关键帧重新起播。
+    private func configureOutput(_ size: InstrumentVideoProfile.Size, quality: InstrumentVideoProfile.Quality? = nil) throws {
+        let sizeChanged = configuredDimensions.width != Int32(size.width) || configuredDimensions.height != Int32(size.height)
         if let mediaFrame {
-            if changed { resetVideoOnQueue(clearInput: false) }
+            if sizeChanged { resetVideoOnQueue(clearInput: false) }
             configuredDimensions = CMVideoDimensions(width: Int32(size.width), height: Int32(size.height))
             try transcoder.configure(size: size)
             transcoder.requestKeyframe()
             try storeLiveOutput(transcoder.processImage(mediaFrame, forceOutput: true))
             return
         }
-        if changed {
+        if sizeChanged || (quality ?? transcoder.quality) != transcoder.quality {
             let placeholder = usingPlaceholder
-            resetVideoOnQueue(clearInput: false)
+            resetVideoOnQueue(clearInput: false, quality: quality)
             configuredDimensions = CMVideoDimensions(width: Int32(size.width), height: Int32(size.height))
             try transcoder.configure(size: size)
             usingPlaceholder = placeholder
@@ -878,7 +881,7 @@ final class EasyConnSender {
                let output = try transcoder.process(input, keyframe: true, forceOutput: true) {
                 try storeEncoded(output.sample, keyframe: output.keyframe)
             }
-            log("仪表目标尺寸已切换为 \(size.title)，旧尺寸缓存已清空；后续帧统一重新编码。")
+            if sizeChanged { log("仪表目标尺寸已切换为 \(size.title)，旧尺寸缓存已清空；后续帧统一重新编码。") }
         } else { try transcoder.configure(size: size) }
     }
     private func resetVideoOnQueue(clearInput: Bool = true, quality: InstrumentVideoProfile.Quality? = nil) {

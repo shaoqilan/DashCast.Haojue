@@ -412,7 +412,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
         }
         updateKeepAlive(reason: "CarPlay 停止")
-        receiver.onListening = nil; sameDevice.stop(); receiver.stop(); easyConn.setCarPlayInputRun(nil)
+        receiver.onListening = nil; sameDevice.stop(); receiver.stop()
+        easyConn.setCarPlayInputRun(nil, quality: settings.pictureQuality)
         displayedVideo = false; video.reset(); video.isHidden = true; dashboard.placeholder.isHidden = false; dashboard.expand.isEnabled = false
         leaveFullscreen(); UIApplication.shared.isIdleTimerDisabled = false
         showPlaceholderOnInstrument()
@@ -430,13 +431,16 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             let value = try value.validated(requireInstrument: true)
             instrumentState = .connecting; refreshButtons()
             let request = instrumentRequest
-            if running { easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height); return }
+            if running {
+                easyConn.start(host: value.host, invitationPort: invitationPort, sourceSize: value.resolution, quality: value.pictureQuality)
+                return
+            }
             preparePlaceholder { [weak self] result in
                 guard let self, self.instrumentRequest == request else { return }
                 switch result {
                 case .success(let frame):
-                    if !self.running { self.easyConn.enqueuePlaceholder(frame) }
-                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceWidth: value.resolution.dimensions.width, sourceHeight: value.resolution.dimensions.height)
+                    self.easyConn.start(host: value.host, invitationPort: invitationPort, sourceSize: value.resolution,
+                                       quality: value.pictureQuality, placeholder: self.running ? nil : frame)
                 case .failure(let error):
                     self.log("未开启占位画面准备失败：\(error.localizedDescription)")
                     self.instrumentAttemptFailed()
