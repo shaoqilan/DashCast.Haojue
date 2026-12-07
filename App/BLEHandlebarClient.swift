@@ -3,11 +3,20 @@ import Foundation
 
 /// 在实验页查找 Windows 手把模拟器并订阅按键通知。
 final class BLEHandlebarClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    private struct Candidate {
+        let device: CBPeripheral
+        let name: String?
+        let signal: Int
+        let matchesService: Bool
+
+        var displayName: String { name ?? "未命名设备" }
+    }
+
     private let serviceID = CBUUID(string: "075FAE15-B35C-44EE-82AA-144D477E4B8D")
     private let buttonID = CBUUID(string: "D0B7F263-8B10-49F0-8001-29C05E95EDCE")
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
-    private var discovered: [UUID: (device: CBPeripheral, name: String)] = [:]
+    private var discovered: [UUID: Candidate] = [:]
     private var timeout: DispatchWorkItem?
 
     var onStatus: ((String) -> Void)?
@@ -45,7 +54,7 @@ final class BLEHandlebarClient: NSObject, CBCentralManagerDelegate, CBPeripheral
         selected.device.delegate = self
         discovered.removeAll()
         onDevices?([])
-        onStatus?("正在连接 \(selected.name)…")
+        onStatus?("正在连接 \(selected.displayName)…")
         manager.connect(selected.device, options: nil)
         scheduleTimeout(after: 12) { $0.stop("连接或订阅超时，请确认模拟器仍在广播。") }
     }
@@ -61,16 +70,28 @@ final class BLEHandlebarClient: NSObject, CBCentralManagerDelegate, CBPeripheral
 
     private func finishScan() {
         manager?.stopScan()
-        switch discovered.count {
-        case 0:
-            stop("未找到手把模拟器，请确认 Windows 已开启 BLE 广播。")
-        case 1:
-            if let id = discovered.keys.first { connect(to: id) }
-        default:
+        let matches = discovered.values.filter(\.matchesService)
+        DiagnosticFileLog.shared.append("[BLE 手把] 扫描结束：可连接设备 \(discovered.count) 台，匹配手把服务 \(matches.count) 台。")
+        if let match = matches.first, matches.count == 1 {
+            connect(to: match.device.identifier)
+        } else if !matches.isEmpty {
             onStatus?("找到多个手把模拟器，请选择。")
-            let devices = discovered.map { (id: $0.key, name: $0.value.name) }
-            onDevices?(devices.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) })
+            showDevices(matches)
+        } else if !discovered.isEmpty {
+            onStatus?("未发现标为手把模拟器的广播。请在下方选择 Windows 电脑，连接后将核对手把服务。")
+            showDevices(Array(discovered.values))
+        } else {
+            stop("没有发现可连接的 BLE 广播。请将手机靠近电脑，重新开启 Windows BLE 广播后重试。")
         }
+    }
+
+    private func showDevices(_ candidates: [Candidate]) {
+        let sorted = candidates.sorted { left, right in
+            if (left.name == nil) != (right.name == nil) { return left.name != nil }
+            if left.signal != right.signal { return left.signal > right.signal }
+            return (left.displayName, left.device.identifier.uuidString) < (right.displayName, right.device.identifier.uuidString)
+        }
+        onDevices?(sorted.map { (id: $0.device.identifier, name: $0.displayName) })
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -78,8 +99,12 @@ final class BLEHandlebarClient: NSObject, CBCentralManagerDelegate, CBPeripheral
         switch central.state {
         case .poweredOn:
             onStatus?("正在搜索手把模拟器…")
-            central.scanForPeripherals(withServices: [serviceID], options: nil)
-            scheduleTimeout(after: 3) { $0.finishScan() }
+            for device in central.retrieveConnectedPeripherals(withServices: [serviceID]) {
+                discovered[device.identifier] = Candidate(device: device, name: device.name, signal: Int.min, matchesService: true)
+            }
+            // 部分广播只在扫描响应中提供服务信息，前台扫描接收全部候选后再核对。
+            central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+            scheduleTimeout(after: 10) { $0.finishScan() }
         case .poweredOff:
             stop("请开启手机蓝牙后重试。")
         case .unauthorized:
@@ -99,8 +124,16 @@ final class BLEHandlebarClient: NSObject, CBCentralManagerDelegate, CBPeripheral
     func centralManager(_ central: CBCentralManager, didDiscover device: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard central === manager, central.isScanning else { return }
-        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? device.name ?? "手把模拟器"
-        discovered[device.identifier] = (device, name)
+        guard (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue != false else { return }
+        let previous = discovered[device.identifier]
+        let advertisedServices = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let overflowServices = advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? []
+        let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data]
+        let matchesService = advertisedServices.contains(serviceID) || overflowServices.contains(serviceID)
+            || serviceData?[serviceID] != nil || previous?.matchesService == true
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? device.name ?? previous?.name
+        let signal = RSSI.intValue == 127 ? (previous?.signal ?? Int.min) : RSSI.intValue
+        discovered[device.identifier] = Candidate(device: device, name: name, signal: signal, matchesService: matchesService)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
@@ -121,7 +154,8 @@ final class BLEHandlebarClient: NSObject, CBCentralManagerDelegate, CBPeripheral
     func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
         guard device === peripheral else { return }
         guard error == nil, let service = device.services?.first(where: { $0.uuid == serviceID }) else {
-            stop("未找到手把模拟服务。")
+            stop(error == nil ? "该设备没有手把模拟服务，请重新连接并选择 Windows 电脑。"
+                             : "读取手把模拟服务失败，请重新连接。")
             return
         }
         device.discoverCharacteristics([buttonID], for: service)
