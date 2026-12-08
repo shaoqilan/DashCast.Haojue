@@ -3,9 +3,13 @@ import UniformTypeIdentifiers
 
 /// 副屏入口负责主题安装、示例预览和仪表投屏操作。
 final class SecondaryScreenViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
+    private enum Page: Int {
+        case themes, arrangement, sources
+    }
+
     private struct Row {
         let theme: InstrumentThemeStore.Theme
-        let thumbnail: UIImage
+        let thumbnail: UIImage?
     }
 
     private struct OutputState: Equatable {
@@ -17,11 +21,13 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     private let projection: RouteGuidanceProjection
     private let table = UITableView(frame: .zero, style: .insetGrouped)
     private let addButton = UIButton(type: .system)
-    private let status = UILabel()
+    private let segments = UISegmentedControl(items: ["副屏主题", "切换编排", "主题源"])
     private var rows: [Row] = []
     private var outputState: OutputState?
-    private var installMessage: String?
     private var downloadTask: Task<Void, Never>?
+    private var pendingAlert: UIAlertController?
+
+    private var page: Page { Page(rawValue: segments.selectedSegmentIndex) ?? .themes }
 
     init(projection: RouteGuidanceProjection) {
         self.projection = projection
@@ -46,12 +52,11 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let header = DashCastPageHeader(title: "副屏", trailingView: addButton)
         header.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(header)
+        segments.selectedSegmentIndex = Page.themes.rawValue
+        segments.addTarget(self, action: #selector(pageChanged), for: .valueChanged)
+        segments.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(segments)
 
-        status.font = .preferredFont(forTextStyle: .footnote)
-        status.adjustsFontForContentSizeCategory = true
-        status.textColor = .secondaryLabel
-        status.numberOfLines = 0
-        status.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
         table.backgroundColor = .clear
         table.contentInsetAdjustmentBehavior = .never
         table.sectionHeaderTopPadding = 0
@@ -59,32 +64,23 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         table.estimatedRowHeight = 72
         table.dataSource = self
         table.delegate = self
-        let statusContainer = UIView()
-        status.translatesAutoresizingMaskIntoConstraints = false
-        statusContainer.addSubview(status)
-        let statusBottom = status.bottomAnchor.constraint(equalTo: statusContainer.bottomAnchor, constant: -8)
-        statusBottom.priority = UILayoutPriority(999)
-        NSLayoutConstraint.activate([
-            status.leadingAnchor.constraint(equalTo: statusContainer.leadingAnchor, constant: 20),
-            status.trailingAnchor.constraint(equalTo: statusContainer.trailingAnchor, constant: -20),
-            status.topAnchor.constraint(equalTo: statusContainer.topAnchor),
-            statusBottom
-        ])
-        let body = UIStackView(arrangedSubviews: [statusContainer, table])
-        body.axis = .vertical
-        body.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(body)
+        table.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(table)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
             header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
             header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-            body.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DashCastPageHeader.contentSpacing),
-            body.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            body.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            segments.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DashCastPageHeader.contentSpacing),
+            segments.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            segments.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            table.topAnchor.constraint(equalTo: segments.bottomAnchor, constant: 10),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         ])
         rows = InstrumentThemeStore.load().map { makeRow($0) }
         projection.onChange = { [weak self] in self?.refreshOutput() }
+        projection.onFailure = { [weak self] message in self?.showFailure("投屏失败", message: message) }
         refreshOutput()
     }
 
@@ -93,37 +89,59 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         navigationController?.setNavigationBarHidden(true, animated: false)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        presentPendingAlert()
+    }
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return rows.count
+        return page == .sources ? 2 : rows.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if page == .sources { return sourceCell(row: indexPath.row) }
         let row = rows[indexPath.row]
         let cell = UITableViewCell()
         var content = cell.defaultContentConfiguration()
         content.text = row.theme.name
-        content.secondaryText = row.theme.version.map { "版本 \($0)" } ?? (row.theme.renderer == nil ? "内置主题" : "已安装")
+        content.secondaryText = row.theme.version.map { "版本 \($0)" } ?? "已安装"
         content.image = row.thumbnail
         content.imageProperties.maximumSize = CGSize(width: 82, height: 44)
         content.imageProperties.cornerRadius = 8
         cell.contentConfiguration = content
+        if page == .arrangement {
+            cell.selectionStyle = .none
+            cell.showsReorderControl = true
+            return cell
+        }
         cell.accessibilityHint = "查看示例预览"
         let button = UIButton(type: .system)
-        let active = projection.activeThemeID == row.theme.id
-        let preparing = projection.pendingThemeID == row.theme.id
-        var style = active ? UIButton.Configuration.borderedTinted() : .gray()
+        let active = projection.instrumentConnected && projection.activeThemeID == row.theme.id
+        let preparing = projection.instrumentConnected && projection.pendingThemeID == row.theme.id
+        let enabled = projection.instrumentConnected && projection.pendingThemeID == nil
+        var style = DashCastPageHeader.glassButtonConfiguration(prominent: false)
         style.title = active ? "停止" : preparing ? "准备中" : "投屏"
-        style.cornerStyle = .capsule
+        style.buttonSize = .small
+        style.baseForegroundColor = enabled ? .label : .tertiaryLabel
+        style.image = UIImage(systemName: active ? "stop" : "play")
+        style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        style.imagePadding = 5
+        style.showsActivityIndicator = preparing
+        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var result = attributes
+            result.font = UIFontMetrics(forTextStyle: .subheadline)
+                .scaledFont(for: .systemFont(ofSize: 14, weight: .semibold))
+            return result
+        }
+        style.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+        style.background.backgroundInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)
         button.configuration = style
         button.sizeToFit()
-        button.frame.size.height = max(button.frame.height, 44)
-        button.isEnabled = projection.pendingThemeID == nil && (active || projection.instrumentConnected)
+        button.frame.size = CGSize(width: max(button.frame.width, 56), height: max(button.frame.height, 44))
+        button.isEnabled = enabled
         button.accessibilityLabel = "\(style.title ?? "投屏") · \(row.theme.name)"
         button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.installMessage = nil
-            self.projection.select(row.theme)
-            self.refreshOutput()
+            self?.projection.select(row.theme)
         }, for: .touchUpInside)
         cell.accessoryView = button
         return cell
@@ -131,8 +149,84 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let theme = rows[indexPath.row].theme
-        present(UINavigationController(rootViewController: SecondaryScreenThemePreview(theme: theme)), animated: true)
+        switch page {
+        case .themes:
+            let theme = rows[indexPath.row].theme
+            present(UINavigationController(rootViewController: SecondaryScreenThemePreview(theme: theme)), animated: true)
+        case .arrangement: break
+        case .sources:
+            if indexPath.row == 0 { askForURL() }
+            else { chooseFile() }
+        }
+    }
+
+    func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
+        return page == .arrangement
+    }
+
+    func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        guard page == .arrangement else { return }
+        let row = rows.remove(at: sourceIndexPath.row)
+        rows.insert(row, at: destinationIndexPath.row)
+        saveOrder()
+    }
+
+    func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
+        return .none
+    }
+
+    func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
+        return false
+    }
+
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration? {
+        guard page == .themes, projection.pendingThemeID == nil, rows.indices.contains(indexPath.row) else { return nil }
+        let id = rows[indexPath.row].theme.id
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            UIMenu(children: [UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.confirmRemoval(id: id)
+            }])
+        }
+    }
+
+    @objc private func pageChanged() {
+        table.setEditing(false, animated: false)
+        table.reloadData()
+        if page == .arrangement { table.setEditing(true, animated: false) }
+    }
+
+    private func sourceCell(row: Int) -> UITableViewCell {
+        let cell = UITableViewCell()
+        var content = cell.defaultContentConfiguration()
+        content.text = row == 0 ? "从 URL 下载" : "导入文件"
+        content.image = UIImage(systemName: row == 0 ? "link" : "square.and.arrow.down")
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    private func confirmRemoval(id: String) {
+        guard projection.pendingThemeID == nil, let theme = rows.first(where: { $0.theme.id == id })?.theme else { return }
+        let message = projection.activeThemeID == id ? "删除「\(theme.name)」会停止当前副屏投屏。" : "从副屏主题中删除「\(theme.name)」。"
+        let alert = UIAlertController(title: "删除主题？", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in self?.remove(id: id) })
+        present(alert, animated: true)
+    }
+
+    private func remove(id: String) {
+        guard projection.pendingThemeID == nil, let index = rows.firstIndex(where: { $0.theme.id == id }) else { return }
+        let theme = rows[index].theme
+        do {
+            try InstrumentThemeStore.remove(theme)
+            rows.remove(at: index)
+            saveOrder()
+            if projection.activeThemeID == id { projection.stop() }
+            table.reloadData()
+        } catch {
+            showFailure("主题删除失败", message: error.localizedDescription)
+        }
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -140,10 +234,11 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do { try install(InstrumentThemeStore.read(url)) }
-        catch { showInstallFailure(error) }
+        catch { showFailure("主题安装失败", message: error.localizedDescription) }
     }
 
     private func chooseFile() {
+        guard downloadTask == nil else { return }
         let theme = UTType(exportedAs: "com.darklyloner.dashcast.instrument-theme", conformingTo: .zip)
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [theme, .zip], asCopy: true)
         picker.delegate = self
@@ -151,6 +246,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     }
 
     private func askForURL() {
+        guard downloadTask == nil else { return }
         let alert = UIAlertController(title: "从 URL 下载", message: nil, preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = "https://example.com/theme.dctheme"
@@ -172,21 +268,20 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         guard downloadTask == nil else { return }
         guard let url = URL(string: text), url.scheme?.lowercased() == "https", url.host != nil,
               url.user == nil, url.password == nil else {
-            installMessage = "请输入有效的 HTTPS 主题包链接"
-            refreshOutput()
+            showFailure("主题下载失败", message: "请输入有效的 HTTPS 主题包链接")
             return
         }
-        installMessage = "正在下载主题"
         addButton.isEnabled = false
-        refreshOutput()
+        addButton.configuration?.showsActivityIndicator = true
         downloadTask = Task { [weak self] in
             do {
                 let data = try await InstrumentThemeStore.download(url)
                 try self?.install(data)
             } catch {
-                self?.showInstallFailure(error)
+                self?.showFailure("主题安装失败", message: error.localizedDescription)
             }
             self?.downloadTask = nil
+            self?.addButton.configuration?.showsActivityIndicator = false
             self?.addButton.isEnabled = true
         }
     }
@@ -196,14 +291,39 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let row = makeRow(theme)
         if let index = rows.firstIndex(where: { $0.theme.id == theme.id }) { rows[index] = row }
         else { rows.append(row) }
-        table.reloadData()
-        installMessage = "已安装「\(theme.name)」"
-        refreshOutput()
+        saveOrder()
+        segments.selectedSegmentIndex = Page.themes.rawValue
+        pageChanged()
     }
 
-    private func showInstallFailure(_ error: Error) {
-        installMessage = "主题安装失败 · \(error.localizedDescription)"
-        refreshOutput()
+    private func showFailure(_ title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        pendingAlert = alert
+        DispatchQueue.main.async { [weak self] in self?.presentPendingAlert() }
+    }
+
+    private func presentPendingAlert() {
+        guard let alert = pendingAlert, viewIfLoaded?.window != nil else { return }
+        if let presented = presentedViewController {
+            if presented.isBeingDismissed {
+                presented.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.presentPendingAlert()
+                }
+            } else if let picker = presented as? UIDocumentPickerViewController {
+                picker.dismiss(animated: true) { [weak self] in self?.presentPendingAlert() }
+            } else if !(presented is UIAlertController), presented.viewIfLoaded?.window != nil {
+                pendingAlert = nil
+                presented.present(alert, animated: true)
+            }
+            return
+        }
+        pendingAlert = nil
+        present(alert, animated: true)
+    }
+
+    private func saveOrder() {
+        InstrumentThemeStore.saveOrder(rows.map { $0.theme.id })
     }
 
     private func makeRow(_ theme: InstrumentThemeStore.Theme) -> Row {
@@ -216,11 +336,8 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
                                  connected: projection.instrumentConnected)
         if output != outputState {
             outputState = output
-            table.reloadData()
+            if page == .themes { table.reloadData() }
         }
-        let message = installMessage ?? projection.status
-        if status.text != message { status.text = message }
-        status.superview?.isHidden = message == nil
     }
 }
 

@@ -496,17 +496,30 @@ final class DashCastPageHeader: UIStackView {
         ])
     }
 
-    /// 生成可随保存状态切换的圆形外观，不重复添加布局约束。
-    static func actionButtonConfiguration(icon: ActionIcon, prominent: Bool) -> UIButton.Configuration {
+    /// 提供页面操作按钮共用的玻璃外观。
+    static func glassButtonConfiguration(prominent: Bool) -> UIButton.Configuration {
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, macCatalyst 26.0, *) {
             configuration = prominent ? .prominentGlass() : .glass()
         } else {
             configuration = .filled()
-            configuration.baseBackgroundColor = prominent ? .systemBlue : .secondarySystemGroupedBackground
+            if prominent {
+                configuration.baseBackgroundColor = .systemBlue
+            } else {
+                configuration.baseBackgroundColor = .tertiarySystemFill
+                configuration.background.visualEffect = UIBlurEffect(style: .systemThinMaterial)
+            }
             configuration.background.strokeColor = UIColor.separator.withAlphaComponent(0.2)
             configuration.background.strokeWidth = 0.5
         }
+        configuration.baseForegroundColor = prominent ? .white : .label
+        configuration.cornerStyle = .capsule
+        return configuration
+    }
+
+    /// 生成可随保存状态切换的圆形外观，不重复添加布局约束。
+    static func actionButtonConfiguration(icon: ActionIcon, prominent: Bool) -> UIButton.Configuration {
+        var configuration = glassButtonConfiguration(prominent: prominent)
         switch icon {
         case .scan: configuration.image = UIImage(systemName: "qrcode.viewfinder")
         case .save: configuration.image = floppyDiskImage
@@ -514,8 +527,6 @@ final class DashCastPageHeader: UIStackView {
         case .add: configuration.image = UIImage(systemName: "plus")
         }
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
-        configuration.baseForegroundColor = prominent ? .white : .label
-        configuration.cornerStyle = .capsule
         configuration.contentInsets = .zero
         return configuration
     }

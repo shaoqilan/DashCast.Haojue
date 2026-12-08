@@ -178,6 +178,13 @@ final class EasyConnSender {
         capture = nil
         lastVideoChannelActivity = 0
         h264 = []; h264Bytes = 0; awaitingKeyframe = true; accepted = false; started = false
+        if mediaSource == .navigation {
+            mediaID = nil
+            mediaSource = nil
+            mediaFrame = nil
+            mediaRestoration = nil
+            startupGOP = []; startupBytes = 0
+        }
         received = 0; sent = 0; sentBytes = 0; lastStatus = 0; lastStatisticsLog = 0
         transcoder.reset(); inputFormatForLog = nil; inputDiagnosticsEnabled = false
         encodedFrames = 0; encodedBytes = 0; encodingStarted = ProcessInfo.processInfo.systemUptime

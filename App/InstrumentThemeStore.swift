@@ -4,17 +4,17 @@ import UIKit
 
 /// 从文件或网络安装主题，保留旧实验主题并生成与实际绘制一致的预览。
 enum InstrumentThemeStore {
+    private static let orderKey = "dashCastSecondaryScreenThemeOrder"
+
     struct Theme {
         let id: String
-        let renderer: InstrumentThemeRenderer?
+        let renderer: InstrumentThemeRenderer
 
-        static let builtIn = Theme(id: "builtin", renderer: nil)
+        var name: String { renderer.package.manifest.name }
+        var version: String? { renderer.package.manifest.themeVersion }
 
-        var name: String { renderer?.package.manifest.name ?? "内置导航" }
-        var version: String? { renderer?.package.manifest.themeVersion }
-
-        func image(for content: RouteGuidanceDashboard.Content, size: InstrumentVideoProfile.Size) -> UIImage {
-            return renderer?.image(for: content, size: size) ?? RouteGuidanceDashboard.image(for: content, size: size)
+        func image(for content: RouteGuidanceDashboard.Content, size: InstrumentVideoProfile.Size) -> UIImage? {
+            return renderer.image(for: content, size: size)
         }
     }
 
@@ -27,7 +27,7 @@ enum InstrumentThemeStore {
     }
 
     static func load() -> [Theme] {
-        guard let directory = try? location() else { return [.builtIn] }
+        guard let directory = try? location() else { return [] }
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         var themes: [String: Theme] = [:]
         for file in files where file.pathExtension == "dctheme" && file.lastPathComponent != "installed.dctheme" {
@@ -40,10 +40,13 @@ enum InstrumentThemeStore {
             try? data.write(to: target, options: .atomic)
             themes[theme.id] = theme
         }
-        return [.builtIn] + themes.values.sorted {
+        let sorted = themes.values.sorted {
             let order = $0.name.localizedStandardCompare($1.name)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
+        var remaining = Dictionary(uniqueKeysWithValues: sorted.map { ($0.id, $0) })
+        let arranged = (UserDefaults.standard.stringArray(forKey: orderKey) ?? []).compactMap { remaining.removeValue(forKey: $0) }
+        return arranged + sorted.filter { remaining[$0.id] != nil }
     }
 
     static func install(_ data: Data) throws -> Theme {
@@ -51,6 +54,21 @@ enum InstrumentThemeStore {
         let directory = try location(create: true)
         try data.write(to: directory.appendingPathComponent(theme.id + ".dctheme"), options: .atomic)
         return theme
+    }
+
+    static func saveOrder(_ ids: [String]) {
+        UserDefaults.standard.set(ids, forKey: orderKey)
+    }
+
+    static func remove(_ theme: Theme) throws {
+        let directory = try location()
+        let manager = FileManager.default
+        let legacy = directory.appendingPathComponent("installed.dctheme")
+        if let bytes = try? read(legacy), let old = try? decode(bytes), old.id == theme.id {
+            try manager.removeItem(at: legacy)
+        }
+        let path = directory.appendingPathComponent(theme.id + ".dctheme")
+        if manager.fileExists(atPath: path.path) { try manager.removeItem(at: path) }
     }
 
     static func download(_ url: URL) async throws -> Data {

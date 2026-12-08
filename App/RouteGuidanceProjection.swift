@@ -16,8 +16,8 @@ final class RouteGuidanceProjection {
     private var frame: CIImage?
     private var frameNeedsSubmission = false
     private var retry: DispatchWorkItem?
-    private var errorMessage: String?
     var onChange: (() -> Void)?
+    var onFailure: ((String) -> Void)?
 
     init(receiver: ReceiverViewController) {
         self.receiver = receiver
@@ -28,33 +28,19 @@ final class RouteGuidanceProjection {
     var pendingThemeID: String? { pending?.theme.id }
     var instrumentConnected: Bool { receiver?.instrumentConnected == true }
 
-    var status: String? {
-        if let errorMessage { return errorMessage }
-        if pending != nil { return "正在准备主题画面" }
-        guard active != nil else { return instrumentConnected ? nil : "连接仪表后可投屏" }
-        if !instrumentConnected { return "仪表已断开，重连后继续投屏" }
-        switch renderedContent?.phase {
-        case .waitingCarPlay: return "投屏中 · 等待 CarPlay"
-        case .waitingNavigation: return "投屏中 · 等待导航数据"
-        default: return "正在投屏"
-        }
-    }
-
     func select(_ theme: InstrumentThemeStore.Theme) {
         guard pending == nil else { return }
         if activeThemeID == theme.id { stop(); return }
         guard let receiver, receiver.instrumentConnected else { return }
         let size = receiver.instrumentVideoSize
         let content = navigationContent(receiver.routeGuidance)
-        guard let pixels = theme.image(for: content, size: size).cgImage else {
-            errorMessage = "无法绘制主题画面"
-            onChange?()
+        guard let pixels = theme.image(for: content, size: size)?.cgImage else {
+            onFailure?("无法绘制主题画面")
             return
         }
         let image = CIImage(cgImage: pixels)
         let selection = Selection(id: UUID(), theme: theme)
         pending = selection
-        errorMessage = nil
         onChange?()
         receiver.beginMedia(id: selection.id, frame: image, source: .navigation) { [weak self, weak receiver] result in
             guard let self, let receiver, self.pending?.id == selection.id else { return }
@@ -70,8 +56,8 @@ final class RouteGuidanceProjection {
                 receiver.setRouteGuidanceRequested(true)
                 self.navigationChanged()
             case .failure(let error):
-                self.errorMessage = error.localizedDescription
                 self.onChange?()
+                self.onFailure?(error.localizedDescription)
             }
         }
     }
@@ -85,7 +71,6 @@ final class RouteGuidanceProjection {
         frameNeedsSubmission = false
         renderedContent = nil
         renderedSize = nil
-        errorMessage = nil
         cancelRetry()
         receiver?.setRouteGuidanceRequested(false)
         receiver?.endMedia(ids: ids)
@@ -93,6 +78,14 @@ final class RouteGuidanceProjection {
     }
 
     func connectionChanged() {
+        if !instrumentConnected {
+            if active != nil || pending != nil {
+                stop()
+            } else {
+                onChange?()
+            }
+            return
+        }
         cancelRetry()
         frameNeedsSubmission = frame != nil
         navigationChanged()
@@ -107,7 +100,7 @@ final class RouteGuidanceProjection {
             let content = navigationContent(receiver.routeGuidance)
             let size = receiver.instrumentVideoSize
             if content != renderedContent || size != renderedSize,
-               let pixels = active.theme.image(for: content, size: size).cgImage {
+               let pixels = active.theme.image(for: content, size: size)?.cgImage {
                 renderedContent = content
                 renderedSize = size
                 frame = CIImage(cgImage: pixels)

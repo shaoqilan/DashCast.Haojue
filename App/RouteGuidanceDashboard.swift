@@ -1,6 +1,6 @@
 import UIKit
 
-/// 以仪表分辨率绘制导航状态，预览和投送共用同一张图。
+/// 主题绘制共用的导航数据与图形绘制方法。
 enum RouteGuidanceDashboard {
     struct Content: Equatable {
         struct Lane: Equatable {
@@ -19,8 +19,6 @@ enum RouteGuidanceDashboard {
         let remainingTime: String?
         let arrivalTime: String?
         let lanes: [Lane]
-
-        var trip: [String] { [remainingDistance, remainingTime, arrivalTime].compactMap { $0 } }
 
         private init() {
             phase = .sample
@@ -107,54 +105,8 @@ enum RouteGuidanceDashboard {
         }
     }
 
-    private static let canvas = CGSize(width: 800, height: 384)
-    private static let background = UIColor(red: 0.04, green: 0.08, blue: 0.12, alpha: 1)
     private static let panel = UIColor(red: 0.09, green: 0.15, blue: 0.21, alpha: 1)
-    private static let accent = UIColor(red: 0.29, green: 0.85, blue: 0.73, alpha: 1)
     private static let secondary = UIColor(red: 0.71, green: 0.77, blue: 0.83, alpha: 1)
-
-    static func image(for content: Content, size: InstrumentVideoProfile.Size) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let size = CGSize(width: CGFloat(size.width), height: CGFloat(size.height))
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { drawing in
-            let context = drawing.cgContext
-            context.setFillColor(background.cgColor)
-            context.fill(CGRect(origin: .zero, size: size))
-            let scale = min(size.width / canvas.width, size.height / canvas.height)
-            context.translateBy(x: (size.width - canvas.width * scale) / 2, y: (size.height - canvas.height * scale) / 2)
-            context.scaleBy(x: scale, y: scale)
-            draw(content, in: context)
-        }
-    }
-
-    private static func draw(_ content: Content, in context: CGContext) {
-        let tile = CGRect(x: 28, y: 38, width: 184, height: 184)
-        panel.setFill()
-        UIBezierPath(roundedRect: tile, cornerRadius: 32).fill()
-        drawSymbol(content.symbol ?? "location.fill", at: CGPoint(x: tile.midX, y: tile.midY), size: 86, color: accent)
-        let headline = content.nextDistance ?? content.title
-        let headlineFont = UIFont.monospacedDigitSystemFont(ofSize: content.nextDistance == nil ? 44 : 68, weight: .bold)
-        drawText(headline, in: CGRect(x: 238, y: 42, width: 534, height: 84), font: headlineFont, color: .white)
-        if let instruction = content.instruction {
-            drawText(instruction, in: CGRect(x: 240, y: 130, width: 532, height: 48), font: .systemFont(ofSize: 37, weight: .semibold), color: .white)
-        }
-        if let road = content.road {
-            drawText(road, in: CGRect(x: 240, y: 186, width: 532, height: 35), font: .systemFont(ofSize: 25), color: secondary)
-        }
-        drawLanes(content.lanes, in: CGRect(x: 28, y: 242, width: 744, height: 52), accent: accent, context: context)
-        if !content.trip.isEmpty {
-            context.setFillColor(panel.cgColor)
-            context.fill(CGRect(x: 28, y: 310, width: 744, height: 2))
-            let column = 744 / CGFloat(content.trip.count)
-            for (index, value) in content.trip.enumerated() {
-                let rect = CGRect(x: 28 + column * CGFloat(index), y: 328, width: column, height: 38)
-                drawText(value, in: rect, font: .monospacedDigitSystemFont(ofSize: 28, weight: .semibold), color: .white, alignment: .center)
-            }
-        }
-    }
 
     static func drawLanes(_ lanes: [Content.Lane], in rect: CGRect, accent: UIColor, context: CGContext) {
         guard !lanes.isEmpty, rect.width / CGFloat(lanes.count) > 18, rect.height >= 12 else { return }
