@@ -34,4 +34,17 @@ final class InstrumentThemePackageTests: XCTestCase {
             XCTAssertThrowsError(try InstrumentThemePackage.validateScript(script))
         }
     }
+
+    func testThemeCanSelectWaitingTextByNavigationPhase() throws {
+        let script = """
+        function render(nav) {
+        return {
+        headline: nav.phase === "waitingCarPlay" ? "请连接 CarPlay" : nav.headline || nav.title
+        };
+        }
+        """
+        let validated = try InstrumentThemePackage.validateScript(script)
+        XCTAssertEqual(validated.outputs, Set(["headline"]))
+        XCTAssertTrue(validated.body.contains("nav.phase === \"waitingCarPlay\""))
+    }
 }

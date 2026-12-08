@@ -35,15 +35,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// 设置可以显示实验标签；切换时保留投屏会话和视频显示层。
 final class DashCastTabBarController: UITabBarController {
     private static let experimentsKey = "dashCastExperimentsEnabled"
+    private static let mediaProjectionKey = "dashCastMediaProjectionEnabled"
     static var experimentsEnabled: Bool {
         get { return UserDefaults.standard.bool(forKey: experimentsKey) }
         set { UserDefaults.standard.set(newValue, forKey: experimentsKey) }
     }
+    static var mediaProjectionEnabled: Bool {
+        get { return UserDefaults.standard.bool(forKey: mediaProjectionKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mediaProjectionKey) }
+    }
     private var castingPage: UIViewController?
+    private var secondaryPage: UIViewController?
     private var mediaPage: UIViewController?
     private var settingsPage: UIViewController?
-    private lazy var experimentPage = ExperimentViewController(
-        receiver: DashCastAutomationAccess.session.controllerForDisplay())
+    private let experimentPage = ExperimentViewController()
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let presentedViewController { return presentedViewController.supportedInterfaceOrientations }
@@ -62,6 +67,9 @@ final class DashCastTabBarController: UITabBarController {
         let casting = CarPlayNavigationController(rootViewController: receiver)
         casting.tabBarItem = UITabBarItem(title: "投屏", image: UIImage(systemName: "airplayvideo"), tag: 0)
 
+        let secondary = CarPlayNavigationController(rootViewController: SecondaryScreenViewController(projection: receiver.routeGuidanceProjection))
+        secondary.tabBarItem = UITabBarItem(title: "副屏", image: UIImage(systemName: "rectangle.on.rectangle"), tag: 4)
+
         let media = CarPlayNavigationController(rootViewController: receiver.makeMediaController())
         media.tabBarItem = UITabBarItem(title: "媒体", image: UIImage(systemName: "photo.on.rectangle"), tag: 3)
 
@@ -72,24 +80,26 @@ final class DashCastTabBarController: UITabBarController {
         settings.tabBarItem = UITabBarItem(title: "设置", image: UIImage(systemName: "gearshape"), tag: 2)
 
         castingPage = casting
+        secondaryPage = secondary
         mediaPage = media
         settingsPage = settings
-        refreshExperimentTab()
+        refreshTabs()
         DashCastAutomationAccess.buttonListener.setVolumeControlHost(view)
     }
 
     /// 更新标签可见性，保留当前仍可见的页面。
-    func refreshExperimentTab() {
-        guard let castingPage, let mediaPage, let settingsPage else { return }
+    func refreshTabs() {
+        guard let castingPage, let secondaryPage, let mediaPage, let settingsPage else { return }
         let selection = selectedViewController
-        let experimentsEnabled = Self.experimentsEnabled
-        if !experimentsEnabled { experimentPage.stopNavigationProjection() }
-        let pages = experimentsEnabled ? [castingPage, mediaPage, experimentPage, settingsPage] : [castingPage, mediaPage, settingsPage]
+        var pages = [castingPage, secondaryPage]
+        if Self.mediaProjectionEnabled { pages.append(mediaPage) }
+        if Self.experimentsEnabled { pages.append(experimentPage) }
+        pages.append(settingsPage)
         setViewControllers(pages, animated: false)
         if let selection, pages.contains(where: { $0 === selection }) {
             selectedViewController = selection
         } else {
-            selectedViewController = selection === experimentPage ? settingsPage : castingPage
+            selectedViewController = selection == nil ? castingPage : settingsPage
         }
     }
 }

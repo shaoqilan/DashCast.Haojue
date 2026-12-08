@@ -1,9 +1,8 @@
 import AVFoundation
 import UIKit
-import UniformTypeIdentifiers
 
-/// 展示导航信息、音量回调和按键监听记录。
-final class ExperimentViewController: UIViewController, UIDocumentPickerDelegate {
+/// 展示音量回调和按键监听记录。
+final class ExperimentViewController: UIViewController {
     private enum VolumeSource: String, CaseIterable {
         case kvo = "KVO"
         case system = "SystemVolumeDidChange"
@@ -22,9 +21,6 @@ final class ExperimentViewController: UIViewController, UIDocumentPickerDelegate
     private let output = UITextView()
     private let volumeCountsLabel = UILabel()
     private let volumeOutput = UITextView()
-    private let routeGuidance: RouteGuidanceManager
-    private let navigationProjection: RouteGuidanceProjection
-    private lazy var navigationPanel = RouteGuidanceExperimentView(manager: routeGuidance, projection: navigationProjection)
     private var volumeObservation: NSKeyValueObservation?
     private var volumeNotifications: [NSObjectProtocol] = []
     private var volumeCounts: [VolumeSource: Int] = [:]
@@ -39,21 +35,8 @@ final class ExperimentViewController: UIViewController, UIDocumentPickerDelegate
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
-    init(receiver: ReceiverViewController) {
-        routeGuidance = receiver.routeGuidance
-        navigationProjection = receiver.routeGuidanceProjection
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func stopNavigationProjection() {
-        navigationProjection.stop()
-    }
-
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationPanel.onImportTheme = { [weak self] in self?.chooseTheme() }
         view.backgroundColor = .systemGroupedBackground
         clear.setTitle("清除", for: .normal)
         clear.accessibilityLabel = "清除按键监听记录"
@@ -72,11 +55,10 @@ final class ExperimentViewController: UIViewController, UIDocumentPickerDelegate
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         let volumePanel = makeVolumePanel()
-        let content = UIStackView(arrangedSubviews: [header, navigationPanel, volumePanel, eventsHeading, output])
+        let content = UIStackView(arrangedSubviews: [header, volumePanel, eventsHeading, output])
         content.axis = .vertical
         content.spacing = 8
         content.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
-        content.setCustomSpacing(16, after: navigationPanel)
         content.setCustomSpacing(16, after: volumePanel)
         content.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(content)
@@ -104,37 +86,7 @@ final class ExperimentViewController: UIViewController, UIDocumentPickerDelegate
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationPanel.setPreviewVisible(true)
         startVolumeListening()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        navigationPanel.setPreviewVisible(false)
-    }
-
-    private func chooseTheme() {
-        let theme = UTType(exportedAs: "com.darklyloner.dashcast.instrument-theme", conformingTo: .zip)
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [theme, .zip], asCopy: true)
-        picker.delegate = self
-        present(picker, animated: true)
-    }
-
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let source = urls.first else { return }
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        do {
-            try navigationProjection.installTheme(source)
-        } catch {
-            let alert = UIAlertController(title: "主题导入失败", message: error.localizedDescription, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "好", style: .default))
-            if presentedViewController === controller {
-                controller.dismiss(animated: true) { [weak self] in self?.present(alert, animated: true) }
-            } else {
-                present(alert, animated: true)
-            }
-        }
     }
 
     deinit {

@@ -13,6 +13,12 @@ xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/Tools/MediaTCPSmoke.swift" -o "$work_dir/event-tcp-test"
 "$work_dir/event-tcp-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
+  "$project_root/Sources/TDSCarKitCore/Binary.swift" "$project_root/Sources/TDSCarKitCore/IAP2.swift" \
+  "$project_root/Sources/TDSCarKitCore/RouteGuidanceMessages.swift" "$project_root/Sources/TDSCarKitCore/RouteGuidanceLane.swift" \
+  "$project_root/Sources/TDSCarKitCore/RouteGuidanceState.swift" "$project_root/App/RouteGuidanceManager.swift" \
+  "$project_root/Tools/RouteGuidanceSubscriptionSmoke.swift" -o "$work_dir/route-guidance-test"
+"$work_dir/route-guidance-test"
+xcrun swiftc -swift-version 5 -parse-as-library \
   "$project_root/App/InstrumentWiFiWaiter.swift" "$project_root/Tools/InstrumentWiFiWaiterSmoke.swift" \
   -o "$work_dir/wifi-wait-test"
 "$work_dir/wifi-wait-test"

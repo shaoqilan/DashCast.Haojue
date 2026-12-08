@@ -9,6 +9,7 @@ enum RouteGuidanceDashboard {
             let highlight: Int16?
         }
 
+        let phase: InstrumentThemePackage.Phase
         let title: String
         let instruction: String?
         let road: String?
@@ -22,6 +23,7 @@ enum RouteGuidanceDashboard {
         var trip: [String] { [remainingDistance, remainingTime, arrivalTime].compactMap { $0 } }
 
         private init() {
+            phase = .sample
             title = "示例导航"
             instruction = "右转进入滨江大道"
             road = "当前道路 · 江南大道"
@@ -36,25 +38,25 @@ enum RouteGuidanceDashboard {
 
         static let sample = Content()
 
-        init(snapshot: RouteGuidanceState, sessionOpen: Bool, enabled: Bool) {
+        init(snapshot: RouteGuidanceState, connected: Bool) {
             let maneuver = snapshot.nextManeuver
-            let inactive: String?
-            if !enabled { inactive = "请开启导航信息" }
-            else if !sessionOpen { inactive = "等待连接 CarPlay" }
-            else {
+            if !connected {
+                phase = .waitingCarPlay
+                title = "等待连接 CarPlay"
+            } else {
                 switch snapshot.state {
-                case 0: inactive = "等待开始导航"
-                case 2: inactive = "已到达目的地"
-                case 3: inactive = "正在加载路线"
-                case 4: inactive = "正在定位"
-                case 5: inactive = "正在重新规划"
+                case 0: phase = .waitingNavigation; title = "等待开始导航"
+                case 2: phase = .arrived; title = "已到达目的地"
+                case 3: phase = .loading; title = "正在加载路线"
+                case 4: phase = .locating; title = "正在定位"
+                case 5: phase = .rerouting; title = "正在重新规划"
                 default:
-                    inactive = snapshot.state == nil && snapshot.nextDistance == nil && maneuver == nil
-                        ? "等待导航数据" : nil
+                    let waiting = snapshot.state == nil && snapshot.nextDistance == nil && maneuver == nil
+                    phase = waiting ? .waitingNavigation : .navigating
+                    title = waiting ? "等待导航数据" : "导航中"
                 }
             }
-            title = inactive ?? "导航中"
-            let navigating = inactive == nil
+            let navigating = phase == .navigating
             instruction = navigating ? Self.nonempty(maneuver?.instruction) ?? Self.nonempty(maneuver?.nextRoad) : nil
             road = navigating ? Self.nonempty(snapshot.currentRoad) : Self.nonempty(snapshot.destination)
             let type = maneuver?.type

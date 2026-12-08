@@ -4,9 +4,15 @@ import Foundation
 struct InstrumentThemePackage: Equatable {
     static let sizeLimit = 128 * 1024
 
+    enum Phase: String, Decodable, Equatable {
+        case waitingCarPlay, waitingNavigation, navigating, arrived, loading, locating, rerouting, sample
+    }
+
     struct Manifest: Decodable, Equatable {
         let version: Int
         let name: String
+        let identifier: String?
+        let themeVersion: String?
         let width: Int
         let height: Int
         let background: String
@@ -29,6 +35,7 @@ struct InstrumentThemePackage: Equatable {
         let radius: Int?
         let bold: Bool?
         let align: Alignment?
+        let when: Phase?
     }
 
     let manifest: Manifest
@@ -45,6 +52,11 @@ struct InstrumentThemePackage: Equatable {
         guard (200...2048).contains(manifest.width), (120...2048).contains(manifest.height),
               (1...32).contains(manifest.layers.count), (1...48).contains(manifest.name.count),
               Self.colorValue(manifest.background) != nil else { throw Failure.manifest }
+        if let identifier = manifest.identifier,
+           identifier.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"#, options: .regularExpression) == nil {
+            throw Failure.manifest
+        }
+        if let version = manifest.themeVersion, !(1...24).contains(version.count) { throw Failure.manifest }
 
         let validated = try Self.validateScript(source)
         script = validated.body
@@ -79,10 +91,13 @@ struct InstrumentThemePackage: Equatable {
         guard (4...27).contains(lines.count), lines.first == "function render(nav) {", lines[1] == "return {",
               lines[lines.count - 2] == "};", lines.last == "}" else { throw Failure.script }
         let property = #"[A-Za-z][A-Za-z0-9_]{0,31}"#
-        let field = #"nav\.(?:title|headline|instruction|road|symbol|remainingDistance|remainingTime|arrivalTime)"#
+        let field = #"nav\.(?:phase|title|headline|instruction|road|symbol|remainingDistance|remainingTime|arrivalTime)"#
         let literal = #""(?:[^"\\\x00-\x1f\u2028\u2029]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})){0,160}""#
         let operand = "(?:\(field)|\(literal))"
-        let pattern = #"\A("# + property + #") *: *("# + operand + #"(?: +(?>\|\||\+) +"# + operand + #"){0,3}) *,?\z"#
+        let value = operand + #"(?: +(?>\|\||\+) +"# + operand + #"){0,3}"#
+        let condition = #"nav\.phase +=== +"# + literal + #" +\? +"# + value + #" +: +"# + value
+        let choices = "(?:\(condition)|\(value))"
+        let pattern = #"\A("# + property + #") *: *("# + choices + #") *,?\z"#
         let expression = try NSRegularExpression(pattern: pattern)
         var normalized: [String] = []
         var keys: Set<String> = []
@@ -103,7 +118,7 @@ struct InstrumentThemePackage: Equatable {
             case .archive: return "主题包格式无效。请选择包含 theme.json 和 theme.js 的无压缩 .dctheme 文件。"
             case .manifest: return "主题布局无效，请检查画布尺寸、颜色和图层配置。"
             case .version: return "当前版本不支持这个主题包版本。"
-            case .script: return "主题脚本无效。当前支持读取导航字段、字符串拼接和回退表达式。"
+            case .script: return "主题脚本无效。当前支持导航字段、文字拼接、回退和导航状态判断。"
             }
         }
     }

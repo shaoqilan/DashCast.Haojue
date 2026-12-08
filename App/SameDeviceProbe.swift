@@ -20,7 +20,7 @@ final class SameDeviceProbe {
     private var messageBytes = Data()
     private var requested = false
     private var controlConnected = false
-    private var routeRequestsScheduled = false
+    private var routeRequest: UUID?
     private var expectsLocalControl = true
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
@@ -29,7 +29,6 @@ final class SameDeviceProbe {
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
-        routeGuidance.beginSession()
         self.expectsLocalControl = expectsLocalControl
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
@@ -57,8 +56,8 @@ final class SameDeviceProbe {
         } catch { finish("本机传输连接失败：\(error.localizedDescription)") }
     }
     func stop() {
-        routeGuidance.endSession(send: send)
-        routeRequestsScheduled = false
+        routeRequest = nil
+        routeGuidance.endSession(send: send, log: onLog ?? { _ in })
         if active && metadataSubscribed { try? send(IAP2Message(id: 0x5002, parameters: [])) }
         metadataSubscribed = false
         onPlayback?(nil)
@@ -73,15 +72,23 @@ final class SameDeviceProbe {
         requestRouteGuidanceIfReady()
     }
 
+    func setRouteGuidanceRequested(_ requested: Bool) {
+        guard routeGuidance.requested != requested else { return }
+        routeRequest = nil
+        routeGuidance.setRequested(requested, send: send, log: onLog ?? { _ in })
+        requestRouteGuidanceIfReady()
+    }
+
     private func requestRouteGuidanceIfReady() {
-        guard routeGuidance.enabled, authenticated, identified, controlConnected, !routeRequestsScheduled else { return }
-        routeRequestsScheduled = true
-        let log = onLog ?? { _ in }
-        routeGuidance.requestUpdates(send: send, log: log)
-        let run = generation
+        guard active, authenticated, identified, controlConnected else { return }
+        routeGuidance.setConnected()
+        guard routeGuidance.requested, routeRequest == nil else { return }
+        let request = UUID()
+        routeRequest = request
+        routeGuidance.requestUpdates(send: send, log: onLog ?? { _ in })
         for delay in [3.0, 7.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.active, self.generation == run else { return }
+                guard let self, self.routeRequest == request else { return }
                 self.routeGuidance.requestUpdates(send: self.send, log: self.onLog ?? { _ in })
             }
         }
@@ -104,10 +111,7 @@ final class SameDeviceProbe {
     }
     private func logMessage(_ message: IAP2Message, direction: String) {
         let summary = String(format: "%@ iAP2 message 0x%04X", direction, message.id)
-        guard routeGuidance.enabled else { onLog?(summary); return }
-        let fields = message.parameters.prefix(32).map { String(format: "0x%04X=%d B", $0.id, $0.value.count) }
-        let suffix = message.parameters.count > 32 ? ", …" : ""
-        onLog?("\(summary) · TLV [\(fields.joined(separator: ", "))\(suffix)]")
+        onLog?(summary)
     }
     private func receive(_ data: Data) {
         guard active else { return }
@@ -137,16 +141,14 @@ final class SameDeviceProbe {
                         let bytes = Data(messageBytes.prefix(count))
                         messageBytes = Data(messageBytes.dropFirst(count))
                         let id = bytes.be16(4)
-                        let isRouteMessage = routeGuidance.enabled && bytes.starts(with: [0x40, 0x40]) &&
+                        let isRouteMessage = bytes.starts(with: [0x40, 0x40]) &&
                             RouteGuidanceMessages.updateIDs.contains(id)
                         if isRouteMessage {
-                            guard authenticated, identified else { continue }
+                            guard routeGuidance.requested, routeGuidance.connected else { continue }
                             do {
                                 let message = try IAP2Message.parse(bytes)
-                                logMessage(message, direction: "RX")
-                                routeGuidance.receive(message, bytes: bytes, log: onLog ?? { _ in })
+                                routeGuidance.receive(message, log: onLog ?? { _ in })
                             } catch {
-                                routeGuidance.recordMalformedFrame(bytes, id: id)
                                 onLog?("忽略无效导航报文：\(error.localizedDescription)")
                             }
                             continue
@@ -173,10 +175,9 @@ final class SameDeviceProbe {
             requestRouteGuidanceIfReady()
         case 0x1d00:
             try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID,
-                                                      routeGuidance: routeGuidance.enabled))
+                                                      routeGuidance: true))
         case 0x1d02:
             identified = true; stage("iOS accepted accessory identification; waiting for CarPlay availability")
-            routeGuidance.acceptIdentification()
             if !metadataSubscribed {
                 do {
                     try send(CarPlayMusicControl.subscription()); metadataSubscribed = true
@@ -192,7 +193,6 @@ final class SameDeviceProbe {
                 }
             } catch { onLog?("忽略无效音乐状态：\(error.localizedDescription)") }
         case 0x1d03:
-            routeGuidance.rejectIdentification()
             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
             finish("iOS 拒绝了配件识别（0x1D03）：\(rejected)")
         case 0x4300:

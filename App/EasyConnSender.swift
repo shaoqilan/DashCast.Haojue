@@ -715,7 +715,7 @@ final class EasyConnSender {
             let result = Result {
                 guard self.connectionState == .connected else { throw EasyConnWire.Failure.invalid("请先连接仪表") }
                 if let current = self.mediaSource, current != source {
-                    let message = current == .file ? "请先在媒体页停止投送" : "请先在实验页停止导航投送"
+                    let message = current == .file ? "请先在媒体页停止投送" : "请先在副屏页停止投屏"
                     throw EasyConnWire.Failure.invalid(message)
                 }
                 guard let size = InstrumentVideoProfile.Size(width: Int(self.configuredDimensions.width),

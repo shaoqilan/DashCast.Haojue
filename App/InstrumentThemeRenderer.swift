@@ -34,7 +34,7 @@ final class InstrumentThemeRenderer {
             let scale = min(size.width / canvas.width, size.height / canvas.height)
             context.translateBy(x: (size.width - canvas.width * scale) / 2, y: (size.height - canvas.height * scale) / 2)
             context.scaleBy(x: scale, y: scale)
-            for layer in manifest.layers {
+            for layer in manifest.layers where layer.when == nil || layer.when == content.phase {
                 let value = layer.binding.flatMap { values[$0] } ?? layer.value ?? ""
                 Self.draw(layer, value: value, lanes: content.lanes, context: context)
             }
@@ -43,6 +43,7 @@ final class InstrumentThemeRenderer {
 
     private func values(for content: RouteGuidanceDashboard.Content) -> [String: String]? {
         let data: [String: String] = [
+            "phase": content.phase.rawValue,
             "title": content.title, "headline": content.nextDistance ?? "", "instruction": content.instruction ?? "",
             "road": content.road ?? "", "symbol": content.symbol ?? "", "remainingDistance": content.remainingDistance ?? "",
             "remainingTime": content.remainingTime ?? "", "arrivalTime": content.arrivalTime ?? "",

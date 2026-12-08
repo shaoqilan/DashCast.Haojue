@@ -408,7 +408,7 @@ final class DashCastPageHeader: UIStackView {
     static let contentSpacing: CGFloat = 28
 
     /// 统一圆形操作按钮的扫码、保存和全屏图标。
-    enum ActionIcon { case scan, save, expand }
+    enum ActionIcon { case scan, save, expand, add }
 
     /// 四个圆角轮廓表示展开全屏，模板着色随按钮启用状态变化。
     private static let fullscreenImage: UIImage = {
@@ -511,6 +511,7 @@ final class DashCastPageHeader: UIStackView {
         case .scan: configuration.image = UIImage(systemName: "qrcode.viewfinder")
         case .save: configuration.image = floppyDiskImage
         case .expand: configuration.image = fullscreenImage
+        case .add: configuration.image = UIImage(systemName: "plus")
         }
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
         configuration.baseForegroundColor = prominent ? .white : .label

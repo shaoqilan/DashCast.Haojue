@@ -10,6 +10,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let sameDevice = SameDeviceProbe()
     var routeGuidance: RouteGuidanceManager { sameDevice.routeGuidance }
     lazy var routeGuidanceProjection = RouteGuidanceProjection(receiver: self)
+
+    func setRouteGuidanceRequested(_ requested: Bool) {
+        sameDevice.setRouteGuidanceRequested(requested)
+    }
     var instrumentVideoSize: InstrumentVideoProfile.Size { settings.resolution }
     var instrumentConnected: Bool { instrumentState == .connected }
     private let easyConn = EasyConnSender()

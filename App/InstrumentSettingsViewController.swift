@@ -50,6 +50,7 @@ final class InstrumentSettingsViewController: UITableViewController {
     private let autoStop = UISwitch()
     private let diagnosticLogging = UISwitch()
     private let experiments = UISwitch()
+    private let mediaProjection = UISwitch()
     private let drivingSide = UISegmentedControl(items: ["左舵", "右舵"])
     private let screenCorners = UISegmentedControl(items: ["圆角", "直角"])
     private var routeObserver: AudioSessionNotificationObserver?
@@ -82,6 +83,9 @@ final class InstrumentSettingsViewController: UITableViewController {
         experiments.accessibilityLabel = "实验功能"
         experiments.onTintColor = .systemBlue
         experiments.addTarget(self, action: #selector(experimentsChanged), for: .valueChanged)
+        mediaProjection.accessibilityLabel = "媒体投屏"
+        mediaProjection.onTintColor = .systemBlue
+        mediaProjection.addTarget(self, action: #selector(mediaProjectionChanged), for: .valueChanged)
         liveActivity.accessibilityLabel = "实时活动与 BLE 保活"
         for row in backgroundRows {
             row.control.accessibilityLabel = row.title
@@ -118,6 +122,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         diagnosticLogging.isOn = DiagnosticFileLog.shared.isEnabled
         if purpose == .settings {
             experiments.isOn = DashCastTabBarController.experimentsEnabled
+            mediaProjection.isOn = DashCastTabBarController.mediaProjectionEnabled
         }
         refreshAudioOutput()
         updateResolutionDisplay()
@@ -160,7 +165,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         case .pictureQuality: return PictureQualityRow.allCases.count
         case .background: return backgroundRows.count
         case .buttonMapping: return 3
-        case .about: return 3
+        case .about: return 4
         }
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -247,6 +252,8 @@ final class InstrumentSettingsViewController: UITableViewController {
             cell.textLabel?.text = "诊断日志"; cell.accessoryView = diagnosticLogging
         } else if section == .about && indexPath.row == 1 {
             cell.textLabel?.text = "实验功能"; cell.accessoryView = experiments
+        } else if section == .about && indexPath.row == 2 {
+            cell.textLabel?.text = "媒体投屏"; cell.accessoryView = mediaProjection
         } else {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
             let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
@@ -366,7 +373,12 @@ final class InstrumentSettingsViewController: UITableViewController {
 
     @objc private func experimentsChanged() {
         DashCastTabBarController.experimentsEnabled = experiments.isOn
-        (tabBarController as? DashCastTabBarController)?.refreshExperimentTab()
+        (tabBarController as? DashCastTabBarController)?.refreshTabs()
+    }
+
+    @objc private func mediaProjectionChanged() {
+        DashCastTabBarController.mediaProjectionEnabled = mediaProjection.isOn
+        (tabBarController as? DashCastTabBarController)?.refreshTabs()
     }
 
     /// 右侧设备值点击转交系统路由按钮；左侧标题不响应。
