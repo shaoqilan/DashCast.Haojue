@@ -3,6 +3,7 @@ import UIKit
 /// 实验页导航区块，显示协商状态、实时字段和最近的报文。
 final class RouteGuidanceExperimentView: UIStackView {
     private let manager: RouteGuidanceManager
+    private let projection: RouteGuidanceProjection
     private let toggle = UISwitch()
     private let status = UILabel()
     private let details = UILabel()
@@ -10,9 +11,14 @@ final class RouteGuidanceExperimentView: UIStackView {
     private let raw = UITextView()
     private let parsedTitle = UILabel()
     private let rawTitle = UILabel()
+    private let preview = UIImageView()
+    private let projectionButton = UIButton(type: .system)
+    private let projectionStatus = UILabel()
+    private var previewVisible = false
 
-    init(manager: RouteGuidanceManager) {
+    init(manager: RouteGuidanceManager, projection: RouteGuidanceProjection) {
         self.manager = manager
+        self.projection = projection
         super.init(frame: .zero)
         axis = .vertical
         spacing = 8
@@ -31,6 +37,7 @@ final class RouteGuidanceExperimentView: UIStackView {
             label.font = .preferredFont(forTextStyle: .footnote)
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
+            label.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
         }
         status.textColor = .secondaryLabel
         parsedTitle.text = "最近报文解析"
@@ -39,19 +46,69 @@ final class RouteGuidanceExperimentView: UIStackView {
             heading.font = .preferredFont(forTextStyle: .subheadline)
             heading.adjustsFontForContentSizeCategory = true
             heading.accessibilityTraits.insert(.header)
+            heading.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
         }
-        configureLog(parsed, height: 176, label: "最近路线和转向报文的解析结果")
+        configureLog(parsed, height: 176, label: "最近路线、转向和车道报文的解析结果")
         configureLog(raw, height: 100, label: "最近收到的原始导航报文")
 
-        [header, status, details, parsedTitle, parsed, rawTitle, raw].forEach { addArrangedSubview($0) }
+        [header, status, makePreviewPanel(), details, parsedTitle, parsed, rawTitle, raw].forEach { addArrangedSubview($0) }
+        projection.onChange = { [weak self] in self?.refreshProjection() }
         manager.onChange = { [weak self] in self?.refresh() }
         refresh()
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func setPreviewVisible(_ visible: Bool) {
+        previewVisible = visible
+        if visible { refresh() }
+    }
+
     @objc private func toggleChanged() {
         manager.setEnabled(toggle.isOn)
+    }
+
+    @objc private func toggleProjection() {
+        projection.toggle()
+    }
+
+    private func makePreviewPanel() -> UIStackView {
+        let heading = UILabel()
+        heading.text = "自定义导航画面"
+        heading.font = .preferredFont(forTextStyle: .subheadline)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.accessibilityTraits.insert(.header)
+        heading.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
+        preview.contentMode = .scaleAspectFit
+        preview.backgroundColor = .black
+        preview.clipsToBounds = true
+        preview.layer.cornerRadius = 16
+        preview.isAccessibilityElement = true
+        preview.accessibilityLabel = "仪表导航画面预览"
+        let aspect = preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 0.48)
+        aspect.priority = UILayoutPriority(999)
+        aspect.isActive = true
+        projectionButton.addTarget(self, action: #selector(toggleProjection), for: .touchUpInside)
+        projectionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        projectionStatus.font = .preferredFont(forTextStyle: .footnote)
+        projectionStatus.adjustsFontForContentSizeCategory = true
+        projectionStatus.numberOfLines = 0
+        projectionStatus.textColor = .secondaryLabel
+        projectionStatus.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
+        let stack = UIStackView(arrangedSubviews: [heading, preview, projectionButton, projectionStatus])
+        stack.axis = .vertical
+        stack.spacing = 8
+        return stack
+    }
+
+    private func refreshProjection() {
+        if preview.image !== projection.image { preview.image = projection.image }
+        var button = projection.isSelected ? UIButton.Configuration.bordered() : .borderedProminent()
+        button.title = projection.isSelected ? "停止导航投送" : "投送导航画面"
+        projectionButton.configuration = button
+        projectionButton.isEnabled = projection.canToggle && (manager.enabled || projection.isSelected)
+        projectionStatus.text = manager.enabled || projection.isSelected ? projection.status : nil
+        projectionStatus.isHidden = projectionStatus.text?.isEmpty != false
     }
 
     private func configureLog(_ view: UITextView, height: CGFloat, label: String) {
@@ -77,6 +134,10 @@ final class RouteGuidanceExperimentView: UIStackView {
         status.text = manager.status + attempts + count + hint
 
         let value = manager.snapshot
+        if previewVisible || projection.isSelected {
+            projection.update(.init(snapshot: value, sessionOpen: manager.sessionOpen, enabled: manager.enabled))
+        }
+        refreshProjection()
         let maneuver = value.nextManeuver
         let maneuverType = maneuver?.type
         let fields: [(String, String?)] = [
@@ -90,14 +151,18 @@ final class RouteGuidanceExperimentView: UIStackView {
             ("距下一步", value.nextDistance.map { "\($0) 米" }),
             ("剩余距离", value.remainingDistance.map { "\($0) 米" }),
             ("剩余时间", value.remainingTime.map { "\($0) 秒" }),
-            ("预计到达", value.arrivalTime.flatMap { Self.arrivalText($0) })
+            ("预计到达", value.arrivalTime.flatMap { Self.arrivalText($0) }),
+            ("车道引导", value.lanesShowing.map { $0 ? "正在显示" : "未显示" }),
+            ("路线车道引导总数", value.laneCount.map { String($0) }),
+            ("当前车道引导索引", value.lanesShowing == true ? value.laneIndex.map { String($0) } : nil),
+            ("当前车道", Self.laneText(value))
         ]
         details.text = fields.compactMap { label, text in
             guard let text, !text.isEmpty else { return nil }
             return "\(label)  \(text)"
         }.joined(separator: "\n")
         details.isHidden = details.text?.isEmpty != false
-        let reports = [RouteGuidanceMessages.routeID, RouteGuidanceMessages.maneuverID].compactMap { manager.frameReports[$0] }
+        let reports = RouteGuidanceMessages.updateIDs.compactMap { manager.frameReports[$0] }
         let reportText = reports.map { Self.reportText($0) }.joined(separator: "\n\n")
         updateLog(parsed, title: parsedTitle, text: reportText)
         updateLog(raw, title: rawTitle, text: manager.rawFrames.joined(separator: "\n\n"))
@@ -113,11 +178,40 @@ final class RouteGuidanceExperimentView: UIStackView {
     }
 
     private static func reportText(_ report: RouteGuidanceManager.FrameReport) -> String {
-        let name = report.id == RouteGuidanceMessages.routeID ? "路线更新" : "转向更新"
+        let name: String
+        switch report.id {
+        case RouteGuidanceMessages.routeID: name = "路线更新"
+        case RouteGuidanceMessages.maneuverID: name = "转向更新"
+        default: name = "车道更新"
+        }
         let heading = "#\(report.sequence) " + String(format: "0x%04X", report.id) + " \(name)"
         if let error = report.error { return heading + "\n" + error }
         let fields = report.fields.map { "\(String(format: "0x%04X", $0.id)) \($0.name)  \($0.value)" }
         return ([heading] + fields).joined(separator: "\n")
+    }
+
+    private static func laneText(_ state: RouteGuidanceState) -> String? {
+        guard state.state != 0, state.lanesShowing == true else { return nil }
+        guard let guidance = state.activeLaneGuidance else { return "等待 0x5204 车道详情" }
+        let directions = guidance.lanes?.map { lane in
+            var parts = ["车道 \(lane.index)"]
+            if let status = lane.status { parts.append(laneStatus(status)) }
+            if !lane.angles.isEmpty { parts.append(lane.angles.map { "\($0)°" }.joined(separator: " / ")) }
+            if let highlighted = lane.highlightedAngle { parts.append("高亮 \(highlighted)°") }
+            return parts.joined(separator: " · ")
+        } ?? []
+        let description = guidance.description ?? ""
+        let lines = (description.isEmpty ? [] : [description]) + directions
+        return lines.isEmpty ? "等待车道方向与推荐状态" : "\n" + lines.joined(separator: "\n")
+    }
+
+    private static func laneStatus(_ status: UInt8) -> String {
+        switch status {
+        case 0: return "不推荐"
+        case 1: return "可用"
+        case 2: return "首选"
+        default: return "状态码 \(status)"
+        }
     }
 
     private static func routeState(_ state: UInt8) -> String {

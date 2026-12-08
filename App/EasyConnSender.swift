@@ -5,6 +5,7 @@ import CoreImage
 
 /// 亿连明文投屏：仪表反向连接后按需拉取当前来源的 H.264 视频。
 final class EasyConnSender {
+    enum MediaSource: Equatable { case file, navigation }
     enum ConnectionState { case disconnected, connecting, connected }
     private var connectionState = ConnectionState.disconnected
     var onConnectionState: ((ConnectionState) -> Void)?
@@ -44,6 +45,7 @@ final class EasyConnSender {
     private var configuredDimensions = CMVideoDimensions(width: Int32(InstrumentVideoProfile.width), height: Int32(InstrumentVideoProfile.height))
     private var transcoder = InstrumentVideoTranscoder()
     private var mediaID: UUID?
+    private var mediaSource: MediaSource?
     private var mediaFrame: CIImage?
     private let mediaSlot = DispatchSemaphore(value: 1)
     private var carPlayQuality = InstrumentVideoProfile.Quality()
@@ -706,12 +708,16 @@ final class EasyConnSender {
     }
 
     /// 先准备新源的首张关键帧，再替换发送缓存；失败时保留当前画面。
-    func beginMedia(id: UUID, frame: CIImage, quality: InstrumentVideoProfile.Quality,
+    func beginMedia(id: UUID, frame: CIImage, quality: InstrumentVideoProfile.Quality, source: MediaSource = .file,
                     completion: @escaping (Result<Void, Error>) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             let result = Result {
                 guard self.connectionState == .connected else { throw EasyConnWire.Failure.invalid("请先连接仪表") }
+                if let current = self.mediaSource, current != source {
+                    let message = current == .file ? "请先在媒体页停止投送" : "请先在实验页停止导航投送"
+                    throw EasyConnWire.Failure.invalid(message)
+                }
                 guard let size = InstrumentVideoProfile.Size(width: Int(self.configuredDimensions.width),
                                                               height: Int(self.configuredDimensions.height)) else {
                     throw EasyConnWire.Failure.invalid("仪表画面尺寸无效")
@@ -727,6 +733,7 @@ final class EasyConnSender {
                 self.transcoder = encoder
                 self.mediaRestoration = nil
                 self.mediaID = id
+                self.mediaSource = source
                 self.mediaFrame = frame
                 self.appendEncoded(prepared, keyframe: true)
                 VideoFrameDiagnostics.shared.record(\.encoded)
@@ -752,6 +759,7 @@ final class EasyConnSender {
         queue.async { [weak self] in
             guard let self, let id = self.mediaID, ids.contains(id) else { return }
             self.mediaID = nil
+            self.mediaSource = nil
             self.mediaFrame = nil
             self.resetVideoOnQueue(quality: self.carPlayQuality)
             self.mediaRestoration = id

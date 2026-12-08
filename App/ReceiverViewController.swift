@@ -9,6 +9,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private let receiver = NativeReceiver()
     private let sameDevice = SameDeviceProbe()
     var routeGuidance: RouteGuidanceManager { sameDevice.routeGuidance }
+    lazy var routeGuidanceProjection = RouteGuidanceProjection(receiver: self)
+    var instrumentVideoSize: InstrumentVideoProfile.Size { settings.resolution }
+    var instrumentConnected: Bool { instrumentState == .connected }
     private let easyConn = EasyConnSender()
     private let pictureInPicture = CarPlayPictureInPicture()
     private let video = H264Surface()
@@ -27,6 +30,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var instrumentState = EasyConnSender.ConnectionState.disconnected {
         didSet {
             mediaPage?.setInstrumentConnected(instrumentState == .connected)
+            if (oldValue == .connected) != instrumentConnected { routeGuidanceProjection.connectionChanged() }
             guard (oldValue == .disconnected) != (instrumentState == .disconnected) else { return }
             updateKeepAlive(reason: instrumentState == .disconnected ? "仪表连接结束" : "开始连接仪表")
         }
@@ -475,8 +479,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         return page
     }
 
-    func beginMedia(id: UUID, frame: CIImage, completion: @escaping (Result<Void, Error>) -> Void) {
-        easyConn.beginMedia(id: id, frame: frame, quality: settings.pictureQuality, completion: completion)
+    func beginMedia(id: UUID, frame: CIImage, source: EasyConnSender.MediaSource = .file,
+                    completion: @escaping (Result<Void, Error>) -> Void) {
+        easyConn.beginMedia(id: id, frame: frame, quality: settings.pictureQuality, source: source, completion: completion)
         if placeholderFrame == nil { preparePlaceholder { _ in } }
     }
 

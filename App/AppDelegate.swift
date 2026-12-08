@@ -43,7 +43,7 @@ final class DashCastTabBarController: UITabBarController {
     private var mediaPage: UIViewController?
     private var settingsPage: UIViewController?
     private lazy var experimentPage = ExperimentViewController(
-        routeGuidance: DashCastAutomationAccess.session.controllerForDisplay().routeGuidance)
+        receiver: DashCastAutomationAccess.session.controllerForDisplay())
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let presentedViewController { return presentedViewController.supportedInterfaceOrientations }
@@ -82,7 +82,9 @@ final class DashCastTabBarController: UITabBarController {
     func refreshExperimentTab() {
         guard let castingPage, let mediaPage, let settingsPage else { return }
         let selection = selectedViewController
-        let pages = Self.experimentsEnabled ? [castingPage, mediaPage, experimentPage, settingsPage] : [castingPage, mediaPage, settingsPage]
+        let experimentsEnabled = Self.experimentsEnabled
+        if !experimentsEnabled { experimentPage.stopNavigationProjection() }
+        let pages = experimentsEnabled ? [castingPage, mediaPage, experimentPage, settingsPage] : [castingPage, mediaPage, settingsPage]
         setViewControllers(pages, animated: false)
         if let selection, pages.contains(where: { $0 === selection }) {
             selectedViewController = selection

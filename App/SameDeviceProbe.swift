@@ -138,7 +138,7 @@ final class SameDeviceProbe {
                         messageBytes = Data(messageBytes.dropFirst(count))
                         let id = bytes.be16(4)
                         let isRouteMessage = routeGuidance.enabled && bytes.starts(with: [0x40, 0x40]) &&
-                            (id == RouteGuidanceMessages.routeID || id == RouteGuidanceMessages.maneuverID)
+                            RouteGuidanceMessages.updateIDs.contains(id)
                         if isRouteMessage {
                             guard authenticated, identified else { continue }
                             do {

@@ -31,7 +31,7 @@ public enum AccessoryMessages {
         var received = Data([0x43, 0, 0x50, 1])
         if routeGuidance {
             [RouteGuidanceMessages.startID, RouteGuidanceMessages.stopID].forEach { sent.putBE16($0) }
-            [RouteGuidanceMessages.routeID, RouteGuidanceMessages.maneuverID].forEach { received.putBE16($0) }
+            RouteGuidanceMessages.updateIDs.forEach { received.putBE16($0) }
         }
         var fields = [string(0, name), string(1, "CP-Receiver-1"), string(2, "OEM"), string(3, "SN000001"),
             string(4, "1.0.0"), string(5, "1.0.0"),

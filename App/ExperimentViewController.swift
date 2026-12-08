@@ -22,6 +22,8 @@ final class ExperimentViewController: UIViewController {
     private let volumeCountsLabel = UILabel()
     private let volumeOutput = UITextView()
     private let routeGuidance: RouteGuidanceManager
+    private let navigationProjection: RouteGuidanceProjection
+    private lazy var navigationPanel = RouteGuidanceExperimentView(manager: routeGuidance, projection: navigationProjection)
     private var volumeObservation: NSKeyValueObservation?
     private var volumeNotifications: [NSObjectProtocol] = []
     private var volumeCounts: [VolumeSource: Int] = [:]
@@ -36,12 +38,17 @@ final class ExperimentViewController: UIViewController {
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
-    init(routeGuidance: RouteGuidanceManager) {
-        self.routeGuidance = routeGuidance
+    init(receiver: ReceiverViewController) {
+        routeGuidance = receiver.routeGuidance
+        navigationProjection = receiver.routeGuidanceProjection
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func stopNavigationProjection() {
+        navigationProjection.stop()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -62,7 +69,6 @@ final class ExperimentViewController: UIViewController {
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
-        let navigationPanel = RouteGuidanceExperimentView(manager: routeGuidance)
         let volumePanel = makeVolumePanel()
         let content = UIStackView(arrangedSubviews: [header, navigationPanel, volumePanel, eventsHeading, output])
         content.axis = .vertical
@@ -96,7 +102,13 @@ final class ExperimentViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        navigationPanel.setPreviewVisible(true)
         startVolumeListening()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        navigationPanel.setPreviewVisible(false)
     }
 
     deinit {

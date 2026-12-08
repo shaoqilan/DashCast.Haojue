@@ -1,4 +1,4 @@
-/// 合并单个 iAP2 会话内的导航增量，按路线游标关联转向详情。
+/// 合并一个 iAP2 会话的导航增量，按索引关联转向和车道详情。
 struct RouteGuidanceState {
     private(set) var state: UInt8?
     private(set) var source: String?
@@ -10,11 +10,20 @@ struct RouteGuidanceState {
     private(set) var remainingDistance: UInt32?
     private(set) var remainingTime: UInt64?
     private(set) var nextIndex: UInt16?
+    private(set) var laneIndex: UInt16?
+    private(set) var laneCount: UInt16?
+    private(set) var lanesShowing: Bool?
     private var maneuvers: [RouteGuidanceMessages.Maneuver] = []
+    private var laneGuidance: [RouteGuidanceLane.Update] = []
 
     var nextManeuver: RouteGuidanceMessages.Maneuver? {
         guard state != 0, let nextIndex else { return nil }
         return maneuvers.first { $0.index == nextIndex }
+    }
+
+    var activeLaneGuidance: RouteGuidanceLane.Update? {
+        guard state != 0, lanesShowing == true, let laneIndex else { return nil }
+        return laneGuidance.first { $0.index == laneIndex }
     }
 
     mutating func apply(_ update: RouteGuidanceMessages.Update) {
@@ -33,6 +42,9 @@ struct RouteGuidanceState {
             state = route.state ?? state
             source = route.source ?? source
             sourceSupportsGuidance = route.sourceSupportsGuidance ?? sourceSupportsGuidance
+            if let index = route.laneIndex { laneIndex = index == UInt16.max ? nil : index }
+            laneCount = route.laneCount ?? laneCount
+            lanesShowing = route.lanesShowing ?? lanesShowing
             guard state != 0 else { return }
             currentRoad = route.currentRoad ?? currentRoad
             destination = route.destination ?? destination
@@ -47,6 +59,12 @@ struct RouteGuidanceState {
             maneuvers.append(.init(index: maneuver.index, instruction: maneuver.instruction ?? previous?.instruction,
                                    type: maneuver.type ?? previous?.type, nextRoad: maneuver.nextRoad ?? previous?.nextRoad))
             if maneuvers.count > RouteGuidanceMessages.maneuverCapacity { maneuvers.removeFirst() }
+        case .lanes(let lanes):
+            let previous = laneGuidance.first { $0.index == lanes.index }
+            laneGuidance.removeAll { $0.index == lanes.index }
+            laneGuidance.append(.init(index: lanes.index, lanes: lanes.lanes ?? previous?.lanes,
+                                      description: lanes.description ?? previous?.description))
+            if laneGuidance.count > RouteGuidanceMessages.laneGuidanceCapacity { laneGuidance.removeFirst() }
         }
     }
 }

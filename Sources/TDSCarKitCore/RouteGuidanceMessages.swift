@@ -6,13 +6,17 @@ enum RouteGuidanceMessages {
     static let routeID: UInt16 = 0x5201
     static let maneuverID: UInt16 = 0x5202
     static let stopID: UInt16 = 0x5203
+    static let laneID: UInt16 = 0x5204
+    static let updateIDs = [routeID, maneuverID, laneID]
     static let maneuverCapacity = 32
+    static let laneGuidanceCapacity = 8
     private static let componentID: UInt16 = 4
 
     static func identificationComponent() throws -> IAP2Parameter {
         let fields = [componentParameter, IAP2Parameter(id: 1, value: Data("DashCast Route Guidance".utf8) + Data([0]))]
             + (UInt16(2)...5).map { numberParameter($0, 256) }
-            + [numberParameter(6, UInt16(maneuverCapacity))]
+            + [numberParameter(6, UInt16(maneuverCapacity)), numberParameter(7, 256),
+               numberParameter(8, UInt16(laneGuidanceCapacity))]
         let bytes = try fields.reduce(into: Data()) { $0.append(try $1.encoded()) }
         return IAP2Parameter(id: 0x001e, value: bytes)
     }
@@ -46,6 +50,9 @@ enum RouteGuidanceMessages {
         let remainingTime: UInt64?
         let hasCursor: Bool
         let nextIndex: UInt16?
+        let laneIndex: UInt16?
+        let laneCount: UInt16?
+        let lanesShowing: Bool?
     }
 
     struct Maneuver {
@@ -58,6 +65,7 @@ enum RouteGuidanceMessages {
     enum Update {
         case route(RouteUpdate)
         case maneuver(Maneuver)
+        case lanes(RouteGuidanceLane.Update)
     }
 
     struct DecodedFrame {
@@ -73,7 +81,7 @@ enum RouteGuidanceMessages {
     }
 
     static func decode(_ message: IAP2Message) throws -> DecodedFrame? {
-        guard message.id == routeID || message.id == maneuverID else { return nil }
+        guard updateIDs.contains(message.id) else { return nil }
         var fields = Fields(parameters: message.parameters)
         let components = fields.indices(0, "显示组件 ID")
         guard components?.contains(componentID) == true else { return nil }
@@ -92,6 +100,13 @@ enum RouteGuidanceMessages {
             fields.angles(0x0a, "路口分支角度")
             fields.angles(0x0b, "驶出角度")
             _ = fields.string(0x0d, "出口信息")
+        } else if message.id == laneID {
+            guard let index = fields.laneIndex(1, "车道引导索引"), index != UInt16.max else {
+                throw ProtocolError.malformed("Route Guidance lane index")
+            }
+            let lanes = fields.lanes(2, "车道信息")
+            let description = fields.string(3, "车道引导说明")
+            update = .lanes(RouteGuidanceLane.Update(index: index, lanes: lanes, description: description))
         } else {
             let state = fields.number(1, "路线状态", as: UInt8.self)
             _ = fields.number(2, "转向进度状态", as: UInt8.self)
@@ -110,12 +125,16 @@ enum RouteGuidanceMessages {
             let next = cursor.flatMap { $0.dropFirst($0.count > 1 ? 1 : 0).first }
             _ = fields.number(0x0e, "路线转向数", as: UInt16.self)
             _ = fields.number(0x0f, "导航界面可见代码", as: UInt8.self)
+            let laneIndex = fields.number(0x10, "当前车道引导索引", as: UInt16.self)
+            let laneCount = fields.number(0x11, "路线车道引导总数", as: UInt16.self)
+            let lanesShowing = fields.boolean(0x12, "车道引导正在显示")
             let source = fields.string(0x13, "导航应用")
             let supportsGuidance = fields.boolean(0x14, "来源支持导航引导")
             update = .route(RouteUpdate(state: state, source: source, sourceSupportsGuidance: supportsGuidance,
                 currentRoad: currentRoad, destination: destination, arrivalTime: arrivalTime,
                 nextDistance: nextDistance, remainingDistance: remainingDistance, remainingTime: remainingTime,
-                hasCursor: cursor != nil, nextIndex: next == UInt16.max ? nil : next))
+                hasCursor: cursor != nil, nextIndex: next == UInt16.max ? nil : next,
+                laneIndex: laneIndex, laneCount: laneCount, lanesShowing: lanesShowing))
         }
         return DecodedFrame(update: update, fields: fields.report())
     }
@@ -188,6 +207,36 @@ enum RouteGuidanceMessages {
                 guard field.value.count == 2 else { invalid(id, name, field.value); continue }
                 let angle = Int16(bitPattern: field.value.be16(0))
                 decoded.append(.init(id: id, name: name, value: "\(angle)°"))
+            }
+        }
+
+        mutating func laneIndex(_ id: UInt16, _ name: String) -> UInt16? {
+            guard let bytes = value(id, name) else { return nil }
+            guard let index = RouteGuidanceLane.indexValue(bytes) else {
+                invalid(id, name, bytes)
+                return nil
+            }
+            decoded.append(.init(id: id, name: name, value: String(index)))
+            return index
+        }
+
+        mutating func lanes(_ id: UInt16, _ name: String) -> [RouteGuidanceLane]? {
+            let groups = parameters.filter { $0.id == id }.map(\.value)
+            guard !groups.isEmpty else { return nil }
+            do {
+                let lanes = try RouteGuidanceLane.decode(groups)
+                decoded.append(.init(id: id, name: name, value: "\(lanes.count) 条车道"))
+                for lane in lanes {
+                    let angles = lane.angles.map { "\($0)°" }.joined(separator: "、")
+                    let values = [lane.status.map { "状态码 \($0)" }, angles.isEmpty ? nil : "方向角 \(angles)",
+                                  lane.highlightedAngle.map { "高亮角 \($0)°" }]
+                    decoded.append(.init(id: id, name: "车道 \(lane.index)",
+                                         value: values.compactMap { $0 }.joined(separator: " · ")))
+                }
+                return lanes
+            } catch {
+                decoded.append(.init(id: id, name: name, value: error.localizedDescription, invalid: true))
+                return nil
             }
         }
 
