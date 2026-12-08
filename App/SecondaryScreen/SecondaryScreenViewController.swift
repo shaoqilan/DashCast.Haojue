@@ -70,8 +70,16 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         table.dataSource = self
         table.delegate = self
         updateAddButton()
+        let tableViewport = UIView()
+        tableViewport.clipsToBounds = true
+        tableViewport.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableViewport)
         table.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(table)
+        tableViewport.addSubview(table)
+        let tableTop = table.topAnchor.constraint(equalTo: tableViewport.topAnchor)
+        table.onFirstRowTopMeasured = { [weak tableTop] top in
+            tableTop?.constant = -top
+        }
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
             header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
@@ -79,10 +87,14 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             segments.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DashCastPageHeader.contentSpacing),
             segments.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             segments.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            table.topAnchor.constraint(equalTo: segments.bottomAnchor, constant: 8),
-            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            table.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            tableViewport.topAnchor.constraint(equalTo: segments.bottomAnchor, constant: 8),
+            tableViewport.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableViewport.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableViewport.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            tableTop,
+            table.leadingAnchor.constraint(equalTo: tableViewport.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: tableViewport.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: tableViewport.bottomAnchor)
         ])
         addButton.isEnabled = false
         downloadTask = Task { [weak self] in
@@ -237,6 +249,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         table.setEditing(false, animated: false)
         table.reloadData()
         if page == .arrangement { table.setEditing(true, animated: false) }
+        table.invalidateFirstRowMeasurement()
         if page == .sources, catalogTask == nil, catalog == nil, let address = InstrumentThemeCatalog.address {
             refreshCatalog(at: address, savingAddress: false)
         }
@@ -456,22 +469,23 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     }
 }
 
-/// 对齐分组列表的首行，抵消 UIKit 在首个卡片前额外保留的空间。
+/// 页面切换后测量分组留白，由外层视口裁切。拖动时保持列表滚动位置由 UIKit 管理。
 private final class SecondaryScreenTableView: UITableView {
+    var onFirstRowTopMeasured: ((CGFloat) -> Void)?
+    private var needsFirstRowMeasurement = true
+
+    func invalidateFirstRowMeasurement() {
+        needsFirstRowMeasurement = true
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let hasRows = numberOfSections > 0 && numberOfRows(inSection: 0) > 0
-        let firstRowTop = hasRows ? rectForRow(at: IndexPath(row: 0, section: 0)).minY : 0
-        let topInset = -max(0, firstRowTop)
-        guard abs(contentInset.top - topInset) > 0.5 else { return }
-
-        var offset = contentOffset
-        // 保持相对首行的滚动位置；没有数据时回到表格顶部。
-        offset.y = hasRows ? max(-topInset, offset.y + contentInset.top - topInset) : 0
-        var inset = contentInset
-        inset.top = topInset
-        contentInset = inset
-        setContentOffset(offset, animated: false)
+        guard needsFirstRowMeasurement, !bounds.isEmpty,
+              numberOfSections > 0, numberOfRows(inSection: 0) > 0 else { return }
+        needsFirstRowMeasurement = false
+        let top = rectForRow(at: IndexPath(row: 0, section: 0)).minY
+        onFirstRowTopMeasured?(max(0, top))
     }
 }
 
