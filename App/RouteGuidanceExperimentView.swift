@@ -14,7 +14,11 @@ final class RouteGuidanceExperimentView: UIStackView {
     private let preview = UIImageView()
     private let projectionButton = UIButton(type: .system)
     private let projectionStatus = UILabel()
+    private let themeLabel = UILabel()
+    private let themeSelection = UIButton(type: .system)
+    private let sampleToggle = UISwitch()
     private var previewVisible = false
+    var onImportTheme: (() -> Void)?
 
     init(manager: RouteGuidanceManager, projection: RouteGuidanceProjection) {
         self.manager = manager
@@ -72,6 +76,18 @@ final class RouteGuidanceExperimentView: UIStackView {
         projection.toggle()
     }
 
+    @objc private func importTheme() {
+        onImportTheme?()
+    }
+
+    @objc private func toggleThemeSelection() {
+        projection.toggleThemeSelection()
+    }
+
+    @objc private func toggleSample() {
+        projection.setSamplePreview(sampleToggle.isOn)
+    }
+
     private func makePreviewPanel() -> UIStackView {
         let heading = UILabel()
         heading.text = "自定义导航画面"
@@ -95,14 +111,47 @@ final class RouteGuidanceExperimentView: UIStackView {
         projectionStatus.numberOfLines = 0
         projectionStatus.textColor = .secondaryLabel
         projectionStatus.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
-        let stack = UIStackView(arrangedSubviews: [heading, preview, projectionButton, projectionStatus])
+        let stack = UIStackView(arrangedSubviews: [heading, makeThemeControls(), preview, projectionButton, projectionStatus])
         stack.axis = .vertical
         stack.spacing = 8
         return stack
     }
 
+    private func makeThemeControls() -> UIStackView {
+        themeLabel.font = .preferredFont(forTextStyle: .footnote)
+        themeLabel.adjustsFontForContentSizeCategory = true
+        themeLabel.numberOfLines = 0
+        themeLabel.setContentCompressionResistancePriority(UILayoutPriority(998), for: .vertical)
+        let importButton = UIButton(type: .system)
+        importButton.setTitle("导入主题", for: .normal)
+        importButton.addTarget(self, action: #selector(importTheme), for: .touchUpInside)
+        themeSelection.addTarget(self, action: #selector(toggleThemeSelection), for: .touchUpInside)
+        let buttons = UIStackView(arrangedSubviews: [importButton, themeSelection])
+        buttons.distribution = .fillEqually
+        buttons.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let sampleLabel = UILabel()
+        sampleLabel.text = "用示例数据预览"
+        sampleLabel.font = .preferredFont(forTextStyle: .footnote)
+        sampleLabel.adjustsFontForContentSizeCategory = true
+        sampleLabel.numberOfLines = 0
+        sampleToggle.accessibilityLabel = sampleLabel.text
+        sampleToggle.addTarget(self, action: #selector(toggleSample), for: .valueChanged)
+        let sampleRow = UIStackView(arrangedSubviews: [sampleLabel, sampleToggle])
+        sampleRow.alignment = .center
+        sampleRow.spacing = 8
+        let controls = UIStackView(arrangedSubviews: [themeLabel, buttons, sampleRow])
+        controls.axis = .vertical
+        controls.spacing = 6
+        return controls
+    }
+
     private func refreshProjection() {
-        if preview.image !== projection.image { preview.image = projection.image }
+        if preview.image !== projection.previewImage { preview.image = projection.previewImage }
+        themeLabel.text = "当前主题 · \(projection.currentThemeName)"
+        themeSelection.setTitle(projection.themeSelectionTitle, for: .normal)
+        themeSelection.isHidden = projection.themeSelectionTitle == nil
+        sampleToggle.isOn = projection.samplePreviewEnabled
+        sampleToggle.isEnabled = !projection.isSelected
         var button = projection.isSelected ? UIButton.Configuration.bordered() : .borderedProminent()
         button.title = projection.isSelected ? "停止导航投送" : "投送导航画面"
         projectionButton.configuration = button

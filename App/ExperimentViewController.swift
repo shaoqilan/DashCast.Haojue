@@ -1,8 +1,9 @@
 import AVFoundation
 import UIKit
+import UniformTypeIdentifiers
 
 /// 展示导航信息、音量回调和按键监听记录。
-final class ExperimentViewController: UIViewController {
+final class ExperimentViewController: UIViewController, UIDocumentPickerDelegate {
     private enum VolumeSource: String, CaseIterable {
         case kvo = "KVO"
         case system = "SystemVolumeDidChange"
@@ -52,6 +53,7 @@ final class ExperimentViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        navigationPanel.onImportTheme = { [weak self] in self?.chooseTheme() }
         view.backgroundColor = .systemGroupedBackground
         clear.setTitle("清除", for: .normal)
         clear.accessibilityLabel = "清除按键监听记录"
@@ -109,6 +111,30 @@ final class ExperimentViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         navigationPanel.setPreviewVisible(false)
+    }
+
+    private func chooseTheme() {
+        let theme = UTType(exportedAs: "com.darklyloner.dashcast.instrument-theme", conformingTo: .zip)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [theme, .zip], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let source = urls.first else { return }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        do {
+            try navigationProjection.installTheme(source)
+        } catch {
+            let alert = UIAlertController(title: "主题导入失败", message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            if presentedViewController === controller {
+                controller.dismiss(animated: true) { [weak self] in self?.present(alert, animated: true) }
+            } else {
+                present(alert, animated: true)
+            }
+        }
     }
 
     deinit {

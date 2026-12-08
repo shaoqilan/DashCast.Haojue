@@ -23,17 +23,58 @@ final class RouteGuidanceProjection {
     private var submittedImage: UIImage?
     private var retry: DispatchWorkItem?
     private var errorMessage: String?
+    private var installedTheme: InstrumentThemeRenderer?
+    private var themeSelected: Bool
+    private var sampleImage: UIImage?
+    private var sampleSize: InstrumentVideoProfile.Size?
+    private(set) var samplePreviewEnabled = false
     private(set) var image: UIImage?
     var onChange: (() -> Void)?
 
     init(receiver: ReceiverViewController) {
         self.receiver = receiver
+        let installedTheme = try? InstrumentThemeStore.load()
+        self.installedTheme = installedTheme
+        themeSelected = installedTheme != nil && InstrumentThemeStore.selected
     }
 
     var isSelected: Bool { state.id != nil }
 
     var canToggle: Bool {
         return isSelected || (receiver?.instrumentConnected == true && image != nil)
+    }
+
+    var currentThemeName: String {
+        return activeTheme?.package.manifest.name ?? "内置导航"
+    }
+
+    var themeSelectionTitle: String? {
+        guard installedTheme != nil else { return nil }
+        return themeSelected ? "切换到内置主题" : "使用已安装主题"
+    }
+
+    var previewImage: UIImage? { samplePreviewEnabled ? sampleImage : image }
+
+    private var activeTheme: InstrumentThemeRenderer? { themeSelected ? installedTheme : nil }
+
+    func installTheme(_ source: URL) throws {
+        installedTheme = try InstrumentThemeStore.install(InstrumentThemeStore.read(source))
+        themeSelected = true
+        samplePreviewEnabled = !isSelected
+        refreshTheme()
+    }
+
+    func toggleThemeSelection() {
+        guard installedTheme != nil else { return }
+        themeSelected.toggle()
+        InstrumentThemeStore.selected = themeSelected
+        refreshTheme()
+    }
+
+    func setSamplePreview(_ enabled: Bool) {
+        samplePreviewEnabled = enabled && !isSelected
+        updateSampleImage(size: receiver?.instrumentVideoSize ?? .haojueInstrument)
+        onChange?()
     }
 
     var status: String? {
@@ -46,10 +87,11 @@ final class RouteGuidanceProjection {
 
     func update(_ content: RouteGuidanceDashboard.Content) {
         let size = receiver?.instrumentVideoSize ?? .haojueInstrument
+        updateSampleImage(size: size)
         guard self.content != content || renderedSize != size else { return }
         self.content = content
         renderedSize = size
-        image = RouteGuidanceDashboard.image(for: content, size: size)
+        image = draw(content, size: size)
         offerLatestFrame()
     }
 
@@ -66,6 +108,7 @@ final class RouteGuidanceProjection {
         if isSelected { stop(); return }
         guard let receiver, receiver.instrumentConnected, let image, let pixels = image.cgImage else { return }
         let id = UUID()
+        samplePreviewEnabled = false
         errorMessage = nil
         state = .starting(id)
         onChange?()
@@ -92,6 +135,25 @@ final class RouteGuidanceProjection {
         retry = nil
         receiver?.endMedia(ids: [id])
         onChange?()
+    }
+
+    private func refreshTheme() {
+        renderedSize = nil
+        sampleSize = nil
+        sampleImage = nil
+        if let content { update(content) }
+        else { updateSampleImage(size: receiver?.instrumentVideoSize ?? .haojueInstrument) }
+        onChange?()
+    }
+
+    private func updateSampleImage(size: InstrumentVideoProfile.Size) {
+        guard samplePreviewEnabled, sampleSize != size else { return }
+        sampleImage = draw(.sample, size: size)
+        sampleSize = size
+    }
+
+    private func draw(_ content: RouteGuidanceDashboard.Content, size: InstrumentVideoProfile.Size) -> UIImage {
+        return activeTheme?.image(for: content, size: size) ?? RouteGuidanceDashboard.image(for: content, size: size)
     }
 
     private func offerLatestFrame() {
