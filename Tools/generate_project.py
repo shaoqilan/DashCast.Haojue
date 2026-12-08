@@ -1,28 +1,47 @@
 #!/usr/bin/env python3
 """Generate a dependency-free Xcode project for the native iPad/Catalyst app."""
 import pathlib, hashlib, json, plistlib
+from collections import defaultdict
 root = pathlib.Path(__file__).resolve().parents[1]
 project = root / 'TDSCarKit.xcodeproj'; project.mkdir(exist_ok=True)
 def uid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
 def q(value): return json.dumps(str(value))
 objects = []
 def add(key, value): objects.append(f'{uid(key)} = {{ {value} }};'); return uid(key)
-sources = sorted([*root.glob('App/*.swift'), *root.glob('App/*.m'), *root.glob('Shared/*.swift'), *root.rglob('Sources/TDSCarKitCore/**/*.swift'), *root.glob('Sources/CTDSCarKitCrypto/*.c')])
-refs = []; builds = []
+sources = sorted([*(root/'App').rglob('*.swift'), *(root/'App').rglob('*.m'), *root.glob('Shared/*.swift'), *(root/'Sources/TDSCarKitCore').rglob('*.swift'), *root.glob('Sources/CTDSCarKitCrypto/*.c')])
+refs = defaultdict(list)
+builds = []
+
+def add_ref(key, relative, filetype):
+    path = pathlib.PurePosixPath(relative)
+    ref = add(key, f'isa = PBXFileReference; lastKnownFileType = {filetype}; name = {q(path.name)}; path = {q(path)}; sourceTree = SOURCE_ROOT;')
+    refs[path.parent].append(ref)
+    return ref
+
+def add_module_groups():
+    parents = set(refs)
+    for path in tuple(parents):
+        parents.update(path.parents)
+    for folder in sorted(parents - {pathlib.PurePosixPath('.')}, key=lambda path: (-len(path.parts), path.as_posix())):
+        group = add('group:'+folder.as_posix(), f'isa = PBXGroup; name = {q(folder.name)}; children = ({",".join(refs[folder])},); sourceTree = "<group>";')
+        refs[folder.parent].append(group)
+
 for path in sources:
     relative = path.relative_to(root).as_posix()
     filetype = {'.c':'sourcecode.c.c', '.m':'sourcecode.c.objc', '.swift':'sourcecode.swift'}[path.suffix]
-    ref = add('ref:'+relative, f'isa = PBXFileReference; lastKnownFileType = {filetype}; path = {q(relative)}; sourceTree = "<group>";')
-    refs.append(ref)
+    ref = add_ref('ref:'+relative, relative, filetype)
     builds.append(add('build:'+relative, f'isa = PBXBuildFile; fileRef = {ref};'))
-identity = add('identity', 'isa = PBXFileReference; lastKnownFileType = folder; name = Identity; path = .local/Identity; sourceTree = "<group>";')
-refs.append(identity)
+for header in sorted([*(root/'App').rglob('*.h'), *root.glob('Sources/CTDSCarKitCrypto/include/*.h')]):
+    relative = header.relative_to(root).as_posix()
+    add_ref('ref:'+relative, relative, 'sourcecode.c.h')
+add_ref('app-info', 'App/Info.plist', 'text.plist.xml')
+add_ref('app-entitlements', 'App/TDSCarKit.entitlements', 'text.plist.entitlements')
+identity = add('identity', 'isa = PBXFileReference; lastKnownFileType = folder; name = Identity; path = .local/Identity; sourceTree = SOURCE_ROOT;')
+refs[pathlib.PurePosixPath('.')].append(identity)
 resource = add('identity-build', f'isa = PBXBuildFile; fileRef = {identity};')
-assets = add('assets', 'isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = App/Assets.xcassets; sourceTree = "<group>";')
-refs.append(assets)
+assets = add_ref('assets', 'App/Assets.xcassets', 'folder.assetcatalog')
 assets_build = add('assets-build', f'isa = PBXBuildFile; fileRef = {assets};')
-carplay_icons = add('carplay-icons', 'isa = PBXFileReference; lastKnownFileType = folder; path = App/CarPlayIcons; sourceTree = "<group>";')
-refs.append(carplay_icons)
+carplay_icons = add_ref('carplay-icons', 'App/CarPlayIcons', 'folder')
 carplay_icons_build = add('carplay-icons-build', f'isa = PBXBuildFile; fileRef = {carplay_icons};')
 # Live Activity has its own executable and shares only the ActivityAttributes type.
 widget_sources = []
@@ -30,11 +49,9 @@ for path in [root/'Shared/CarPlayActivityAttributes.swift', root/'Activity/CarPl
     relative = path.relative_to(root).as_posix()
     ref = uid('ref:'+relative)
     if path.parent.name == 'Activity':
-        add('ref:'+relative, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {q(relative)}; sourceTree = "<group>";')
-        refs.append(ref)
+        add_ref('ref:'+relative, relative, 'sourcecode.swift')
     widget_sources.append(add('widget-build:'+relative, f'isa = PBXBuildFile; fileRef = {ref};'))
-widget_info = add('widget-info', 'isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Activity/Info.plist; sourceTree = "<group>";')
-refs.append(widget_info)
+add_ref('widget-info', 'Activity/Info.plist', 'text.plist.xml')
 widget_product = add('widget-product', 'isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = TDSCarKitActivity.appex; sourceTree = BUILT_PRODUCTS_DIR;')
 embed_widget = add('widget-embed', f'isa = PBXBuildFile; fileRef = {widget_product}; platformFilter = ios; settings = {{ ATTRIBUTES = (RemoveHeadersOnCopy,); }};')
 add('embed-extensions', f'isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = ({embed_widget},); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;')
@@ -45,7 +62,8 @@ add('widget-proxy', f'isa = PBXContainerItemProxy; containerPortal = {uid("proje
 add('widget-dependency', f'isa = PBXTargetDependency; platformFilter = ios; target = {uid("widget-target")}; targetProxy = {uid("widget-proxy")};')
 product = add('product', 'isa = PBXFileReference; explicitFileType = wrapper.application; path = TDSCarKit.app; sourceTree = BUILT_PRODUCTS_DIR;')
 products = add('products', f'isa = PBXGroup; name = Products; children = ({product},{widget_product},); sourceTree = "<group>";')
-add('group', f'isa = PBXGroup; children = ({",".join(refs + [products])},); sourceTree = "<group>";')
+add_module_groups()
+add('group', f'isa = PBXGroup; children = ({",".join(refs[pathlib.PurePosixPath(".")] + [products])},); sourceTree = "<group>";')
 add('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(builds)},); runOnlyForDeploymentPostprocessing = 0;')
 add('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({resource},{assets_build},{carplay_icons_build},); runOnlyForDeploymentPostprocessing = 0;')
 add('frameworks', 'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;')
@@ -56,7 +74,7 @@ common = {
 'SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator macosx', 'SUPPORTS_MACCATALYST':'YES',
 'SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD':'YES', 'DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER':'NO',
 'INFOPLIST_FILE':'App/Info.plist', 'GENERATE_INFOPLIST_FILE':'NO', 'CODE_SIGN_STYLE':'Automatic', 'CODE_SIGN_ENTITLEMENTS':'$(TDS_WIFI_ENTITLEMENTS)', 'TDS_WIFI_NAME_DETECTION':'NO',
-'SWIFT_OBJC_BRIDGING_HEADER':'App/TDSCarKit-Bridging-Header.h',
+'SWIFT_OBJC_BRIDGING_HEADER':'App/CarPlay/Accessory/TDSCarKit-Bridging-Header.h',
 'HEADER_SEARCH_PATHS':'$(SRCROOT)/Sources/CTDSCarKitCrypto/include', 'CLANG_ENABLE_MODULES':'YES',
 'CLANG_ENABLE_OBJC_ARC':'YES',
 'ENABLE_DEBUG_DYLIB':'NO', 'ENABLE_USER_SCRIPT_SANDBOXING':'YES', 'ENABLE_APP_SANDBOX':'NO',

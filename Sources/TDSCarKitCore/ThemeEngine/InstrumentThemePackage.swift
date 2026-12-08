@@ -1,0 +1,111 @@
+import Foundation
+
+/// 已校验的主题描述、脚本及本地资源。
+struct InstrumentThemePackage: Equatable {
+    static let sizeLimit = 24 * 1024 * 1024
+
+    enum Phase: String, Decodable, Equatable {
+        case waitingCarPlay, waitingNavigation, navigating, arrived, loading, locating, rerouting, sample
+    }
+
+    struct Manifest: Decodable, Equatable {
+        enum Source: String, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons }
+
+        struct Background: Decodable, Equatable {
+            enum Fit: String, Decodable, Equatable { case cover, contain, stretch }
+            let asset: String
+            let fit: Fit?
+            let poster: String?
+        }
+
+        let version: Int
+        let name: String
+        let identifier: String
+        let themeVersion: String
+        let minAppBuild: Int?
+        let width: Int
+        let height: Int
+        let background: String
+        let fps: Int?
+        let sources: Set<Source>?
+        let backgroundResource: Background?
+        let pageCount: Int?
+    }
+
+    let manifest: Manifest
+    let script: String
+    let resources: [String: Data]
+
+    init(data: Data, appBuild: Int? = nil) throws {
+        let entries = try InstrumentThemeArchive.read(data)
+        guard let json = entries["manifest.json"], json.count <= 64 * 1024,
+              let scriptData = entries["theme.js"], let source = String(data: scriptData, encoding: .utf8) else {
+            throw Failure.archive
+        }
+        do { manifest = try JSONDecoder().decode(Manifest.self, from: json) }
+        catch { throw Failure.manifest }
+        guard manifest.version == 2 else { throw Failure.version }
+        guard (200...2048).contains(manifest.width), (120...2048).contains(manifest.height),
+              (1...48).contains(manifest.name.count), (1...24).contains(manifest.themeVersion.count),
+              manifest.identifier.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"#, options: .regularExpression) != nil,
+              Self.colorValue(manifest.background) != nil, Self.validMinimumAppBuild(manifest.minAppBuild),
+              (0...60).contains(manifest.fps ?? 0), (1...8).contains(manifest.pageCount ?? 1) else { throw Failure.manifest }
+
+        if let appBuild, let minimum = manifest.minAppBuild, appBuild < minimum {
+            throw Failure.requiresAppBuild(minimum)
+        }
+        resources = entries.filter { !["manifest.json", "theme.js"].contains($0.key) }
+        let images = ["png", "jpg", "jpeg", "heic", "webp"]
+        if let background = manifest.backgroundResource {
+            guard resources[background.asset] != nil, (images + ["mp4", "mov"]).contains(Self.extensionOf(background.asset)) else {
+                throw Failure.resource
+            }
+            if let poster = background.poster {
+                guard resources[poster] != nil, images.contains(Self.extensionOf(poster)) else { throw Failure.resource }
+            }
+        }
+        for (name, bytes) in resources {
+            let ext = Self.extensionOf(name)
+            let limit: Int
+            if images.contains(ext) { limit = 4 * 1024 * 1024 }
+            else if ext == "ttf" || ext == "otf" { limit = 1024 * 1024 }
+            else if name == manifest.backgroundResource?.asset, ext == "mp4" || ext == "mov" { limit = 20 * 1024 * 1024 }
+            else { throw Failure.resource }
+            guard bytes.count <= limit else { throw Failure.resource }
+        }
+        script = try InstrumentThemeScript.validate(source)
+    }
+
+    static func validMinimumAppBuild(_ build: Int?) -> Bool {
+        guard let build else { return true }
+        return (1...999_999_999).contains(build)
+    }
+
+    static func extensionOf(_ name: String) -> String {
+        return (name as NSString).pathExtension.lowercased()
+    }
+
+    static func colorValue(_ value: String) -> UInt32? {
+        guard value.utf8.count == 7, value.first == "#",
+              value.dropFirst().utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else {
+            return nil
+        }
+        return UInt32(value.dropFirst(), radix: 16)
+    }
+
+    enum Failure: LocalizedError {
+        case archive, manifest, version, script, resource
+        case requiresAppBuild(Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .archive: return "主题包格式无效，请选择包含 manifest.json 和 theme.js 的新版无压缩 .dctheme 文件。"
+            case .manifest: return "主题配置无效，请检查名称、画布尺寸、颜色、帧率和最低 App 构建号。"
+            case .version: return "当前引擎需要新版主题包。"
+            case .script: return "主题脚本无效，或使用了当前绘图引擎不支持的语法。"
+            case .resource: return "主题图片、视频或字体无法读取，或超出了资源大小限制。"
+            case .requiresAppBuild(let build): return "此主题需要 App Build \(build) 或更高版本，请更新 App。"
+            }
+        }
+    }
+}

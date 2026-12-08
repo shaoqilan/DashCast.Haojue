@@ -1,10 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
+core_sources=()
+while IFS= read -r -d '' file; do
+  core_sources+=("$file")
+done < <(find "$project_root/Sources/TDSCarKitCore" -name '*.swift' -type f -print0)
 work_dir="$(mktemp -d /private/tmp/tds-carkit-audio.XXXXXX)"
 trap 'rm -rf "$work_dir"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/App/PlaybackAudioSession.swift" "$project_root/App/RuntimeDiagnostics.swift" "$project_root/Tools/PlaybackAudioSessionSmoke.swift" -o "$work_dir/session-test"
+  "$project_root/App/CarPlay/Media/PlaybackAudioSession.swift" "$project_root/App/Diagnostics/RuntimeDiagnostics.swift" "$project_root/Tools/SmokeTests/Media/PlaybackAudioSessionSmoke.swift" -o "$work_dir/session-test"
 "$work_dir/session-test"
 python3 - "$work_dir" <<'PY'
 import math, struct, sys, wave
@@ -24,11 +28,10 @@ xcrun clang -c "$project_root/Sources/CTDSCarKitCrypto/TDSCarKitCrypto.c" \
 xcrun swiftc -Onone -g -parse-as-library -swift-version 5 \
   -module-cache-path /private/tmp/tds-carkit-native-cache/swift \
   -import-objc-header "$project_root/Sources/CTDSCarKitCrypto/include/TDSCarKitCrypto.h" \
-  "$project_root"/Sources/TDSCarKitCore/*.swift \
-  "$project_root"/Sources/TDSCarKitCore/Vendor/BigInt/*.swift \
-  "$project_root/App/CarPlayAudio.swift" "$project_root/Tools/AudioDecodeSmoke.swift" \
-  "$project_root/App/InstrumentSettings.swift" "$project_root/App/KeepAliveContext.swift" "$project_root/App/EasyConnWire.swift" \
-  "$project_root/App/AirPlayCredentials.swift" "$project_root/App/ReceiverConfiguration.swift" \
-  "$project_root/App/CarPlayInfo.swift" "$project_root/Tools/InstrumentSettingsSmoke.swift" \
+  "${core_sources[@]}" \
+  "$project_root/App/CarPlay/Media/CarPlayAudio.swift" "$project_root/Tools/SmokeTests/Media/AudioDecodeSmoke.swift" \
+  "$project_root/App/Instrument/Settings/InstrumentSettings.swift" "$project_root/App/KeepAlive/KeepAliveContext.swift" "$project_root/App/Instrument/Connection/EasyConnWire.swift" \
+  "$project_root/App/CarPlay/Connection/AirPlayCredentials.swift" "$project_root/App/CarPlay/Connection/ReceiverConfiguration.swift" \
+  "$project_root/App/CarPlay/Connection/CarPlayInfo.swift" "$project_root/Tools/SmokeTests/Instrument/InstrumentSettingsSmoke.swift" \
   "$work_dir/crypto.o" -o "$work_dir/audio-test"
 "$work_dir/audio-test" "$work_dir"

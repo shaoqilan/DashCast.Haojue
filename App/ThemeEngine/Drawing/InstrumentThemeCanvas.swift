@@ -1,0 +1,174 @@
+import CoreText
+import UIKit
+
+/// 将一次脚本调用的绘图指令依次合成为离屏画面。
+struct InstrumentThemeCanvas {
+    let context: CGContext
+    let bounds: CGRect
+    let resources: InstrumentThemeResources
+    let lanes: [InstrumentThemeNavigation.Lane]
+
+    func draw(_ commands: [[Any]]) {
+        context.saveGState()
+        var depth = 0
+        for command in commands {
+            guard let name = command.first as? String else { continue }
+            let values = Array(command.dropFirst())
+            func string(_ index: Int, _ fallback: String = "") -> String {
+                guard values.indices.contains(index) else { return fallback }
+                if let text = values[index] as? String { return String(text.prefix(512)) }
+                if let number = values[index] as? NSNumber { return number.stringValue }
+                return fallback
+            }
+            func scalar(_ index: Int, _ fallback: CGFloat = 0) -> CGFloat {
+                guard values.indices.contains(index), let number = values[index] as? NSNumber, number.doubleValue.isFinite else {
+                    return fallback
+                }
+                return CGFloat(max(-10_000, min(10_000, number.doubleValue)))
+            }
+            func rect(_ index: Int = 0) -> CGRect {
+                return CGRect(x: scalar(index), y: scalar(index + 1), width: max(0, scalar(index + 2)), height: max(0, scalar(index + 3)))
+            }
+            func color(_ index: Int) -> UIColor { return Self.color(string(index, "#FFFFFF")) }
+            switch name {
+            case "save":
+                if depth < 128 { context.saveGState(); depth += 1 }
+            case "restore":
+                if depth > 0 { context.restoreGState(); depth -= 1 }
+            case "clear":
+                context.setFillColor(color(0).cgColor)
+                context.fill(bounds)
+            case "setAlpha":
+                context.setAlpha(min(1, max(0, scalar(0, 1))))
+            case "translate":
+                context.translateBy(x: scalar(0), y: scalar(1))
+            case "rotate":
+                context.rotate(by: scalar(0) * .pi / 180)
+            case "scale":
+                let x = scalar(0, 1), y = scalar(1, 1)
+                if abs(x) >= 0.001, abs(y) >= 0.001 { context.scaleBy(x: min(32, max(-32, x)), y: min(32, max(-32, y))) }
+            case "clip":
+                context.clip(to: rect())
+            case "shadow":
+                context.setShadow(offset: CGSize(width: scalar(0), height: scalar(1)), blur: min(80, max(0, scalar(2))), color: color(3).cgColor)
+            case "rect":
+                color(4).setFill()
+                let area = rect()
+                UIBezierPath(roundedRect: area, cornerRadius: max(0, min(scalar(5), area.width / 2, area.height / 2))).fill()
+            case "line":
+                stroke(color(4), width: scalar(5, 1)) {
+                    context.move(to: CGPoint(x: scalar(0), y: scalar(1)))
+                    context.addLine(to: CGPoint(x: scalar(2), y: scalar(3)))
+                }
+            case "circle":
+                let radius = max(0, scalar(2))
+                context.setFillColor(color(3).cgColor)
+                context.fillEllipse(in: CGRect(x: scalar(0) - radius, y: scalar(1) - radius, width: radius * 2, height: radius * 2))
+            case "arc":
+                stroke(color(5), width: scalar(6, 1)) {
+                    context.addArc(center: CGPoint(x: scalar(0), y: scalar(1)), radius: max(0, scalar(2)),
+                                   startAngle: scalar(3) * .pi / 180, endAngle: scalar(4) * .pi / 180, clockwise: false)
+                }
+            case "path":
+                let points = string(0).split(separator: " ").prefix(64).compactMap { pair -> CGPoint? in
+                    let parts = pair.split(separator: ",").compactMap { Double($0) }
+                    guard parts.count == 2, parts.allSatisfy({ $0.isFinite && abs($0) <= 10_000 }) else { return nil }
+                    return CGPoint(x: parts[0], y: parts[1])
+                }
+                if let first = points.first {
+                    stroke(color(1), width: scalar(2, 1)) {
+                        context.move(to: first)
+                        points.dropFirst().forEach { context.addLine(to: $0) }
+                    }
+                }
+            case "text":
+                let alignment = string(7)
+                let area = rect(1)
+                let fontSize = min(180, max(6, scalar(5, 24)))
+                let text = string(0)
+                if let custom = resources.font(string(8)) {
+                    drawText(text, in: area, font: custom, size: fontSize, color: color(6), alignment: alignment)
+                } else {
+                    InstrumentThemePrimitives.drawText(text, in: area, font: .monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
+                                                     color: color(6), alignment: alignment == "center" ? .center : alignment == "right" ? .right : .left)
+                }
+            case "symbol":
+                let area = rect(1)
+                InstrumentThemePrimitives.drawSymbol(string(0), at: CGPoint(x: area.midX, y: area.midY),
+                                                    size: min(area.width, area.height, 512), color: color(5))
+            case "lanes":
+                InstrumentThemePrimitives.drawLanes(lanes, in: rect(), accent: color(4), context: context)
+            case "image":
+                if let image = resources.image(string(0)) { drawImage(image, in: rect(1), fit: string(5)) }
+            case "linearGradient", "radialGradient":
+                let colors = [color(4).cgColor, color(5).cgColor] as CFArray
+                guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) else { continue }
+                let area = rect()
+                let center = CGPoint(x: area.midX, y: area.midY)
+                context.saveGState()
+                context.clip(to: area)
+                if name == "linearGradient" {
+                    let angle = scalar(6) * .pi / 180
+                    let dx = cos(angle) * area.width / 2, dy = sin(angle) * area.height / 2
+                    context.drawLinearGradient(gradient, start: CGPoint(x: center.x - dx, y: center.y - dy),
+                                               end: CGPoint(x: center.x + dx, y: center.y + dy), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                } else if !area.isEmpty {
+                    context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center,
+                                               endRadius: hypot(area.width, area.height) / 2, options: .drawsAfterEndLocation)
+                }
+                context.restoreGState()
+            default: continue
+            }
+        }
+        for _ in 0..<depth { context.restoreGState() }
+        context.restoreGState()
+    }
+
+    func drawImage(_ image: UIImage, in bounds: CGRect, fit: String) {
+        guard !bounds.isEmpty, image.size.width > 0, image.size.height > 0 else { return }
+        if fit == "stretch" { image.draw(in: bounds); return }
+        let sx = bounds.width / image.size.width, sy = bounds.height / image.size.height
+        let scale = fit == "contain" ? min(sx, sy) : max(sx, sy)
+        let width = image.size.width * scale, height = image.size.height * scale
+        context.saveGState()
+        context.clip(to: bounds)
+        image.draw(in: CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height))
+        context.restoreGState()
+    }
+
+    static func color(_ value: String) -> UIColor {
+        let number = InstrumentThemePackage.colorValue(value) ?? 0
+        return UIColor(red: CGFloat((number >> 16) & 255) / 255, green: CGFloat((number >> 8) & 255) / 255,
+                       blue: CGFloat(number & 255) / 255, alpha: 1)
+    }
+
+    private func stroke(_ color: UIColor, width: CGFloat, path: () -> Void) {
+        guard width > 0 else { return }
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(min(256, width))
+        context.setLineCap(.round)
+        context.beginPath()
+        path()
+        context.strokePath()
+    }
+
+    private func drawText(_ text: String, in area: CGRect, font: CGFont, size: CGFloat, color: UIColor, alignment: String) {
+        guard !area.isEmpty else { return }
+        let ctFont = CTFontCreateWithGraphicsFont(font, size, nil, nil)
+        let text = NSAttributedString(string: text, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor
+        ])
+        let line = CTLineCreateWithAttributedString(text)
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let x = alignment == "center" ? max(0, (area.width - width) / 2) : alignment == "right" ? max(0, area.width - width) : 0
+        context.saveGState()
+        context.clip(to: area)
+        context.translateBy(x: area.minX + x, y: area.minY + CTFontGetAscent(ctFont))
+        context.scaleBy(x: 1, y: -1)
+        context.textMatrix = .identity
+        context.textPosition = .zero
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+}

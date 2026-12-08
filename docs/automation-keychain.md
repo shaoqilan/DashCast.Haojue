@@ -6,6 +6,6 @@ Wi-Fi 密码原来保存为 WhenUnlockedThisDeviceOnly，锁屏冷启动时可�
 
 测试：升级并解锁打开 App → 确认原网络设置仍在 → 锁屏运行“连接仪表” → 需要时再运行“启动 CarPlay”。为验证冷启动，可在锁屏前结束 App 后运行快捷指令；是否允许启动及持续后台仍取决于 iOS。重启后未首次解锁不应预期成功。
 
-Tools/WiFiCredentialsSmoke.swift 使用内存后端验证受保护旧凭据读取失败、解锁迁移、锁屏重读、重启首次解锁限制、空密码、更新及迁移失败后重试；这不替代 iPhone 实机锁屏测试。
+Tools/SmokeTests/CarPlay/WiFiCredentialsSmoke.swift 使用内存后端验证受保护旧凭据读取失败、解锁迁移、锁屏重读、重启首次解锁限制、空密码、更新及迁移失败后重试；这不替代 iPhone 实机锁屏测试。
 
 参考：https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly

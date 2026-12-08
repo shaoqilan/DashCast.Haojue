@@ -9,41 +9,41 @@ swift test -c release --disable-sandbox --package-path "$project_root" --scratch
 work_dir="$(mktemp -d /private/tmp/tds-carkit-event.XXXXXX)"
 trap 'rm -rf "$work_dir"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/Sources/TDSCarKitCore/Binary.swift" "$project_root/App/MediaSockets.swift" \
-  "$project_root/Tools/MediaTCPSmoke.swift" -o "$work_dir/event-tcp-test"
+  "$project_root/Sources/TDSCarKitCore/Protocol/Binary.swift" "$project_root/App/CarPlay/Media/MediaSockets.swift" \
+  "$project_root/Tools/SmokeTests/CarPlay/MediaTCPSmoke.swift" -o "$work_dir/event-tcp-test"
 "$work_dir/event-tcp-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/Sources/TDSCarKitCore/Binary.swift" "$project_root/Sources/TDSCarKitCore/IAP2.swift" \
-  "$project_root/Sources/TDSCarKitCore/RouteGuidanceMessages.swift" "$project_root/Sources/TDSCarKitCore/RouteGuidanceLane.swift" \
-  "$project_root/Sources/TDSCarKitCore/RouteGuidanceState.swift" "$project_root/App/RouteGuidanceManager.swift" \
-  "$project_root/Tools/RouteGuidanceSubscriptionSmoke.swift" -o "$work_dir/route-guidance-test"
+  "$project_root/Sources/TDSCarKitCore/Protocol/Binary.swift" "$project_root/Sources/TDSCarKitCore/Accessory/IAP2.swift" \
+  "$project_root/Sources/TDSCarKitCore/Navigation/RouteGuidanceMessages.swift" "$project_root/Sources/TDSCarKitCore/Navigation/RouteGuidanceLane.swift" \
+  "$project_root/Sources/TDSCarKitCore/Navigation/RouteGuidanceState.swift" "$project_root/App/RouteGuidance/RouteGuidanceManager.swift" \
+  "$project_root/Tools/SmokeTests/CarPlay/RouteGuidanceSubscriptionSmoke.swift" -o "$work_dir/route-guidance-test"
 "$work_dir/route-guidance-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/App/InstrumentWiFiWaiter.swift" "$project_root/Tools/InstrumentWiFiWaiterSmoke.swift" \
+  "$project_root/App/Instrument/Connection/InstrumentWiFiWaiter.swift" "$project_root/Tools/SmokeTests/Instrument/InstrumentWiFiWaiterSmoke.swift" \
   -o "$work_dir/wifi-wait-test"
 "$work_dir/wifi-wait-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/Sources/TDSCarKitCore/Binary.swift" \
-  "$project_root/App/AirPlayCredentials.swift" "$project_root/Tools/WiFiCredentialsSmoke.swift" \
+  "$project_root/Sources/TDSCarKitCore/Protocol/Binary.swift" \
+  "$project_root/App/CarPlay/Connection/AirPlayCredentials.swift" "$project_root/Tools/SmokeTests/CarPlay/WiFiCredentialsSmoke.swift" \
   -o "$work_dir/wifi-credentials-test"
 "$work_dir/wifi-credentials-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/Sources/TDSCarKitCore/Binary.swift" "$project_root/Sources/TDSCarKitCore/AccessoryIdentity.swift" \
-  "$project_root/App/AccessoryIdentityStore.swift" "$project_root/Tools/AccessoryIdentityStoreSmoke.swift" \
+  "$project_root/Sources/TDSCarKitCore/Protocol/Binary.swift" "$project_root/Sources/TDSCarKitCore/Accessory/AccessoryIdentity.swift" \
+  "$project_root/App/CarPlay/Accessory/AccessoryIdentityStore.swift" "$project_root/Tools/SmokeTests/CarPlay/AccessoryIdentityStoreSmoke.swift" \
   -o "$work_dir/identity-store-test"
 "$work_dir/identity-store-test"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/App/EasyConnWire.swift" \
-  "$project_root/App/InstrumentDiscovery.swift" "$project_root/Tools/InstrumentDiscoverySmoke.swift" \
+  "$project_root/App/Instrument/Connection/EasyConnWire.swift" \
+  "$project_root/App/Instrument/Connection/InstrumentDiscovery.swift" "$project_root/Tools/SmokeTests/Instrument/InstrumentDiscoverySmoke.swift" \
   -o "$work_dir/instrument-discovery-test"
 "$work_dir/instrument-discovery-test"
 
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/App/DashCastAutomation.swift" "$project_root/Tools/DashCastAutomationSmoke.swift" \
+  "$project_root/App/Automation/DashCastAutomation.swift" "$project_root/Tools/SmokeTests/Automation/DashCastAutomationSmoke.swift" \
   -o "$work_dir/automation-test"
 "$work_dir/automation-test"
 
 xcrun swiftc -swift-version 5 -parse-as-library \
-  "$project_root/App/InstrumentConnectionOperation.swift" "$project_root/Tools/InstrumentConnectionOperationSmoke.swift" \
+  "$project_root/App/Instrument/Connection/InstrumentConnectionOperation.swift" "$project_root/Tools/SmokeTests/Instrument/InstrumentConnectionOperationSmoke.swift" \
   -o "$work_dir/instrument-operation-test"
 "$work_dir/instrument-operation-test"

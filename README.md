@@ -32,6 +32,8 @@
 
 ## 项目结构
 
+模块目录与归类规则见 [项目模块目录](docs/PROJECT_LAYOUT.md)。副屏主题包格式、数据字段和绘图接口见 [副屏主题包](docs/THEME_ENGINE.md)。
+
 | 目录 | 内容 |
 | --- | --- |
 | `App` | iPhone 界面、本机 CarPlay、亿连连接与系统桥接 |

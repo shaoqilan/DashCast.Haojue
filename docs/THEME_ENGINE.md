@@ -1,0 +1,114 @@
+# 副屏主题包
+
+副屏使用 JavaScriptCore 和 CoreGraphics。每帧脚本读取数据快照并产生绘图指令，App 将背景资源和绘图结果合成一帧，经现有视频编码链发送给仪表。主题预览使用示例数据，可在未连接仪表时查看。
+
+## 包结构
+
+使用无压缩 ZIP 保存为 .dctheme。版本 2 要求根目录包含 manifest.json 和 theme.js，可选 preview.png。图片或视频放入 assets/，字体放入 fonts/。总大小上限为 24 MiB，单张图片为 4 MiB，单个字体为 1 MiB，视频为 20 MiB。
+
+```json
+{
+  "version": 2,
+  "identifier": "example.navigation",
+  "name": "导航仪表",
+  "themeVersion": "1.0.0",
+  "minAppBuild": 125,
+  "width": 800,
+  "height": 384,
+  "background": "#0A141F",
+  "fps": 24,
+  "sources": ["navigation", "gps", "system", "buttons"],
+  "pageCount": 2,
+  "backgroundResource": {
+    "asset": "assets/background.mp4",
+    "fit": "cover",
+    "poster": "assets/poster.png"
+  }
+}
+```
+
+backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 视频。视频只绘制画面，按 12 FPS 取帧并循环。fit 支持 cover、contain、stretch，默认 cover。省略该字段时使用纯色画布。绘图指令在背景之上执行，ctx.clear 会以指定颜色覆盖画布。动画 fps 可设为 0–60，0 为按数据变化重绘。系统、媒体和 GPS 的低频字段额外定时刷新。
+
+## 数据接口
+
+| 对象 | 可用字段 |
+| --- | --- |
+| navigation | active、phase、title、direction、distance、distanceText、instruction、currentRoad、nextRoad、remainingDistance、remainingDistanceText、remainingTime、remainingTimeText、arrivalTime |
+| gps | available、speed、displaySpeed、heading、altitude、latitude、longitude |
+| media | title、artist、playing |
+| vehicle | available、rpm、gear、fuel |
+| system | time、darkMode、battery、instrumentConnected、carPlayConnected |
+| event | key、page、previousPage、sequence |
+
+距离数字以米表示，剩余时间数字以秒表示。GPS 速度以 km/h 表示，displaySpeed 是逐帧平滑的速度。主题声明 gps 后，App 在主题投屏时启用定位，需要用户授权。缺失的数值与状态返回 null，缺失的显示文字返回空串。目前主题的媒体播放状态来自 CarPlay。车辆模型预留 OBD 字段，目前没有 OBD 实时采集。映射到上一项、下一项、左、右的 BLE 按键可循环切换主题页，现有 CarPlay 按键映射仍正常执行。
+
+## 脚本与动画
+
+```javascript
+function render(ctx, data, frame) {
+const v_alpha = Animation.pulse(frame.time, 1200);
+ctx.save();
+ctx.setAlpha(v_alpha);
+if (data.navigation.active) ctx.symbol(data.navigation.direction || "location.fill", 40, 45, 110, 110, "#4AD9BA");
+ctx.restore();
+ctx.text(data.navigation.distanceText || data.navigation.title, 175, 45, 565, 100, 56, "#FFFFFF");
+}
+```
+
+frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。脚本可使用按行书写的 ctx 调用、单行 if 条件、const v_ 开头的数值变量、有限的 Math 和 Animation 函数。脚本只读取表中字段，没有网络、系统 API、文件访问或循环。
+
+- 动画函数包括 blink、pulse、lerp、smooth、easeInOut、easeOutBounce、colorLerp 和 fixed。
+- 绘图包括 rect、line、circle、arc、path、text、symbol、lanes、image、linearGradient、radialGradient。
+- 状态和变换包括 save、restore、setAlpha、translate、rotate、scale、clip、shadow。
+- text 的参数依次为内容、x、y、宽、高、字号、颜色、可选对齐、可选字体资源名。image 接受资源名、x、y、宽、高、可选 fit。arc 和 rotate 使用角度。path 使用以空格分隔的 x,y 坐标串。
+- 可用 frame.pageTime、event.page 和 event.previousPage 控制页面过渡，用 setAlpha、translate、rotate、scale 组合淡入、位移和旋转。
+
+主题可通过副屏上传入 HTTPS URL 或导入本地包。同标识的新包会在脚本和资源通过校验后安装，正在投屏的主题在准备好首帧后切换。长按主题可恢复上一版或删除。
+
+## 启动事件
+
+`onStart(state, data)` 是可选函数。每次开启主题预览或开始一次新的仪表投屏时，首次绘制前各执行一次。安装时会单独用示例数据校验。启动时读取的是引擎已有的快照，GPS 和导航后续更新仍通过 `render` 提供。
+
+```javascript
+function onStart(state, data) {
+state.set("v_delay", 180);
+if (data.system.instrumentConnected) state.setPage(1);
+}
+
+function render(ctx, data, frame) {
+const v_progress = Animation.easeInOut((frame.time - (frame.state.v_delay || 0)) / 300);
+ctx.setAlpha(v_progress);
+ctx.text(data.event.page === 0 ? "导航" : "仪表", 24, 24, 200, 44, 28, "#FFFFFF");
+}
+```
+
+`state.setPage` 设置从 0 开始的初始页，范围由 `pageCount` 决定，后续 BLE 按键从该页继续切换。`state.set` 可保存最多 16 个以 `v_` 开头的数值，绘图时通过 `frame.state` 读取。状态只在本次会话内有效。启动脚本与绘图脚本使用同一套受限表达式，资源与网络请求仍由 App 管理。
+
+## 主题源
+
+在「副屏 → 主题源」用右上角「＋」配置一个 HTTPS JSON 地址。索引支持顶层数组，或包含 `themes` 数组的对象：
+
+```json
+{
+  "themes": [
+    {
+      "id": "example.navigation",
+      "name": "导航仪表",
+      "version": "1.2.0",
+      "minAppBuild": 125,
+      "url": "packages/navigation-1.2.0.dctheme",
+      "description": "带速度与转向提示"
+    }
+  ]
+}
+```
+
+下载地址可以使用 HTTPS 绝对地址，也可相对索引文件。索引的 `id` 和 `version` 须分别与包内的 `identifier` 和 `themeVersion` 一致。`description` 可省略。推荐版本号使用递增数字段。再次保存主题源地址可刷新索引。
+
+`minAppBuild` 是可选的正整数，对应 App 的 `CFBundleVersion`。主题依赖新绘图或数据接口时，请将支持这些接口的第一个构建号同时填入索引和包内的 `manifest.json`。商店在下载前显示「需更新 App」，文件和 URL 导入则根据包内声明检查。省略时表示作者未声明最低构建号。
+
+## 切换编排
+
+在「切换编排」用右上角「＋」多选已安装主题，拖动可排序。轻点主题可以设置或取消默认，删除编排项会保留安装包。CarPlay 固定在首位，列表只显示追加的主题。
+
+仪表连通后从默认源投屏。未设置默认主题时使用 CarPlay。快捷指令中的「切换副屏」从当前投屏源前进一项，最后一项之后回到 CarPlay。该操作只切换仪表的视频源。

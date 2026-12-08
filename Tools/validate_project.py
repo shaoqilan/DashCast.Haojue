@@ -78,15 +78,23 @@ def source_paths(target):
 
 
 app_sources, widget_sources = source_paths(app), source_paths(widget)
+app_files = {p.relative_to(root).as_posix() for extension in ('*.swift', '*.m') for p in (root / 'App').rglob(extension)}
+core_files = {p.relative_to(root).as_posix() for p in (root / 'Sources/TDSCarKitCore').rglob('*.swift')}
+assert app_files == {p for p in app_sources if p.startswith('App/')}, 'App source membership differs from its files'
+assert core_files == {p for p in app_sources if p.startswith('Sources/TDSCarKitCore/')}, 'Core source membership differs from its files'
+assert all(len(pathlib.PurePosixPath(p).parts) >= 3 for p in app_files), 'Place App source files in a module directory'
+assert all(len(pathlib.PurePosixPath(p).parts) >= 4 for p in core_files), 'Place Core source files in a module directory'
+for config in objects[app['buildConfigurationList']]['buildConfigurations']:
+    assert (root / objects[config]['buildSettings']['SWIFT_OBJC_BRIDGING_HEADER']).is_file(), 'Missing bridging header'
 shared = 'Shared/CarPlayActivityAttributes.swift'
 assert shared in app_sources and shared in widget_sources
-assert 'App/AppDelegate.swift' in app_sources
-assert {'App/CarPlayButtonListener.swift', 'App/ExperimentViewController.swift', 'Sources/TDSCarKitCore/CarPlayButtonMapping.swift'} <= app_sources
+assert 'App/Lifecycle/AppDelegate.swift' in app_sources
+assert {'App/Input/MediaButtons/CarPlayButtonListener.swift', 'App/Experiments/ExperimentViewController.swift', 'Sources/TDSCarKitCore/CarPlay/CarPlayButtonMapping.swift'} <= app_sources
 assert not {'App/DashCastExperimentViewController.swift', 'App/MediaRemoteCommandProbe.m'}.intersection(app_sources)
-assert {'App/DashCastAutomation.swift', 'App/DashCastAppIntents.swift'} <= app_sources
-assert {'App/InstrumentWeatherService.swift', 'Sources/TDSCarKitCore/InstrumentWeather.swift'} <= app_sources
-assert {'App/KeepAliveContext.swift', 'App/KeepAliveCoordinator.swift', 'App/LocationKeepAlive.swift', 'App/SilentAudioKeepAlive.swift'} <= app_sources
-assert {'App/InstrumentVideoTranscoder.swift', 'Sources/TDSCarKitCore/InstrumentVideoProfile.swift'} <= app_sources
+assert {'App/Automation/DashCastAutomation.swift', 'App/Automation/DashCastAppIntents.swift'} <= app_sources
+assert {'App/Instrument/Weather/InstrumentWeatherService.swift', 'Sources/TDSCarKitCore/Instrument/InstrumentWeather.swift'} <= app_sources
+assert {'App/KeepAlive/KeepAliveContext.swift', 'App/KeepAlive/KeepAliveCoordinator.swift', 'App/KeepAlive/LocationKeepAlive.swift', 'App/KeepAlive/SilentAudioKeepAlive.swift'} <= app_sources
+assert {'App/Instrument/Video/InstrumentVideoTranscoder.swift', 'Sources/TDSCarKitCore/Instrument/InstrumentVideoProfile.swift'} <= app_sources
 assert 'Activity/CarPlayLiveActivity.swift' not in app_sources
 assert widget_sources == {shared, 'Activity/CarPlayLiveActivity.swift'}
 widget_id = next(key for key, obj in objects.items() if obj is widget)

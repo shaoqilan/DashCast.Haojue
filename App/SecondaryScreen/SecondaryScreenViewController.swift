@@ -1,0 +1,541 @@
+import UIKit
+import UniformTypeIdentifiers
+
+/// 副屏入口负责主题安装、示例预览和仪表投屏操作。
+final class SecondaryScreenViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
+    private enum Page: Int {
+        case themes, arrangement, sources
+    }
+
+    private struct Row {
+        let theme: InstrumentThemeStore.Theme
+        let thumbnail: UIImage?
+    }
+
+    private struct OutputState: Equatable {
+        let activeID: String?
+        let pendingID: String?
+        let connected: Bool
+    }
+
+    private let projection: RouteGuidanceProjection
+    private let table = UITableView(frame: .zero, style: .insetGrouped)
+    private let addButton = UIButton(type: .system)
+    private let segments = UISegmentedControl(items: ["副屏主题", "切换编排", "主题源"])
+    private var rows: [Row] = []
+    private var arrangement = SecondaryScreenArrangement.load()
+    private var catalog: InstrumentThemeCatalog.Listing?
+    private var catalogTask: Task<Void, Never>?
+    private var catalogRequest = UUID()
+    private var outputState: OutputState?
+    private var downloadTask: Task<Void, Never>?
+    private var pendingAlert: UIAlertController?
+
+    private var page: Page { Page(rawValue: segments.selectedSegmentIndex) ?? .themes }
+    private var arrangedRows: [Row] {
+        return arrangement.themes.compactMap { id in rows.first { $0.theme.id == id } }
+    }
+
+    init(projection: RouteGuidanceProjection) {
+        self.projection = projection
+        super.init(nibName: nil, bundle: nil)
+        title = "副屏"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        DashCastPageHeader.configureActionButton(addButton, icon: .add, prominent: false)
+        addButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
+        let header = DashCastPageHeader(title: "副屏", trailingView: addButton)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(header)
+        segments.selectedSegmentIndex = Page.themes.rawValue
+        segments.addTarget(self, action: #selector(pageChanged), for: .valueChanged)
+        segments.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(segments)
+
+        table.backgroundColor = .clear
+        table.contentInsetAdjustmentBehavior = .never
+        table.sectionHeaderTopPadding = 0
+        // 分组列表会为无标题的分区保留默认高度，使用非零的最小高度收起这段留白。
+        table.sectionHeaderHeight = .leastNormalMagnitude
+        table.estimatedSectionHeaderHeight = 0
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = 72
+        table.allowsSelectionDuringEditing = true
+        table.dataSource = self
+        table.delegate = self
+        updateAddButton()
+        table.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(table)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+            segments.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DashCastPageHeader.contentSpacing),
+            segments.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            segments.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            table.topAnchor.constraint(equalTo: segments.bottomAnchor, constant: 8),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        ])
+        addButton.isEnabled = false
+        downloadTask = Task { [weak self] in
+            let themes = await Task.detached(priority: .userInitiated) { InstrumentThemeStore.load() }.value
+            guard let self else { return }
+            self.rows = themes.map { Row(theme: $0, thumbnail: $0.thumbnail) }
+            let missing = self.arrangement.themes.filter { id in !themes.contains { $0.id == id } }
+            for id in missing { self.arrangement.remove(id) }
+            if !missing.isEmpty { self.arrangement.save() }
+            self.downloadTask = nil
+            self.addButton.isEnabled = true
+            self.pageChanged()
+        }
+        projection.onChange = { [weak self] in self?.refreshOutput() }
+        projection.onFailure = { [weak self] message in self?.showFailure("投屏失败", message: message) }
+        refreshOutput()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        presentPendingAlert()
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        switch page {
+        case .themes: return rows.count
+        case .arrangement: return arrangedRows.count
+        case .sources: return catalog?.entries.count ?? 0
+        }
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if page == .sources { return sourceCell(row: indexPath.row) }
+        let row = page == .arrangement ? arrangedRows[indexPath.row] : rows[indexPath.row]
+        let cell = UITableViewCell()
+        var content = cell.defaultContentConfiguration()
+        content.text = row.theme.name
+        content.secondaryText = "版本 \(row.theme.version)"
+        content.image = row.thumbnail
+        content.imageProperties.maximumSize = CGSize(width: 82, height: 44)
+        content.imageProperties.cornerRadius = 8
+        if page == .arrangement {
+            if arrangement.defaultTheme == row.theme.id { content.secondaryText = "默认" }
+            cell.contentConfiguration = content
+            cell.showsReorderControl = true
+            return cell
+        }
+        cell.contentConfiguration = content
+        cell.accessibilityHint = "查看示例预览"
+        let button = UIButton(type: .system)
+        let active = projection.instrumentConnected && projection.activeThemeID == row.theme.id
+        let preparing = projection.instrumentConnected && projection.pendingThemeID == row.theme.id
+        let enabled = projection.instrumentConnected && projection.pendingThemeID == nil && downloadTask == nil
+        var style = DashCastPageHeader.glassButtonConfiguration(prominent: false)
+        style.title = active ? "停止" : preparing ? "准备中" : "投屏"
+        style.buttonSize = .small
+        style.baseForegroundColor = enabled ? .label : .tertiaryLabel
+        style.image = UIImage(systemName: active ? "stop" : "play")
+        style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        style.imagePadding = 5
+        style.showsActivityIndicator = preparing
+        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var result = attributes
+            result.font = UIFontMetrics(forTextStyle: .subheadline)
+                .scaledFont(for: .systemFont(ofSize: 14, weight: .semibold))
+            return result
+        }
+        style.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+        style.background.backgroundInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)
+        button.configuration = style
+        button.sizeToFit()
+        button.frame.size = CGSize(width: max(button.frame.width, 56), height: max(button.frame.height, 44))
+        button.isEnabled = enabled
+        button.accessibilityLabel = "\(style.title ?? "投屏") · \(row.theme.name)"
+        button.addAction(UIAction { [weak self] _ in
+            guard let self, self.downloadTask == nil else { return }
+            self.projection.select(row.theme)
+        }, for: .touchUpInside)
+        cell.accessoryView = button
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        switch page {
+        case .themes:
+            let theme = rows[indexPath.row].theme
+            present(UINavigationController(rootViewController: SecondaryScreenThemePreview(theme: theme)), animated: true)
+        case .arrangement: editArrangedTheme(arrangedRows[indexPath.row].theme)
+        case .sources:
+            break
+        }
+    }
+
+    func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
+        return page == .arrangement
+    }
+
+    func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        guard page == .arrangement else { return }
+        arrangement.move(from: sourceIndexPath.row, to: destinationIndexPath.row)
+        arrangement.save()
+    }
+
+    func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
+        return page == .arrangement ? .delete : .none
+    }
+
+    func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
+        guard page == .arrangement, editingStyle == .delete, arrangedRows.indices.contains(indexPath.row) else { return }
+        arrangement.remove(arrangedRows[indexPath.row].theme.id)
+        arrangement.save()
+        tableView.deleteRows(at: [indexPath], with: .automatic)
+    }
+
+    func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
+        return false
+    }
+
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration? {
+        guard page == .themes, downloadTask == nil, projection.pendingThemeID == nil,
+              rows.indices.contains(indexPath.row) else { return nil }
+        let theme = rows[indexPath.row].theme
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var actions: [UIAction] = []
+            if theme.canRollBack {
+                actions.append(UIAction(title: "恢复上一版本", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+                    self?.performInstallation { try InstrumentThemeStore.rollBack(theme) }
+                })
+            }
+            actions.append(UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.confirmRemoval(id: theme.id)
+            })
+            return UIMenu(children: actions)
+        }
+    }
+
+    @objc private func pageChanged() {
+        updateAddButton()
+        updateCatalogLoading(reload: false)
+        table.setEditing(false, animated: false)
+        table.reloadData()
+        if page == .arrangement { table.setEditing(true, animated: false) }
+        if page == .sources, catalogTask == nil, catalog == nil, let address = InstrumentThemeCatalog.address {
+            refreshCatalog(at: address, savingAddress: false)
+        }
+    }
+
+    private func updateAddButton() {
+        switch page {
+        case .themes:
+            addButton.accessibilityLabel = "安装主题"
+            addButton.menu = UIMenu(children: [
+                UIAction(title: "从 URL 下载", image: UIImage(systemName: "link")) { [weak self] _ in self?.askForURL() },
+                UIAction(title: "导入文件", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in self?.chooseFile() },
+            ])
+        case .arrangement:
+            addButton.accessibilityLabel = "添加已安装主题"
+            addButton.menu = nil
+        case .sources:
+            addButton.accessibilityLabel = "配置主题源"
+            addButton.menu = nil
+        }
+        addButton.showsMenuAsPrimaryAction = page == .themes
+    }
+
+    @objc private func addTapped() {
+        guard downloadTask == nil else { return }
+        switch page {
+        case .themes: break
+        case .arrangement: addArrangedThemes()
+        case .sources: configureCatalog()
+        }
+    }
+
+    private func addArrangedThemes() {
+        let available = rows.map(\.theme).filter { !arrangement.themes.contains($0.id) }
+        guard !available.isEmpty else {
+            showFailure("没有可添加的主题", message: "请先在「副屏主题」安装主题，或从编排移除已添加的主题。")
+            return
+        }
+        let picker = SecondaryScreenArrangementPicker(themes: available) { [weak self] ids in
+            guard let self else { return }
+            self.arrangement.add(ids)
+            self.arrangement.save()
+            self.table.reloadData()
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+
+    private func editArrangedTheme(_ theme: InstrumentThemeStore.Theme) {
+        let selected = arrangement.defaultTheme == theme.id
+        let alert = UIAlertController(title: theme.name, message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: selected ? "取消默认" : "设为默认", style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.arrangement.toggleDefault(theme.id)
+            self.arrangement.save()
+            self.table.reloadData()
+        })
+        alert.addAction(UIAlertAction(title: "从编排移除", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            self.arrangement.remove(theme.id)
+            self.arrangement.save()
+            self.table.reloadData()
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func confirmRemoval(id: String) {
+        guard projection.pendingThemeID == nil, let theme = rows.first(where: { $0.theme.id == id })?.theme else { return }
+        let message = projection.activeThemeID == id ? "删除「\(theme.name)」会停止当前副屏投屏。" : "从副屏主题中删除「\(theme.name)」。"
+        let alert = UIAlertController(title: "删除主题？", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in self?.remove(id: id) })
+        present(alert, animated: true)
+    }
+
+    private func remove(id: String) {
+        guard downloadTask == nil, projection.pendingThemeID == nil, let index = rows.firstIndex(where: { $0.theme.id == id }) else { return }
+        let theme = rows[index].theme
+        do {
+            try InstrumentThemeStore.remove(theme)
+            rows.remove(at: index)
+            arrangement.remove(id)
+            arrangement.save()
+            saveOrder()
+            if projection.activeThemeID == id { projection.stop() }
+            table.reloadData()
+        } catch {
+            showFailure("主题删除失败", message: error.localizedDescription)
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        performInstallation {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try InstrumentThemeStore.install(InstrumentThemeStore.read(url))
+        }
+    }
+
+    private func chooseFile() {
+        guard downloadTask == nil else { return }
+        let theme = UTType(exportedAs: "com.darklyloner.dashcast.instrument-theme", conformingTo: .zip)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [theme, .zip], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func askForURL() {
+        guard downloadTask == nil else { return }
+        let alert = UIAlertController(title: "从 URL 下载", message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "https://example.com/theme.dctheme"
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.accessibilityLabel = "主题包链接"
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "下载并安装", style: .default) { [weak self, weak alert] _ in
+            guard let self else { return }
+            let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.download(text)
+        })
+        present(alert, animated: true)
+    }
+
+    private func download(_ text: String) {
+        guard downloadTask == nil else { return }
+        guard let url = URL(string: text), url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else {
+            showFailure("主题下载失败", message: "请输入有效的 HTTPS 主题包链接")
+            return
+        }
+        performInstallation {
+            let data = try await InstrumentThemeStore.download(url)
+            return try InstrumentThemeStore.install(data)
+        }
+    }
+
+    private func performInstallation(_ action: @escaping () async throws -> InstrumentThemeStore.Theme) {
+        guard downloadTask == nil, projection.pendingThemeID == nil else { return }
+        addButton.isEnabled = false
+        addButton.configuration?.showsActivityIndicator = true
+        downloadTask = Task { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { try await action() }
+            let result = await work.result
+            guard let self else { return }
+            self.downloadTask = nil
+            self.updateCatalogLoading()
+            self.addButton.isEnabled = true
+            switch result {
+            case .success(let theme): self.didInstall(theme)
+            case .failure(let error):
+                self.pageChanged()
+                self.showFailure("主题安装失败", message: error.localizedDescription)
+            }
+        }
+        if page != .arrangement { table.reloadData() }
+    }
+
+    private func didInstall(_ theme: InstrumentThemeStore.Theme) {
+        let row = Row(theme: theme, thumbnail: theme.thumbnail)
+        if let index = rows.firstIndex(where: { $0.theme.id == theme.id }) { rows[index] = row }
+        else { rows.append(row) }
+        saveOrder()
+        pageChanged()
+        projection.replaceIfActive(theme)
+    }
+
+    private func showFailure(_ title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        pendingAlert = alert
+        DispatchQueue.main.async { [weak self] in self?.presentPendingAlert() }
+    }
+
+    private func presentPendingAlert() {
+        guard let alert = pendingAlert, viewIfLoaded?.window != nil else { return }
+        if let presented = presentedViewController {
+            if presented.isBeingDismissed {
+                presented.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.presentPendingAlert()
+                }
+            } else if let picker = presented as? UIDocumentPickerViewController {
+                picker.dismiss(animated: true) { [weak self] in self?.presentPendingAlert() }
+            } else if !(presented is UIAlertController), presented.viewIfLoaded?.window != nil {
+                pendingAlert = nil
+                presented.present(alert, animated: true)
+            }
+            return
+        }
+        pendingAlert = nil
+        present(alert, animated: true)
+    }
+
+    private func saveOrder() {
+        InstrumentThemeStore.saveOrder(rows.map { $0.theme.id })
+    }
+
+    private func refreshOutput() {
+        let output = OutputState(activeID: projection.activeThemeID, pendingID: projection.pendingThemeID,
+                                 connected: projection.instrumentConnected)
+        if output != outputState {
+            outputState = output
+            if page != .arrangement { table.reloadData() }
+        }
+    }
+}
+
+// 主题源的配置与列表操作。
+private extension SecondaryScreenViewController {
+    func configureCatalog() {
+        let alert = UIAlertController(title: "配置主题源", message: "输入主题商店 JSON 的 HTTPS 地址。", preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "https://example.com/themes/index.json"
+            field.text = InstrumentThemeCatalog.address?.absoluteString
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.accessibilityLabel = "主题源地址"
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if InstrumentThemeCatalog.address != nil {
+            alert.addAction(UIAlertAction(title: "移除主题源", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.catalogRequest = UUID()
+                self.catalogTask?.cancel()
+                self.catalogTask = nil
+                InstrumentThemeCatalog.address = nil
+                self.catalog = nil
+                self.updateCatalogLoading()
+            })
+        }
+        alert.addAction(UIAlertAction(title: "保存并刷新", style: .default) { [weak self, weak alert] _ in
+            guard let self else { return }
+            let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let url = URL(string: text), InstrumentThemeCatalog.validHTTPS(url) else {
+                self.showFailure("主题源地址无效", message: "请输入有效的 HTTPS 地址。")
+                return
+            }
+            self.refreshCatalog(at: url, savingAddress: true)
+        })
+        present(alert, animated: true)
+    }
+
+    func refreshCatalog(at url: URL, savingAddress: Bool) {
+        catalogTask?.cancel()
+        let request = UUID()
+        catalogRequest = request
+        catalogTask = Task { [weak self] in
+            do {
+                let listing = try await InstrumentThemeCatalog.load(url)
+                guard let self, self.catalogRequest == request else { return }
+                if savingAddress { InstrumentThemeCatalog.address = url }
+                self.catalog = listing
+                self.catalogTask = nil
+                self.updateCatalogLoading()
+            } catch {
+                guard let self, self.catalogRequest == request else { return }
+                self.catalogTask = nil
+                self.updateCatalogLoading()
+                self.showFailure("主题源读取失败", message: error.localizedDescription)
+            }
+        }
+        updateCatalogLoading()
+    }
+
+    func updateCatalogLoading(reload: Bool = true) {
+        addButton.configuration?.showsActivityIndicator = downloadTask != nil || (page == .sources && catalogTask != nil)
+        if reload && page == .sources { table.reloadData() }
+    }
+
+    func sourceCell(row: Int) -> UITableViewCell {
+        let cell = UITableViewCell()
+        guard let catalog else { return cell }
+        let entry = catalog.entries[row]
+        let local = rows.first { $0.theme.manifest.identifier == entry.id }?.theme
+        let requiredBuild = entry.minAppBuild.flatMap { $0 > InstrumentThemeStore.appBuild ? $0 : nil }
+        var content = cell.defaultContentConfiguration()
+        content.text = entry.name
+        content.secondaryText = [entry.version, requiredBuild.map { "需要 Build \($0) 或更高" } ?? entry.description]
+            .compactMap { $0 }.joined(separator: " · ")
+        cell.contentConfiguration = content
+        cell.selectionStyle = .none
+        let canUpdate = local.map { entry.version.compare($0.version, options: .numeric) == .orderedDescending } ?? false
+        let button = UIButton(type: .system)
+        var style = DashCastPageHeader.glassButtonConfiguration(prominent: false)
+        style.title = requiredBuild != nil ? "需更新 App" : local == nil ? "安装" : canUpdate ? "更新" : "已安装"
+        style.buttonSize = .small
+        style.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
+        button.configuration = style
+        button.sizeToFit()
+        button.isEnabled = requiredBuild == nil && downloadTask == nil && projection.pendingThemeID == nil && (local == nil || canUpdate)
+        if requiredBuild == nil, let url = entry.downloadURL(relativeTo: catalog.source) {
+            button.addAction(UIAction { [weak self] _ in
+                self?.performInstallation {
+                    let bytes = try await InstrumentThemeStore.download(url)
+                    return try InstrumentThemeStore.install(bytes, matching: entry)
+                }
+            }, for: .touchUpInside)
+        }
+        cell.accessoryView = button
+        return cell
+    }
+}
