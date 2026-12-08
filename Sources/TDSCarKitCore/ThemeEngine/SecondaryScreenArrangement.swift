@@ -24,10 +24,10 @@ struct SecondaryScreenArrangement: Codable, Equatable {
         themes.append(contentsOf: ids.filter { seen.insert($0).inserted })
     }
 
-    mutating func move(from: Int, to: Int) {
-        guard themes.indices.contains(from), themes.indices.contains(to) else { return }
-        let id = themes.remove(at: from)
-        themes.insert(id, at: to)
+    mutating func move(_ theme: String, toPositionOf target: String) {
+        guard theme != target, let from = themes.firstIndex(of: theme), let to = themes.firstIndex(of: target) else { return }
+        themes.remove(at: from)
+        themes.insert(theme, at: to)
     }
 
     mutating func remove(_ id: String) {

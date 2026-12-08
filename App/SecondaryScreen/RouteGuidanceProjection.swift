@@ -33,6 +33,7 @@ final class RouteGuidanceProjection: NSObject {
     private var connectionID = UUID()
     private var cycleTail: Task<String, Error>?
     private var loadingThemeID: String?
+    private(set) var arrangement = SecondaryScreenArrangement.load()
     var onChange: (() -> Void)?
     var onFailure: ((String) -> Void)?
 
@@ -48,6 +49,13 @@ final class RouteGuidanceProjection: NSObject {
     var activeThemeID: String? { active?.theme.id }
     var pendingThemeID: String? { pending?.theme.id ?? loadingThemeID }
     var instrumentConnected: Bool { receiver?.instrumentConnected == true }
+
+    /// 编排界面和所有切换入口共用同一份顺序，修改后同步供本次连接使用。
+    func updateArrangement(_ edit: (inout SecondaryScreenArrangement) -> Void) {
+        let previous = arrangement
+        edit(&arrangement)
+        if arrangement != previous { arrangement.save() }
+    }
 
     func select(_ theme: InstrumentThemeStore.Theme) {
         guard pendingThemeID == nil else { return }
@@ -132,7 +140,7 @@ final class RouteGuidanceProjection: NSObject {
         loadingThemeID = nil
         if !instrumentConnected {
             stop()
-        } else if let id = SecondaryScreenArrangement.load().defaultTheme, InstrumentThemeStore.exists(id: id) {
+        } else if let id = arrangement.defaultTheme, InstrumentThemeStore.exists(id: id) {
             let generation = connectionID
             loadingThemeID = id
             cycleTail = Task { [weak self] in
@@ -162,7 +170,7 @@ final class RouteGuidanceProjection: NSObject {
                 await withCheckedContinuation { self.pendingWaiters.append($0) }
             }
             try self.checkConnection(generation)
-            var arrangement = SecondaryScreenArrangement.load()
+            var arrangement = self.arrangement
             for id in arrangement.themes where !InstrumentThemeStore.exists(id: id) { arrangement.remove(id) }
             return try await self.switchSource(to: arrangement.next(after: self.activeThemeID), generation: generation)
         }
@@ -200,6 +208,8 @@ final class RouteGuidanceProjection: NSObject {
 
     private func refresh(tick: Bool = false) {
         guard let active, let receiver, receiver.instrumentConnected else { return }
+        // 动画主题在下一次定时帧读取最新导航数据，报文突发时不打乱播放节奏。
+        guard tick || !active.scheduler.animated else { return }
         if active.session.busy {
             if !tick { active.needsRefresh = true }
             return

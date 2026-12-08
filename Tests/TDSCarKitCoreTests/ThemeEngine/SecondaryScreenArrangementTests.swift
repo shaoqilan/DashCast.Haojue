@@ -25,11 +25,26 @@ final class SecondaryScreenArrangementTests: XCTestCase {
         arrangement.toggleDefault("missing")
         XCTAssertNil(arrangement.defaultTheme)
         arrangement.toggleDefault("A")
-        arrangement.move(from: 0, to: 1)
+        arrangement.move("A", toPositionOf: "B")
         XCTAssertEqual(arrangement.themes, ["B", "A"])
         XCTAssertEqual(arrangement.defaultTheme, "A")
         arrangement.remove("A")
         XCTAssertNil(arrangement.defaultTheme)
         XCTAssertEqual(arrangement.next(after: nil), "B")
+    }
+
+    func testReorderUsesVisibleThemeIDsAndContinuesAfterPlayingTheme() {
+        var arrangement = SecondaryScreenArrangement()
+        arrangement.add(["A", "unavailable", "B", "C"])
+        arrangement.toggleDefault("A")
+        arrangement.move("C", toPositionOf: "A")
+        arrangement.move("A", toPositionOf: "B")
+        arrangement.remove("unavailable")
+        XCTAssertEqual(arrangement.themes, ["C", "B", "A"])
+        XCTAssertEqual(arrangement.defaultTheme, "A")
+        XCTAssertNil(arrangement.next(after: "A"))
+        XCTAssertEqual(arrangement.next(after: nil), "C")
+        XCTAssertEqual(arrangement.next(after: "C"), "B")
+        XCTAssertEqual(arrangement.next(after: "B"), "A")
     }
 }

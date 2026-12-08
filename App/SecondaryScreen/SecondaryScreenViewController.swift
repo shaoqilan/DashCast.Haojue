@@ -2,7 +2,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// 副屏入口负责主题安装、示例预览和仪表投屏操作。
-final class SecondaryScreenViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
+final class SecondaryScreenViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate,
+                                           UIContextMenuInteractionDelegate {
     private enum Page: Int {
         case themes, arrangement, sources
     }
@@ -19,11 +20,10 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     }
 
     private let projection: RouteGuidanceProjection
-    private let table = UITableView(frame: .zero, style: .insetGrouped)
+    private let table = SecondaryScreenTableView(frame: .zero, style: .insetGrouped)
     private let addButton = UIButton(type: .system)
     private let segments = UISegmentedControl(items: ["副屏主题", "切换编排", "主题源"])
     private var rows: [Row] = []
-    private var arrangement = SecondaryScreenArrangement.load()
     private var catalog: InstrumentThemeCatalog.Listing?
     private var catalogTask: Task<Void, Never>?
     private var catalogRequest = UUID()
@@ -32,6 +32,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     private var pendingAlert: UIAlertController?
 
     private var page: Page { Page(rawValue: segments.selectedSegmentIndex) ?? .themes }
+    private var arrangement: SecondaryScreenArrangement { projection.arrangement }
     private var arrangedRows: [Row] {
         return arrangement.themes.compactMap { id in rows.first { $0.theme.id == id } }
     }
@@ -62,12 +63,10 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         table.backgroundColor = .clear
         table.contentInsetAdjustmentBehavior = .never
         table.sectionHeaderTopPadding = 0
-        // 分组列表会为无标题的分区保留默认高度，使用非零的最小高度收起这段留白。
         table.sectionHeaderHeight = .leastNormalMagnitude
         table.estimatedSectionHeaderHeight = 0
         table.rowHeight = UITableView.automaticDimension
         table.estimatedRowHeight = 72
-        table.allowsSelectionDuringEditing = true
         table.dataSource = self
         table.delegate = self
         updateAddButton()
@@ -90,9 +89,10 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             let themes = await Task.detached(priority: .userInitiated) { InstrumentThemeStore.load() }.value
             guard let self else { return }
             self.rows = themes.map { Row(theme: $0, thumbnail: $0.thumbnail) }
-            let missing = self.arrangement.themes.filter { id in !themes.contains { $0.id == id } }
-            for id in missing { self.arrangement.remove(id) }
-            if !missing.isEmpty { self.arrangement.save() }
+            let installed = Set(themes.map(\.id))
+            self.projection.updateArrangement { arrangement in
+                for id in arrangement.themes where !installed.contains(id) { arrangement.remove(id) }
+            }
             self.downloadTask = nil
             self.addButton.isEnabled = true
             self.pageChanged()
@@ -105,6 +105,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
+        if page == .arrangement { table.reloadData() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -126,14 +127,26 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let cell = UITableViewCell()
         var content = cell.defaultContentConfiguration()
         content.text = row.theme.name
-        content.secondaryText = "版本 \(row.theme.version)"
+        let isDefault = page == .arrangement && arrangement.defaultTheme == row.theme.id
+        content.secondaryText = "版本 \(row.theme.version)" + (isDefault ? " · 默认" : "")
         content.image = row.thumbnail
         content.imageProperties.maximumSize = CGSize(width: 82, height: 44)
         content.imageProperties.cornerRadius = 8
         if page == .arrangement {
-            if arrangement.defaultTheme == row.theme.id { content.secondaryText = "默认" }
             cell.contentConfiguration = content
+            cell.selectionStyle = .none
             cell.showsReorderControl = true
+            // 在编辑模式下直接绑定行内容，右侧系统排序手柄继续接收拖动。
+            cell.contentView.addInteraction(UIContextMenuInteraction(delegate: self))
+            let id = row.theme.id
+            cell.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: isDefault ? "取消默认" : "设为默认") { [weak self] _ in
+                    return self?.changeArrangement(id: id) { $0.toggleDefault(id) } ?? false
+                },
+                UIAccessibilityCustomAction(name: "从编排移除") { [weak self] _ in
+                    return self?.changeArrangement(id: id) { $0.remove(id) } ?? false
+                },
+            ]
             return cell
         }
         cell.contentConfiguration = content
@@ -173,14 +186,9 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        switch page {
-        case .themes:
-            let theme = rows[indexPath.row].theme
-            present(UINavigationController(rootViewController: SecondaryScreenThemePreview(theme: theme)), animated: true)
-        case .arrangement: editArrangedTheme(arrangedRows[indexPath.row].theme)
-        case .sources:
-            break
-        }
+        guard page == .themes, rows.indices.contains(indexPath.row) else { return }
+        let theme = rows[indexPath.row].theme
+        present(UINavigationController(rootViewController: SecondaryScreenThemePreview(theme: theme)), animated: true)
     }
 
     func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
@@ -189,19 +197,15 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
         guard page == .arrangement else { return }
-        arrangement.move(from: sourceIndexPath.row, to: destinationIndexPath.row)
-        arrangement.save()
+        let visible = arrangedRows
+        guard visible.indices.contains(sourceIndexPath.row), visible.indices.contains(destinationIndexPath.row) else { return }
+        let source = visible[sourceIndexPath.row].theme.id
+        let target = visible[destinationIndexPath.row].theme.id
+        projection.updateArrangement { $0.move(source, toPositionOf: target) }
     }
 
     func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
-        return page == .arrangement ? .delete : .none
-    }
-
-    func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
-        guard page == .arrangement, editingStyle == .delete, arrangedRows.indices.contains(indexPath.row) else { return }
-        arrangement.remove(arrangedRows[indexPath.row].theme.id)
-        arrangement.save()
-        tableView.deleteRows(at: [indexPath], with: .automatic)
+        return .none
     }
 
     func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
@@ -273,30 +277,40 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         }
         let picker = SecondaryScreenArrangementPicker(themes: available) { [weak self] ids in
             guard let self else { return }
-            self.arrangement.add(ids)
-            self.arrangement.save()
+            self.projection.updateArrangement { $0.add(ids) }
             self.table.reloadData()
         }
         present(UINavigationController(rootViewController: picker), animated: true)
     }
 
-    private func editArrangedTheme(_ theme: InstrumentThemeStore.Theme) {
-        let selected = arrangement.defaultTheme == theme.id
-        let alert = UIAlertController(title: theme.name, message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: selected ? "取消默认" : "设为默认", style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.arrangement.toggleDefault(theme.id)
-            self.arrangement.save()
-            self.table.reloadData()
-        })
-        alert.addAction(UIAlertAction(title: "从编排移除", style: .destructive) { [weak self] _ in
-            guard let self else { return }
-            self.arrangement.remove(theme.id)
-            self.arrangement.save()
-            self.table.reloadData()
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        present(alert, animated: true)
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard page == .arrangement, let source = interaction.view,
+              let indexPath = table.indexPathForRow(at: source.convert(location, to: table)) else { return nil }
+        let visible = arrangedRows
+        guard visible.indices.contains(indexPath.row) else { return nil }
+        let id = visible[indexPath.row].theme.id
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return UIMenu(children: []) }
+            let selected = self.arrangement.defaultTheme == id
+            return UIMenu(children: [
+                UIAction(title: selected ? "取消默认" : "设为默认",
+                         image: UIImage(systemName: selected ? "star.slash" : "star")) { [weak self] _ in
+                    self?.changeArrangement(id: id) { $0.toggleDefault(id) }
+                },
+                UIAction(title: "从编排移除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    self?.changeArrangement(id: id) { $0.remove(id) }
+                },
+            ])
+        }
+    }
+
+    @discardableResult
+    private func changeArrangement(id: String, change: (inout SecondaryScreenArrangement) -> Void) -> Bool {
+        guard arrangement.themes.contains(id) else { return false }
+        projection.updateArrangement(change)
+        table.reloadData()
+        return true
     }
 
     private func confirmRemoval(id: String) {
@@ -314,8 +328,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         do {
             try InstrumentThemeStore.remove(theme)
             rows.remove(at: index)
-            arrangement.remove(id)
-            arrangement.save()
+            projection.updateArrangement { $0.remove(id) }
             saveOrder()
             if projection.activeThemeID == id { projection.stop() }
             table.reloadData()
@@ -443,6 +456,25 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     }
 }
 
+/// 对齐分组列表的首行，抵消 UIKit 在首个卡片前额外保留的空间。
+private final class SecondaryScreenTableView: UITableView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let hasRows = numberOfSections > 0 && numberOfRows(inSection: 0) > 0
+        let firstRowTop = hasRows ? rectForRow(at: IndexPath(row: 0, section: 0)).minY : 0
+        let topInset = -max(0, firstRowTop)
+        guard abs(contentInset.top - topInset) > 0.5 else { return }
+
+        var offset = contentOffset
+        // 保持相对首行的滚动位置；没有数据时回到表格顶部。
+        offset.y = hasRows ? max(-topInset, offset.y + contentInset.top - topInset) : 0
+        var inset = contentInset
+        inset.top = topInset
+        contentInset = inset
+        setContentOffset(offset, animated: false)
+    }
+}
+
 // 主题源的配置与列表操作。
 private extension SecondaryScreenViewController {
     func configureCatalog() {
@@ -519,9 +551,22 @@ private extension SecondaryScreenViewController {
         cell.contentConfiguration = content
         cell.selectionStyle = .none
         let canUpdate = local.map { entry.version.compare($0.version, options: .numeric) == .orderedDescending } ?? false
+        let action: (title: String, symbol: String)
+        if requiredBuild != nil {
+            action = ("需更新 App", "arrow.up.circle")
+        } else if local == nil {
+            action = ("安装", "square.and.arrow.down")
+        } else if canUpdate {
+            action = ("更新", "arrow.clockwise")
+        } else {
+            action = ("已安装", "checkmark")
+        }
         let button = UIButton(type: .system)
         var style = DashCastPageHeader.glassButtonConfiguration(prominent: false)
-        style.title = requiredBuild != nil ? "需更新 App" : local == nil ? "安装" : canUpdate ? "更新" : "已安装"
+        style.title = action.title
+        style.image = UIImage(systemName: action.symbol)
+        style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        style.imagePadding = 5
         style.buttonSize = .small
         style.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
         button.configuration = style

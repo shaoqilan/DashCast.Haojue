@@ -9,6 +9,7 @@ final class InstrumentThemeRenderer {
     private let resources: InstrumentThemeResources
     private var lastFrameSeconds: TimeInterval?
     private var displaySpeed: Double?
+    private var reportedOverlayFailure = false
 
     init(package: InstrumentThemePackage) throws {
         guard let context = JSContext() else { throw InstrumentThemePackage.Failure.script }
@@ -30,7 +31,12 @@ final class InstrumentThemeRenderer {
 
     func image(for data: InstrumentThemeData, size: InstrumentVideoProfile.Size, elapsed: TimeInterval,
                pageTime: TimeInterval) -> UIImage? {
-        guard let commands = commands(data: data, elapsed: elapsed, pageTime: pageTime) else { return nil }
+        let commands = commands(data: data, elapsed: elapsed, pageTime: pageTime)
+        guard commands != nil || resources.hasVideoBackground else { return nil }
+        if commands == nil && !reportedOverlayFailure {
+            RuntimeDiagnostics.shared.record("[主题引擎] 绘图脚本执行失败，继续播放主题背景视频。")
+        }
+        reportedOverlayFailure = commands == nil
         let output = CGSize(width: CGFloat(size.width), height: CGFloat(size.height))
         let canvas = CGSize(width: CGFloat(package.manifest.width), height: CGFloat(package.manifest.height))
         let format = UIGraphicsImageRendererFormat()
@@ -50,7 +56,7 @@ final class InstrumentThemeRenderer {
             if let background {
                 renderer.drawImage(background, in: bounds, fit: package.manifest.backgroundResource?.fit?.rawValue ?? "cover")
             }
-            renderer.draw(commands)
+            if let commands { renderer.draw(commands) }
         }
     }
 
