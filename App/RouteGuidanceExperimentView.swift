@@ -193,15 +193,14 @@ final class RouteGuidanceExperimentView: UIStackView {
     private static func laneText(_ state: RouteGuidanceState) -> String? {
         guard state.state != 0, state.lanesShowing == true else { return nil }
         guard let guidance = state.activeLaneGuidance else { return "等待 0x5204 车道详情" }
-        let directions = guidance.lanes?.map { lane in
+        var lines: [String] = guidance.lanes?.map { lane in
             var parts = ["车道 \(lane.index)"]
             if let status = lane.status { parts.append(laneStatus(status)) }
             if !lane.angles.isEmpty { parts.append(lane.angles.map { "\($0)°" }.joined(separator: " / ")) }
             if let highlighted = lane.highlightedAngle { parts.append("高亮 \(highlighted)°") }
             return parts.joined(separator: " · ")
         } ?? []
-        let description = guidance.description ?? ""
-        let lines = (description.isEmpty ? [] : [description]) + directions
+        if let description = guidance.description, !description.isEmpty { lines.insert(description, at: 0) }
         return lines.isEmpty ? "等待车道方向与推荐状态" : "\n" + lines.joined(separator: "\n")
     }
 
