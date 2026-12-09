@@ -82,16 +82,24 @@ struct InstrumentThemeCanvas {
                     }
                 }
             case "text":
-                let alignment = string(7)
                 let area = rect(1)
-                let fontSize = min(180, max(6, scalar(5, 24)))
-                let text = string(0)
-                if let custom = resources.font(string(8)) {
-                    drawText(text, in: area, font: custom, size: fontSize, color: color(6), alignment: alignment)
-                } else {
-                    InstrumentThemePrimitives.drawText(text, in: area, font: .monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
-                                                     color: color(6), alignment: alignment == "center" ? .center : alignment == "right" ? .right : .left)
+                guard !area.isEmpty else { continue }
+                let background = string(12)
+                if InstrumentThemePackage.colorValue(background) != nil {
+                    Self.color(background).setFill()
+                    let radius = max(0, min(scalar(13), area.width / 2, area.height / 2))
+                    UIBezierPath(roundedRect: area, cornerRadius: radius).fill()
                 }
+                let fontSize = min(180, max(6, scalar(5, 24)))
+                let font: CTFont
+                if let custom = resources.font(string(8)) {
+                    font = CTFontCreateWithGraphicsFont(custom, fontSize, nil, nil)
+                } else {
+                    let systemFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+                    font = CTFontCreateWithName(systemFont.fontName as CFString, fontSize, nil)
+                }
+                drawText(string(0), in: area, font: font, color: color(6), alignment: string(7),
+                         verticalAlignment: string(11), offset: CGPoint(x: scalar(9), y: scalar(10)))
             case "symbol":
                 let area = rect(1)
                 InstrumentThemePrimitives.drawSymbol(string(0), at: CGPoint(x: area.midX, y: area.midY),
@@ -152,19 +160,28 @@ struct InstrumentThemeCanvas {
         context.strokePath()
     }
 
-    private func drawText(_ text: String, in area: CGRect, font: CGFont, size: CGFloat, color: UIColor, alignment: String) {
-        guard !area.isEmpty else { return }
-        let ctFont = CTFontCreateWithGraphicsFont(font, size, nil, nil)
-        let text = NSAttributedString(string: text, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
+    private func drawText(_ text: String, in area: CGRect, font: CTFont, color: UIColor, alignment: String,
+                          verticalAlignment: String, offset: CGPoint) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor
-        ])
-        let line = CTLineCreateWithAttributedString(text)
+        ]
+        let full = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        let line: CTLine
+        if CTLineGetTypographicBounds(full, nil, nil, nil) > Double(area.width) {
+            line = CTLineCreateTruncatedLine(full, Double(area.width), .end, ellipsis) ?? ellipsis
+        } else {
+            line = full
+        }
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let x = alignment == "center" ? max(0, (area.width - width) / 2) : alignment == "right" ? max(0, area.width - width) : 0
+        let ascent = CTFontGetAscent(font)
+        let remainingHeight = max(0, area.height - ascent - CTFontGetDescent(font))
+        let y = verticalAlignment == "center" ? remainingHeight / 2 : verticalAlignment == "bottom" ? remainingHeight : 0
         context.saveGState()
         context.clip(to: area)
-        context.translateBy(x: area.minX + x, y: area.minY + CTFontGetAscent(ctFont))
+        context.translateBy(x: area.minX + x + offset.x, y: area.minY + y + ascent + offset.y)
         context.scaleBy(x: 1, y: -1)
         context.textMatrix = .identity
         context.textPosition = .zero

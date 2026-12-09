@@ -12,7 +12,7 @@
   "identifier": "example.navigation",
   "name": "导航仪表",
   "themeVersion": "1.0.0",
-  "minAppBuild": 125,
+  "minAppBuild": 128,
   "width": 800,
   "height": 384,
   "background": "#0A141F",
@@ -46,22 +46,57 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 
 ```javascript
 function render(ctx, data, frame) {
-const v_alpha = Animation.pulse(frame.time, 1200);
-ctx.save();
-ctx.setAlpha(v_alpha);
-if (data.navigation.active) ctx.symbol(data.navigation.direction || "location.fill", 40, 45, 110, 110, "#4AD9BA");
-ctx.restore();
-ctx.text(data.navigation.distanceText || data.navigation.title, 175, 45, 565, 100, 56, "#FFFFFF");
+    const v_alpha = Animation.pulse({ time: frame.time, period: 1200 });
+    ctx.save({});
+    ctx.setAlpha({ alpha: v_alpha });
+    if (data.navigation.active) ctx.symbol({ name: data.navigation.direction || "location.fill",
+        x: 40, y: 45, width: 110, height: 110, color: "#4AD9BA" });
+    ctx.restore({});
+    ctx.text({
+        content: data.navigation.distanceText || data.navigation.title,
+        box: { x: 175, y: 45, width: 565, height: 100, backgroundColor: "#172636", cornerRadius: 12 },
+        offset: { x: 12, y: 8 },
+        fontSize: 56, color: "#FFFFFF", align: "left", verticalAlign: "top"
+    });
 }
 ```
 
-frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。脚本可使用按行书写的 ctx 调用、单行 if 条件、const v_ 开头的数值变量、有限的 Math 和 Animation 函数。脚本只读取表中字段，没有网络、系统 API、文件访问或循环。
+frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。脚本可使用每条语句一个绘图调用、内联 if 条件、const v_ 开头的数值变量、有限的 Math 和 Animation 函数。对象可以跨行书写。脚本只读取表中字段，没有网络、系统 API、文件访问或循环。
 
-- 动画函数包括 blink、pulse、lerp、smooth、easeInOut、easeOutBounce、colorLerp 和 fixed。
-- 绘图包括 rect、line、circle、arc、path、text、symbol、lanes、image、linearGradient、radialGradient。
-- 状态和变换包括 save、restore、setAlpha、translate、rotate、scale、clip、shadow。
-- text 的参数依次为内容、x、y、宽、高、字号、颜色、可选对齐、可选字体资源名。image 接受资源名、x、y、宽、高、可选 fit。arc 和 rotate 使用角度。path 使用以空格分隔的 x,y 坐标串。
-- 可用 frame.pageTime、event.page 和 event.previousPage 控制页面过渡，用 setAlpha、translate、rotate、scale 组合淡入、位移和旋转。
+`ctx`、`Animation` 和 `state` 的公开函数都接收一个 JavaScript 对象字面量。无参数的绘图操作传 `{}`。字段可以按任意顺序书写，值可以使用数据和表达式。同一个对象里的字段不能重复，也不能使用动态字段。对象参数需要 App Build 128 或更高版本。标准 `Math` 函数仍按 JavaScript 语法调用。
+
+| 动画函数 | 参数字段 |
+| --- | --- |
+| `blink`、`pulse` | `time`、`period`，周期默认 1000 毫秒 |
+| `lerp`、`colorLerp` | `from`、`to`、`progress` |
+| `smooth` | `from`、`to`、`deltaTime`、`rate`，速率默认 8 |
+| `easeInOut`、`easeOutBounce` | `progress` |
+| `fixed` | `value`、`digits`，小数位默认 0 |
+
+| 绘图函数 | 参数字段 |
+| --- | --- |
+| `rect` | `x`、`y`、`width`、`height`、`color`、`cornerRadius` |
+| `line` | `x1`、`y1`、`x2`、`y2`、`color`、线宽 `width` |
+| `circle` | 圆心 `x`、`y`、`radius`、`color` |
+| `arc` | 圆心 `x`、`y`、`radius`、`startAngle`、`endAngle`、`color`、线宽 `width` |
+| `path` | `points`、`color`、线宽 `width`，坐标串示例 `"10,20 30,40"` |
+| `text` | `content`、`box`、`offset`、`fontSize`、`color`、`align`、`verticalAlign`、`font` |
+| `symbol` | `name`、`x`、`y`、`width`、`height`、`color` |
+| `lanes` | `x`、`y`、`width`、`height`、高亮 `color` |
+| `image` | `asset`、`x`、`y`、`width`、`height`、`fit` |
+| `linearGradient` | `x`、`y`、`width`、`height`、`startColor`、`endColor`、`angle` |
+| `radialGradient` | `x`、`y`、`width`、`height`、`startColor`、`endColor` |
+| `clear` | `color` |
+| `save`、`restore` | 空对象 |
+| `setAlpha` | `alpha` |
+| `translate`、`scale` | `x`、`y` |
+| `rotate` | `angle` |
+| `clip` | `x`、`y`、`width`、`height` |
+| `shadow` | `x`、`y`、`blur`、`color` |
+
+坐标和尺寸使用主题逻辑画布的像素，原点在左上，向右和向下为正。角度使用度。画布随仪表输出等比缩放。文字框的 `box` 使用 `x`、`y`、`width`、`height`，可加背景 `backgroundColor` 和圆角 `cornerRadius`。省略背景色时文字框透明。文字先按 `align`（left、center、right，默认 left）和 `verticalAlign`（top、center、bottom，默认 top）对齐，再加 `offset.x`、`offset.y`。偏移只移动文字，超出文字框的部分会被裁切。`font` 可指定包内字体资源路径。
+
+可用 frame.pageTime、data.event.page 和 data.event.previousPage 控制页面过渡，用 setAlpha、translate、rotate、scale 组合淡入、位移和旋转。
 
 主题可通过副屏上传入 HTTPS URL 或导入本地包。同标识的新包会在脚本和资源通过校验后安装，正在投屏的主题在准备好首帧后切换。长按主题可恢复上一版或删除。
 
@@ -71,14 +106,15 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 
 ```javascript
 function onStart(state, data) {
-state.set("v_delay", 180);
-if (data.system.instrumentConnected) state.setPage(1);
+state.set({ key: "v_delay", value: 180 });
+if (data.system.instrumentConnected) state.setPage({ page: 1 });
 }
 
 function render(ctx, data, frame) {
-const v_progress = Animation.easeInOut((frame.time - (frame.state.v_delay || 0)) / 300);
-ctx.setAlpha(v_progress);
-ctx.text(data.event.page === 0 ? "导航" : "仪表", 24, 24, 200, 44, 28, "#FFFFFF");
+const v_progress = Animation.easeInOut({ progress: (frame.time - (frame.state.v_delay || 0)) / 300 });
+ctx.setAlpha({ alpha: v_progress });
+ctx.text({ content: data.event.page === 0 ? "导航" : "仪表",
+    box: { x: 24, y: 24, width: 200, height: 44 }, fontSize: 28, color: "#FFFFFF" });
 }
 ```
 
@@ -95,7 +131,7 @@ ctx.text(data.event.page === 0 ? "导航" : "仪表", 24, 24, 200, 44, 28, "#FFF
       "id": "example.navigation",
       "name": "导航仪表",
       "version": "1.2.0",
-      "minAppBuild": 125,
+      "minAppBuild": 128,
       "url": "packages/navigation-1.2.0.dctheme",
       "description": "带速度与转向提示"
     }

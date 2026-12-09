@@ -113,7 +113,7 @@ final class InstrumentThemeRenderer {
         const commands = [];
         const ctx = Object.create(null);
         for (const name of \(methodsJSON)) {
-            ctx[name] = (...args) => commands.push([name, ...args.slice(0, 10).map(value =>
+            ctx[name] = (...args) => commands.push([name, ...args.slice(0, 14).map(value =>
                 typeof value === "string" ? value.slice(0, 512) :
                 typeof value === "number" || typeof value === "boolean" ? value : null)]);
         }

@@ -7,28 +7,32 @@ final class InstrumentThemePackageTests: XCTestCase {
     ciI6ImRhc2hjYXN0LmZpeHR1cmUiLCJuYW1lIjoiRml4dHVyZSIsInRoZW1lVmVyc2lvbiI6IjEuMC4wIiwid2lk
     dGgiOjgwMCwiaGVpZ2h0IjozODQsImJhY2tncm91bmQiOiIjMDAwMDAwIiwiZnBzIjozMCwic291cmNlcyI6WyJu
     YXZpZ2F0aW9uIiwiZ3BzIl0sImJhY2tncm91bmRSZXNvdXJjZSI6eyJhc3NldCI6ImFzc2V0cy9yb2FkLnBuZyJ9
-    fVBLAwQUAAAAAABKb4hd5+IlJtMAAADTAAAACAAAAHRoZW1lLmpzZnVuY3Rpb24gcmVuZGVyKGN0eCwgZGF0YSwg
-    ZnJhbWUpIHsKY29uc3Qgdl9hbHBoYSA9IEFuaW1hdGlvbi5wdWxzZShmcmFtZS50aW1lLCAxMDAwKTsKY3R4LnNl
-    dEFscGhhKHZfYWxwaGEpOwpjdHgudGV4dChkYXRhLm5hdmlnYXRpb24uZGlzdGFuY2VUZXh0IHx8IGRhdGEubmF2
-    aWdhdGlvbi50aXRsZSwgMTAwLCA4MCwgNDgwLCAxMDAsIDUyLCAiI0ZGRkZGRiIpOwp9ClBLAwQUAAAAAABKb4hd
-    EBv58RAAAAAQAAAADwAAAGFzc2V0cy9yb2FkLnBuZ3Jlc291cmNlLXBheWxvYWRQSwECFAAUAAAAAABKb4hdeBKJ
-    xd4AAADeAAAADQAAAAAAAAAAAAAAgAEAAAAAbWFuaWZlc3QuanNvblBLAQIUABQAAAAAAEpviF3n4iUm0wAAANMA
-    AAAIAAAAAAAAAAAAAACAAQkBAAB0aGVtZS5qc1BLAQIUABQAAAAAAEpviF0QG/nxEAAAABAAAAAPAAAAAAAAAAAA
-    AACAAQICAABhc3NldHMvcm9hZC5wbmdQSwUGAAAAAAMAAwCuAAAAPwIAAAAA
+    fVBLAwQUAAAAAABKb4hdT3CTMCwBAAAsAQAACAAAAHRoZW1lLmpzZnVuY3Rpb24gcmVuZGVyKGN0eCwgZGF0YSwg
+    ZnJhbWUpIHsKY29uc3Qgdl9hbHBoYSA9IEFuaW1hdGlvbi5wdWxzZSh7IHRpbWU6IGZyYW1lLnRpbWUsIHBlcmlv
+    ZDogMTAwMCB9KTsKY3R4LnNldEFscGhhKHsgYWxwaGE6IHZfYWxwaGEgfSk7CmN0eC50ZXh0KHsgY29udGVudDog
+    ZGF0YS5uYXZpZ2F0aW9uLmRpc3RhbmNlVGV4dCB8fCBkYXRhLm5hdmlnYXRpb24udGl0bGUsIGJveDogeyB4OiAx
+    MDAsIHk6IDgwLCB3aWR0aDogNDgwLCBoZWlnaHQ6IDEwMCB9LCBmb250U2l6ZTogNTIsIGNvbG9yOiAiI0ZGRkZG
+    RiIgfSk7Cn0KUEsDBBQAAAAAAEpviF0QG/nxEAAAABAAAAAPAAAAYXNzZXRzL3JvYWQucG5ncmVzb3VyY2UtcGF5
+    bG9hZFBLAQIUABQAAAAAAEpviF14EonF3gAAAN4AAAANAAAAAAAAAAAAAACAAQAAAABtYW5pZmVzdC5qc29uUEsB
+    AhQAFAAAAAAASm+IXU9wkzAsAQAALAEAAAgAAAAAAAAAAAAAAIABCQEAAHRoZW1lLmpzUEsBAhQAFAAAAAAASm+I
+    XRAb+fEQAAAAEAAAAA8AAAAAAAAAAAAAAIABWwIAAGFzc2V0cy9yb2FkLnBuZ1BLBQYAAAAAAwADAK4AAACYAgAA
+    AAA=
     """
     private let invalidPathFixture = """
     UEsDBBQAAAAAAEpviF14EonF3gAAAN4AAAANAAAAbWFuaWZlc3QuanNvbnsidmVyc2lvbiI6MiwiaWRlbnRpZmll
     ciI6ImRhc2hjYXN0LmZpeHR1cmUiLCJuYW1lIjoiRml4dHVyZSIsInRoZW1lVmVyc2lvbiI6IjEuMC4wIiwid2lk
     dGgiOjgwMCwiaGVpZ2h0IjozODQsImJhY2tncm91bmQiOiIjMDAwMDAwIiwiZnBzIjozMCwic291cmNlcyI6WyJu
     YXZpZ2F0aW9uIiwiZ3BzIl0sImJhY2tncm91bmRSZXNvdXJjZSI6eyJhc3NldCI6ImFzc2V0cy9yb2FkLnBuZyJ9
-    fVBLAwQUAAAAAABKb4hd5+IlJtMAAADTAAAACAAAAHRoZW1lLmpzZnVuY3Rpb24gcmVuZGVyKGN0eCwgZGF0YSwg
-    ZnJhbWUpIHsKY29uc3Qgdl9hbHBoYSA9IEFuaW1hdGlvbi5wdWxzZShmcmFtZS50aW1lLCAxMDAwKTsKY3R4LnNl
-    dEFscGhhKHZfYWxwaGEpOwpjdHgudGV4dChkYXRhLm5hdmlnYXRpb24uZGlzdGFuY2VUZXh0IHx8IGRhdGEubmF2
-    aWdhdGlvbi50aXRsZSwgMTAwLCA4MCwgNDgwLCAxMDAsIDUyLCAiI0ZGRkZGRiIpOwp9ClBLAwQUAAAAAABKb4hd
-    EBv58RAAAAAQAAAAEgAAAGFzc2V0cy8uLi9yb2FkLnBuZ3Jlc291cmNlLXBheWxvYWRQSwECFAAUAAAAAABKb4hd
-    eBKJxd4AAADeAAAADQAAAAAAAAAAAAAAgAEAAAAAbWFuaWZlc3QuanNvblBLAQIUABQAAAAAAEpviF3n4iUm0wAA
-    ANMAAAAIAAAAAAAAAAAAAACAAQkBAAB0aGVtZS5qc1BLAQIUABQAAAAAAEpviF0QG/nxEAAAABAAAAASAAAAAAAA
-    AAAAAACAAQICAABhc3NldHMvLi4vcm9hZC5wbmdQSwUGAAAAAAMAAwCxAAAAQgIAAAAA
+    fVBLAwQUAAAAAABKb4hdT3CTMCwBAAAsAQAACAAAAHRoZW1lLmpzZnVuY3Rpb24gcmVuZGVyKGN0eCwgZGF0YSwg
+    ZnJhbWUpIHsKY29uc3Qgdl9hbHBoYSA9IEFuaW1hdGlvbi5wdWxzZSh7IHRpbWU6IGZyYW1lLnRpbWUsIHBlcmlv
+    ZDogMTAwMCB9KTsKY3R4LnNldEFscGhhKHsgYWxwaGE6IHZfYWxwaGEgfSk7CmN0eC50ZXh0KHsgY29udGVudDog
+    ZGF0YS5uYXZpZ2F0aW9uLmRpc3RhbmNlVGV4dCB8fCBkYXRhLm5hdmlnYXRpb24udGl0bGUsIGJveDogeyB4OiAx
+    MDAsIHk6IDgwLCB3aWR0aDogNDgwLCBoZWlnaHQ6IDEwMCB9LCBmb250U2l6ZTogNTIsIGNvbG9yOiAiI0ZGRkZG
+    RiIgfSk7Cn0KUEsDBBQAAAAAAEpviF0QG/nxEAAAABAAAAASAAAAYXNzZXRzLy4uL3JvYWQucG5ncmVzb3VyY2Ut
+    cGF5bG9hZFBLAQIUABQAAAAAAEpviF14EonF3gAAAN4AAAANAAAAAAAAAAAAAACAAQAAAABtYW5pZmVzdC5qc29u
+    UEsBAhQAFAAAAAAASm+IXU9wkzAsAQAALAEAAAgAAAAAAAAAAAAAAIABCQEAAHRoZW1lLmpzUEsBAhQAFAAAAAAA
+    Sm+IXRAb+fEQAAAAEAAAABIAAAAAAAAAAAAAAIABWwIAAGFzc2V0cy8uLi9yb2FkLnBuZ1BLBQYAAAAAAwADALEA
+    AACbAgAAAAA=
     """
 
     func testStoredPackageWithBackgroundAndAnimation() throws {
@@ -51,13 +55,13 @@ final class InstrumentThemePackageTests: XCTestCase {
 
     func testMinimumAppBuildRejectsOlderAppAndAcceptsBoundary() throws {
         let fixture = """
-        UEsDBBQAAAAAABV2iF1gQ3eQnAAAAJwAAAANAAAAbWFuaWZlc3QuanNvbnsidmVyc2lvbiI6MiwiaWRlbnRpZm
-        llciI6InRoZW1lLmZpeHR1cmUtYnVpbGQiLCJuYW1lIjoiQnVpbGQgZml4dHVyZSIsInRoZW1lVmVyc2lvbiI6
-        IjEiLCJtaW5BcHBCdWlsZCI6MTI1LCJ3aWR0aCI6ODAwLCJoZWlnaHQiOjM4NCwiYmFja2dyb3VuZCI6IiMwMD
-        AwMDAifVBLAwQUAAAAAAAVdohdcCNcwzwAAAA8AAAACAAAAHRoZW1lLmpzZnVuY3Rpb24gcmVuZGVyKGN0eCwg
-        ZGF0YSwgZnJhbWUpIHsKY3R4LmNsZWFyKCIjMDAwMDAwIik7Cn0KUEsBAhQAFAAAAAAAFXaIXWBDd5CcAAAAnA
-        AAAA0AAAAAAAAAAAAAAIABAAAAAG1hbmlmZXN0Lmpzb25QSwECFAAUAAAAAAAVdohdcCNcwzwAAAA8AAAACAAA
-        AAAAAAAAAAAAgAHHAAAAdGhlbWUuanNQSwUGAAAAAAIAAgBxAAAAKQEAAAAA
+        UEsDBBQAAAAAABV2iF1gQ3eQnAAAAJwAAAANAAAAbWFuaWZlc3QuanNvbnsidmVyc2lvbiI6MiwiaWRlbnRpZmll
+        ciI6InRoZW1lLmZpeHR1cmUtYnVpbGQiLCJuYW1lIjoiQnVpbGQgZml4dHVyZSIsInRoZW1lVmVyc2lvbiI6IjEi
+        LCJtaW5BcHBCdWlsZCI6MTI1LCJ3aWR0aCI6ODAwLCJoZWlnaHQiOjM4NCwiYmFja2dyb3VuZCI6IiMwMDAwMDAi
+        fVBLAwQUAAAAAAAVdohduiVM7UcAAABHAAAACAAAAHRoZW1lLmpzZnVuY3Rpb24gcmVuZGVyKGN0eCwgZGF0YSwg
+        ZnJhbWUpIHsKY3R4LmNsZWFyKHsgY29sb3I6ICIjMDAwMDAwIiB9KTsKfQpQSwECFAAUAAAAAAAVdohdYEN3kJwA
+        AACcAAAADQAAAAAAAAAAAAAAgAEAAAAAbWFuaWZlc3QuanNvblBLAQIUABQAAAAAABV2iF26JUztRwAAAEcAAAAI
+        AAAAAAAAAAAAAACAAccAAAB0aGVtZS5qc1BLBQYAAAAAAgACAHEAAAA0AQAAAAA=
         """
         let data = try XCTUnwrap(Data(base64Encoded: fixture, options: .ignoreUnknownCharacters))
         XCTAssertThrowsError(try InstrumentThemePackage(data: data, appBuild: 124)) { error in
@@ -76,12 +80,22 @@ final class InstrumentThemePackageTests: XCTestCase {
         func script(_ command: String) -> String {
             return "function render(ctx, data, frame) {\n\(command)\n}"
         }
-        let accepted = #"if (data.gps.available && Animation.blink(frame.time, 500)) ctx.rect(1, 1, 30, 30, "#FFFFFF");"#
-        XCTAssertTrue(try InstrumentThemeScript.validate(script(accepted)).contains("ctx.rect"))
+        let accepted = """
+        if (data.gps.available && Animation.blink({ time: frame.time, period: 500 })) ctx.text({
+            content: data.navigation.title,
+            box: { x: 1, y: 1, width: 30, height: 30, backgroundColor: "#112233", cornerRadius: 2 },
+            offset: { x: 3, y: 4 }, verticalAlign: "bottom"
+        });
+        """
+        let normalized = try InstrumentThemeScript.validate(script(accepted))
+        XCTAssertTrue(normalized.contains("ctx.text"))
+        XCTAssertTrue(normalized.contains("\"#112233\""))
         for line in [
             "while (true) {}", "ctx.text(data.gps.constructor);", "ctx.rect((Math.sin)(0));",
-            "ctx.text([1,2][0]);", "ctx.text(data.gps.speed); ctx.clear();", "ctx.text(fetch(1));",
-            "ctx.text(Math.sin(1)); // trailing",
+            "ctx.text([1,2][0]);", "ctx.text(data.gps.speed); ctx.clear();", "ctx.text({ content: fetch(1) });",
+            "ctx.text({ content: Math.sin(1) }); // trailing",
+            "ctx.text({ box: { constructor: 1 } });", "ctx.text({ offset: { x: 1, x: 2 } });",
+            "ctx.setAlpha({ alpha: Animation.easeInOut(0.5) });",
         ] {
             XCTAssertThrowsError(try InstrumentThemeScript.validate(script(line)), line)
         }
@@ -91,25 +105,25 @@ final class InstrumentThemePackageTests: XCTestCase {
         let startup = """
         function onStart(state, data) {
         const v_offset = data.gps.available ? 120 : 0;
-        state.set("v_offset", v_offset);
-        if (data.system.instrumentConnected) state.setPage(1);
+        state.set({ key: "v_offset", value: v_offset });
+        if (data.system.instrumentConnected) state.setPage({ page: 1 });
         }
         """
         let render = """
         function render(ctx, data, frame) {
-        ctx.translate(frame.state.v_offset || 0, 0);
+        ctx.translate({ x: frame.state.v_offset || 0, y: 0 });
         }
         """
         for source in [startup + "\n" + render, render + "\n" + startup] {
             let validated = try InstrumentThemeScript.validate(source)
-            XCTAssertTrue(validated.contains("state.setPage(1)"))
+            XCTAssertTrue(validated.contains("state.setPage((1))"))
             XCTAssertTrue(validated.contains("frame.state.v_offset"))
         }
         XCTAssertNoThrow(try InstrumentThemeScript.validate(render))
         XCTAssertThrowsError(try InstrumentThemeScript.validate(startup))
         XCTAssertThrowsError(try InstrumentThemeScript.validate([startup, startup, render].joined(separator: "\n")))
         for line in [
-            "state.set(\"v_offset\", fetch(1));", "state.set(\"v_offset\", frame.time);",
+            "state.set({ key: \"v_offset\", value: fetch(1) });", "state.set({ key: \"v_offset\", value: frame.time });",
             "ctx.clear();", "render(state, data, 0);", "state.constructor();",
         ] {
             let invalid = "function onStart(state, data) {\n\(line)\n}"
