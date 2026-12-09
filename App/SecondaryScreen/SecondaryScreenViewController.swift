@@ -21,10 +21,12 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     private let projection: RouteGuidanceProjection
     private let table = SecondaryScreenTableView(frame: .zero, style: .insetGrouped)
+    private let catalogRefresh = UIRefreshControl()
     private let addButton = UIButton(type: .system)
     private let segments = UISegmentedControl(items: ["副屏主题", "切换编排", "主题源"])
     private var rows: [Row] = []
     private var catalog: InstrumentThemeCatalog.Listing?
+    private var catalogError: String?
     private var catalogTask: Task<Void, Never>?
     private var catalogRequest = UUID()
     private var outputState: OutputState?
@@ -69,6 +71,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         table.estimatedRowHeight = 72
         table.dataSource = self
         table.delegate = self
+        catalogRefresh.addTarget(self, action: #selector(refreshCatalogFromGesture), for: .valueChanged)
         updateAddButton()
         let tableViewport = UIView()
         tableViewport.clipsToBounds = true
@@ -111,13 +114,14 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         }
         projection.onChange = { [weak self] in self?.refreshOutput() }
         projection.onFailure = { [weak self] message in self?.showFailure("投屏失败", message: message) }
+        updateEmptyState()
         refreshOutput()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
-        if page == .arrangement { table.reloadData() }
+        if page == .arrangement { reloadList() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -245,14 +249,63 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     @objc private func pageChanged() {
         updateAddButton()
-        updateCatalogLoading(reload: false)
         table.setEditing(false, animated: false)
-        table.reloadData()
-        if page == .arrangement { table.setEditing(true, animated: false) }
-        table.invalidateFirstRowMeasurement()
-        if page == .sources, catalogTask == nil, catalog == nil, let address = InstrumentThemeCatalog.address {
-            refreshCatalog(at: address, savingAddress: false)
+        if page == .sources {
+            if table.refreshControl == nil { table.refreshControl = catalogRefresh }
+        } else {
+            catalogRefresh.endRefreshing()
+            table.refreshControl = nil
         }
+        table.alwaysBounceVertical = page == .sources
+        updateCatalogLoading(reload: false)
+        reloadList()
+        if page == .arrangement { table.setEditing(true, animated: false) }
+        if page == .sources, catalogTask == nil, catalog == nil, catalogError == nil,
+           let address = InstrumentThemeCatalog.address {
+            refreshCatalog(at: address)
+        }
+    }
+
+    private func reloadList() {
+        table.reloadData()
+        table.invalidateFirstRowMeasurement()
+        updateEmptyState()
+    }
+
+    private func updateEmptyState() {
+        guard tableView(table, numberOfRowsInSection: 0) == 0 else {
+            table.backgroundView = nil
+            return
+        }
+        let title: String
+        let message: String
+        let icon: String
+        switch page {
+        case .themes:
+            icon = "rectangle.stack"
+            title = downloadTask == nil ? "暂无副屏主题" : "正在读取主题"
+            message = downloadTask == nil ? "点右上角「＋」下载或导入主题。" : ""
+        case .arrangement:
+            icon = "list.bullet.rectangle"
+            title = "暂无切换编排"
+            message = "点右上角「＋」添加已安装的主题。"
+        case .sources:
+            icon = "link"
+            if InstrumentThemeCatalog.address == nil {
+                title = "尚未配置主题源"
+                message = "点右上角「＋」填写主题商店地址。"
+            } else if catalogTask != nil {
+                title = "正在读取主题源"
+                message = ""
+            } else if let catalogError {
+                title = "无法读取主题源"
+                message = catalogError + "\n下拉重试，或点「＋」更改地址。"
+            } else {
+                title = "主题源暂无主题"
+                message = "下拉刷新主题列表。"
+            }
+        }
+        table.backgroundView = SecondaryScreenEmptyView(title: title, message: message, symbol: icon)
     }
 
     private func updateAddButton() {
@@ -291,7 +344,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let picker = SecondaryScreenArrangementPicker(themes: available) { [weak self] ids in
             guard let self else { return }
             self.projection.updateArrangement { $0.add(ids) }
-            self.table.reloadData()
+            self.reloadList()
         }
         present(UINavigationController(rootViewController: picker), animated: true)
     }
@@ -322,7 +375,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     private func changeArrangement(id: String, change: (inout SecondaryScreenArrangement) -> Void) -> Bool {
         guard arrangement.themes.contains(id) else { return false }
         projection.updateArrangement(change)
-        table.reloadData()
+        reloadList()
         return true
     }
 
@@ -344,7 +397,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             projection.updateArrangement { $0.remove(id) }
             saveOrder()
             if projection.activeThemeID == id { projection.stop() }
-            table.reloadData()
+            reloadList()
         } catch {
             showFailure("主题删除失败", message: error.localizedDescription)
         }
@@ -417,7 +470,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
                 self.showFailure("主题安装失败", message: error.localizedDescription)
             }
         }
-        if page != .arrangement { table.reloadData() }
+        if page != .arrangement { reloadList() }
     }
 
     private func didInstall(_ theme: InstrumentThemeStore.Theme) {
@@ -464,7 +517,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
                                  connected: projection.instrumentConnected)
         if output != outputState {
             outputState = output
-            if page != .arrangement { table.reloadData() }
+            if page != .arrangement { reloadList() }
         }
     }
 }
@@ -481,10 +534,10 @@ private final class SecondaryScreenTableView: UITableView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard needsFirstRowMeasurement, !bounds.isEmpty,
-              numberOfSections > 0, numberOfRows(inSection: 0) > 0 else { return }
+        guard needsFirstRowMeasurement, !bounds.isEmpty else { return }
         needsFirstRowMeasurement = false
-        let top = rectForRow(at: IndexPath(row: 0, section: 0)).minY
+        let hasRows = numberOfSections > 0 && numberOfRows(inSection: 0) > 0
+        let top = hasRows ? rectForRow(at: IndexPath(row: 0, section: 0)).minY : 0
         onFirstRowTopMeasured?(max(0, top))
     }
 }
@@ -492,64 +545,65 @@ private final class SecondaryScreenTableView: UITableView {
 // 主题源的配置与列表操作。
 private extension SecondaryScreenViewController {
     func configureCatalog() {
-        let alert = UIAlertController(title: "配置主题源", message: "输入主题商店 JSON 的 HTTPS 地址。", preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "https://example.com/themes/index.json"
-            field.text = InstrumentThemeCatalog.address?.absoluteString
-            field.keyboardType = .URL
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.accessibilityLabel = "主题源地址"
+        let sheet = SecondaryScreenCatalogSheet(address: InstrumentThemeCatalog.address) { [weak self] address in
+            self?.saveCatalogAddress(address)
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if InstrumentThemeCatalog.address != nil {
-            alert.addAction(UIAlertAction(title: "移除主题源", style: .destructive) { [weak self] _ in
-                guard let self else { return }
-                self.catalogRequest = UUID()
-                self.catalogTask?.cancel()
-                self.catalogTask = nil
-                InstrumentThemeCatalog.address = nil
-                self.catalog = nil
-                self.updateCatalogLoading()
-            })
-        }
-        alert.addAction(UIAlertAction(title: "保存并刷新", style: .default) { [weak self, weak alert] _ in
-            guard let self else { return }
-            let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let url = URL(string: text), InstrumentThemeCatalog.validHTTPS(url) else {
-                self.showFailure("主题源地址无效", message: "请输入有效的 HTTPS 地址。")
-                return
-            }
-            self.refreshCatalog(at: url, savingAddress: true)
-        })
-        present(alert, animated: true)
+        present(sheet, animated: true)
     }
 
-    func refreshCatalog(at url: URL, savingAddress: Bool) {
+    func saveCatalogAddress(_ address: URL?) {
+        let previous = InstrumentThemeCatalog.address
+        InstrumentThemeCatalog.address = address
+        if address != previous { catalog = nil }
+        guard let address else {
+            catalogRequest = UUID()
+            catalogTask?.cancel()
+            catalogTask = nil
+            catalog = nil
+            catalogError = nil
+            updateCatalogLoading()
+            return
+        }
+        refreshCatalog(at: address)
+    }
+
+    @objc func refreshCatalogFromGesture() {
+        guard page == .sources, let address = InstrumentThemeCatalog.address else {
+            catalogRefresh.endRefreshing()
+            return
+        }
+        if catalogTask == nil { refreshCatalog(at: address) }
+    }
+
+    func refreshCatalog(at url: URL) {
         catalogTask?.cancel()
         let request = UUID()
         catalogRequest = request
+        catalogError = nil
         catalogTask = Task { [weak self] in
             do {
                 let listing = try await InstrumentThemeCatalog.load(url)
                 guard let self, self.catalogRequest == request else { return }
-                if savingAddress { InstrumentThemeCatalog.address = url }
                 self.catalog = listing
                 self.catalogTask = nil
                 self.updateCatalogLoading()
             } catch {
                 guard let self, self.catalogRequest == request else { return }
                 self.catalogTask = nil
+                self.catalogError = error.localizedDescription
                 self.updateCatalogLoading()
-                self.showFailure("主题源读取失败", message: error.localizedDescription)
+                if self.page == .sources, self.catalog?.entries.isEmpty == false {
+                    self.showFailure("主题源刷新失败", message: error.localizedDescription)
+                }
             }
         }
         updateCatalogLoading()
     }
 
     func updateCatalogLoading(reload: Bool = true) {
-        addButton.configuration?.showsActivityIndicator = downloadTask != nil || (page == .sources && catalogTask != nil)
-        if reload && page == .sources { table.reloadData() }
+        addButton.configuration?.showsActivityIndicator = downloadTask != nil
+        if catalogTask == nil { catalogRefresh.endRefreshing() }
+        if reload && page == .sources { reloadList() }
     }
 
     func sourceCell(row: Int) -> UITableViewCell {
