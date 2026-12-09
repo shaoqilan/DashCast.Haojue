@@ -16,19 +16,13 @@
 - 可选首次打开 App 自动连接、仪表连接成功后自动开启 CarPlay；后台恢复不重复发起启动连接。
 - 开启诊断日志后，日志保存到文件 App 的应用 `Logs` 目录；认证文件支持安装包优先、应用 `Identity` 文件夹备用。
 
-当前发布版本为 **1.0.1（构建 86）**。无 IP 实车发现、方角画面及长期后台表现仍需要针对具体设备测试。 [下载发布版本](https://github.com/shaoqilan/DashCast.Haojue/releases/tag/v1.0.1)
-
 ## 使用
+
+[下载最新版本](https://github.com/shaoqilan/DashCast.Haojue/releases/latest)
 
 从下载签名、扫码或手动连接，到 CarPlay、按键映射、Siri 和故障排查，请查看 [完整使用文档](docs/USER_GUIDE.md)。
 
 认证文件格式、GitHub 构建参数、安装和本地开发步骤见 [构建与安装](docs/BUILDING.md)。
-
-## GitHub 构建
-
-向 `main` 推送或手动运行 **Unsigned iOS IPA**，会执行协议/音频/视频检查并构建 arm64 Release IPA。手动运行可选填 `version` 和 `build_number`，留空沿用源码版本。
-
-[打开 Actions](https://github.com/shaoqilan/DashCast.Haojue/actions/workflows/unsigned-ios.yml)。产物包含 IPA、SHA-256 校验文件及诊断资料。无需向 GitHub 配置认证材料或签名 secrets。
 
 ## 项目结构
 
@@ -48,4 +42,4 @@
 
 本项目是 tds-car-kit 的衍生作品，保留 GPL 正文与源文件中的原版权、SPDX 和来源标注。部分 AirPlay 实现参考或改编自 PlayPort、DiPlay/xcertplay；内置 BigInt 按 MIT 许可保留。具体来源见 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 
-源码许可证不授予 Apple、豪爵、Carbit 商标使用权，也不授予认证证书、私钥或厂家 SDK 授权材料的再分发权。请勿将这些材料提交到公共仓库。
+源码许可证不授予 Apple、豪爵、Carbit 商标使用权，也不授予认证证书、私钥或厂家 SDK 授权材料的再分发权。
