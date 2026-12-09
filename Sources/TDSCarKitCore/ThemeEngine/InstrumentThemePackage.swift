@@ -9,7 +9,7 @@ struct InstrumentThemePackage: Equatable {
     }
 
     struct Manifest: Decodable, Equatable {
-        enum Source: String, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons }
+        enum Source: String, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons, carplay }
 
         struct Background: Decodable, Equatable {
             enum Fit: String, Decodable, Equatable { case cover, contain, stretch }
@@ -73,7 +73,7 @@ struct InstrumentThemePackage: Equatable {
             else { throw Failure.resource }
             guard bytes.count <= limit else { throw Failure.resource }
         }
-        script = try InstrumentThemeScript.validate(source)
+        script = try InstrumentThemeScript.validate(source, allowsCarPlay: manifest.sources?.contains(.carplay) == true)
     }
 
     static func validMinimumAppBuild(_ build: Int?) -> Bool {

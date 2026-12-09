@@ -46,6 +46,9 @@ final class EasyConnSender {
     private var secondaryScreenID: UUID?
     private var secondaryScreenFrame: CIImage?
     private let secondaryScreenSlot = DispatchSemaphore(value: 1)
+    private var secondaryScreenCarPlay: SecondaryScreenCarPlay?
+    private var secondaryScreenCarPlayDecoder: InstrumentVideoTranscoder?
+    private var lastThemeKeyframeRequest: TimeInterval?
     private var carPlayQuality = InstrumentVideoProfile.Quality()
     private var lastCarPlayFrameTime: TimeInterval?
     private var secondaryScreenRestoration: UUID?
@@ -75,6 +78,31 @@ final class EasyConnSender {
     struct OutputPreview {
         let secondaryScreenID: UUID?
         let frames: [Data]
+    }
+
+    /// 仪表队列发布最新解码帧，主题队列按需读取，避免积压待绘制的画面。
+    final class SecondaryScreenCarPlay {
+        struct Frame {
+            let revision: UInt64
+            let image: CIImage?
+        }
+
+        private let lock = NSLock()
+        private var frame = Frame(revision: 0, image: nil)
+
+        func latest() -> Frame {
+            lock.lock()
+            defer { lock.unlock() }
+            return frame
+        }
+
+        func update(_ image: CIImage?) {
+            lock.lock()
+            defer { lock.unlock() }
+            if image != nil || frame.image != nil {
+                frame = Frame(revision: frame.revision &+ 1, image: image)
+            }
+        }
     }
 
     /// 在主队列交付已送入仪表发送通道的 Annex B 帧；nil 表示清空预览。
@@ -179,6 +207,7 @@ final class EasyConnSender {
         if secondaryScreenID != nil {
             secondaryScreenID = nil
             secondaryScreenFrame = nil
+            setSecondaryScreenCarPlay(nil)
             startupGOP = []; startupBytes = 0
         }
         secondaryScreenRestoration = nil
@@ -524,6 +553,7 @@ final class EasyConnSender {
                 self.carPlayInputStream = stream
                 self.sourceSampleBuilder = H264SampleBufferBuilder()
                 self.lastCarPlayFrameTime = nil
+                self.resetSecondaryScreenCarPlay()
                 if self.secondaryScreenID == nil && !self.usingPlaceholder {
                     self.lastInputKeyframe = nil
                     self.discardVideoReferenceFrames()
@@ -532,15 +562,70 @@ final class EasyConnSender {
             do {
                 guard let (sample, keyframe, _) = try self.sourceSampleBuilder.makeSample(accessUnit: accessUnit) else { return }
                 self.lastCarPlayFrameTime = ProcessInfo.processInfo.systemUptime
+                if self.secondaryScreenCarPlay != nil {
+                    self.decodeSecondaryScreenCarPlay(sample, keyframe: keyframe, resumesAfterLoss: resumesAfterLoss)
+                    return
+                }
                 guard self.secondaryScreenID == nil else { return }
                 self.transcode(sample, keyframe: keyframe, resumesAfterLoss: resumesAfterLoss)
             } catch {
+                if self.secondaryScreenCarPlay != nil {
+                    self.resetSecondaryScreenCarPlay()
+                    self.requestSecondaryScreenCarPlayKeyframe()
+                    return
+                }
                 guard self.secondaryScreenID == nil else { return }
                 self.lastInputKeyframe = nil
                 self.recoverVideoTranscoding(after: error)
             }
         }
         return true
+    }
+
+    private func decodeSecondaryScreenCarPlay(_ sample: CMSampleBuffer, keyframe: Bool, resumesAfterLoss: Bool) {
+        if resumesAfterLoss { resetSecondaryScreenCarPlay() }
+        guard let secondaryScreenCarPlayDecoder, let format = CMSampleBufferGetFormatDescription(sample) else { return }
+        do {
+            if let image = try secondaryScreenCarPlayDecoder.decode(sample, format: format, keyframe: keyframe) {
+                secondaryScreenCarPlay?.update(image)
+            } else if secondaryScreenCarPlayDecoder.needsInputKeyframe {
+                secondaryScreenCarPlay?.update(nil)
+                requestSecondaryScreenCarPlayKeyframe()
+            }
+        } catch {
+            resetSecondaryScreenCarPlay()
+            requestSecondaryScreenCarPlayKeyframe()
+        }
+    }
+
+    private func requestSecondaryScreenCarPlayKeyframe() {
+        guard carPlayInputRun != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastThemeKeyframeRequest, now - lastThemeKeyframeRequest < 1 { return }
+        lastThemeKeyframeRequest = now
+        DispatchQueue.main.async { [weak self] in self?.onNeedsKeyframe?() }
+    }
+
+    private func resetSecondaryScreenCarPlay() {
+        secondaryScreenCarPlayDecoder?.reset()
+        secondaryScreenCarPlay?.update(nil)
+    }
+
+    /// 通道结束时清除主题中的旧视频，静止但仍连接的画面继续显示。
+    func endCarPlayThemeInput(run: UUID, stream: UUID) {
+        queue.async { [weak self] in
+            guard let self, self.carPlayInputRun == run, self.carPlayInputStream == stream else { return }
+            self.resetSecondaryScreenCarPlay()
+            self.lastThemeKeyframeRequest = nil
+        }
+    }
+
+    private func setSecondaryScreenCarPlay(_ frames: SecondaryScreenCarPlay?) {
+        secondaryScreenCarPlay?.update(nil)
+        secondaryScreenCarPlay = frames
+        secondaryScreenCarPlayDecoder = frames == nil ? nil : InstrumentVideoTranscoder()
+        lastThemeKeyframeRequest = nil
+        if frames != nil { requestSecondaryScreenCarPlayKeyframe() }
     }
 
     private func transcode(_ sample: CMSampleBuffer, keyframe: Bool, resumesAfterLoss: Bool) {
@@ -706,13 +791,15 @@ final class EasyConnSender {
             self.lastCarPlayFrameTime = nil
             self.carPlayQuality = quality
             self.sourceSampleBuilder = H264SampleBufferBuilder()
+            self.resetSecondaryScreenCarPlay()
+            self.lastThemeKeyframeRequest = nil
             guard self.secondaryScreenID == nil else { return }
             self.resetVideoOnQueue(quality: quality)
         }
     }
 
     /// 先准备新源的首张关键帧，再替换发送缓存；失败时保留当前画面。
-    func beginSecondaryScreen(id: UUID, frame: CIImage, quality: InstrumentVideoProfile.Quality,
+    func beginSecondaryScreen(id: UUID, frame: CIImage, quality: InstrumentVideoProfile.Quality, carPlay: SecondaryScreenCarPlay? = nil,
                     completion: @escaping (Result<Void, Error>) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -734,6 +821,7 @@ final class EasyConnSender {
                 self.secondaryScreenRestoration = nil
                 self.secondaryScreenID = id
                 self.secondaryScreenFrame = frame
+                self.setSecondaryScreenCarPlay(carPlay)
                 self.appendEncoded(prepared, keyframe: true)
                 VideoFrameDiagnostics.shared.record(\.encoded)
             }
@@ -759,6 +847,7 @@ final class EasyConnSender {
             guard let self, let id = self.secondaryScreenID, ids.contains(id) else { return }
             self.secondaryScreenID = nil
             self.secondaryScreenFrame = nil
+            self.setSecondaryScreenCarPlay(nil)
             self.resetVideoOnQueue(quality: self.carPlayQuality)
             self.secondaryScreenRestoration = id
             let freshCarPlay = self.lastCarPlayFrameTime.map { ProcessInfo.processInfo.systemUptime - $0 < 2 } ?? false

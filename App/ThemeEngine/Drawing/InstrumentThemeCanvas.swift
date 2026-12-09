@@ -8,6 +8,7 @@ struct InstrumentThemeCanvas {
     let bounds: CGRect
     let resources: InstrumentThemeResources
     let lanes: [InstrumentThemeNavigation.Lane]
+    let carPlayImage: UIImage?
 
     func draw(_ commands: [[Any]]) {
         context.saveGState()
@@ -111,6 +112,15 @@ struct InstrumentThemeCanvas {
                 InstrumentThemePrimitives.drawLanes(lanes, in: rect(), accent: color(4), context: context)
             case "image":
                 if let image = resources.image(string(0)) { drawImage(image, in: rect(1), fit: string(5)) }
+            case "carplay":
+                let area = rect()
+                guard !area.isEmpty else { continue }
+                if let carPlayImage {
+                    let fit = string(4)
+                    drawImage(carPlayImage, in: area, fit: fit == "cover" || fit == "stretch" ? fit : "contain")
+                } else {
+                    drawCarPlayPlaceholder(in: area)
+                }
             case "linearGradient", "radialGradient":
                 let colors = [color(4).cgColor, color(5).cgColor] as CFArray
                 guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) else { continue }
@@ -132,6 +142,18 @@ struct InstrumentThemeCanvas {
             }
         }
         for _ in 0..<depth { context.restoreGState() }
+        context.restoreGState()
+    }
+
+    private func drawCarPlayPlaceholder(in area: CGRect) {
+        context.saveGState()
+        context.clip(to: area)
+        context.setFillColor(Self.color("#131C27").cgColor)
+        context.fill(area)
+        let pointSize = max(1, min(26, area.width / 10, area.height / 4))
+        let font = CTFontCreateWithName(UIFont.systemFont(ofSize: pointSize, weight: .medium).fontName as CFString, pointSize, nil)
+        drawText("等待 CarPlay 画面", in: area, font: font, color: Self.color("#B9C8D9"),
+                 alignment: "center", verticalAlignment: "center", offset: .zero)
         context.restoreGState()
     }
 

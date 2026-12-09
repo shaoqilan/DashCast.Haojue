@@ -101,6 +101,20 @@ final class InstrumentThemePackageTests: XCTestCase {
         }
     }
 
+    func testCarPlayDrawingRequiresSourceAndPreservesDrawOrder() throws {
+        let script = """
+        function render(ctx, data, frame) {
+            ctx.carplay({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
+            ctx.text({ content: "速度", box: { x: 580, y: 40, width: 200, height: 60 } });
+        }
+        """
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(script))
+        let normalized = try InstrumentThemeScript.validate(script, allowsCarPlay: true)
+        let lines = normalized.split(separator: "\n")
+        XCTAssertEqual(lines[1], "ctx.carplay((0), (0), (560), (384), (\"contain\"));")
+        XCTAssertTrue(lines[2].hasPrefix("ctx.text("))
+    }
+
     func testOptionalStartupInitializesPageAndNumericState() throws {
         let startup = """
         function onStart(state, data) {

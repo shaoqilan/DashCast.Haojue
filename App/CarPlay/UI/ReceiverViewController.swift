@@ -403,7 +403,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self, self.running else { return }
             var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
         }
-        receiver.start(configuration: config, identity: identity) { [weak sender = easyConn] data, resumed, stream in
+        receiver.start(configuration: config, identity: identity, instrumentVideoEnded: { [weak sender = easyConn] stream in
+            sender?.endCarPlayThemeInput(run: videoRun, stream: stream)
+        }) { [weak sender = easyConn] data, resumed, stream in
             return sender?.enqueueCarPlay(data, resumesAfterLoss: resumed, run: videoRun, stream: stream) ?? false
         }
     }
@@ -474,8 +476,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         return DashCastSettingsPageViewController(form: form)
     }
 
-    func beginSecondaryScreen(id: UUID, frame: CIImage, completion: @escaping (Result<Void, Error>) -> Void) {
-        easyConn.beginSecondaryScreen(id: id, frame: frame, quality: settings.pictureQuality, completion: completion)
+    func beginSecondaryScreen(id: UUID, frame: CIImage, carPlay: EasyConnSender.SecondaryScreenCarPlay?,
+                              completion: @escaping (Result<Void, Error>) -> Void) {
+        easyConn.beginSecondaryScreen(id: id, frame: frame, quality: settings.pictureQuality, carPlay: carPlay, completion: completion)
         if placeholderFrame == nil { preparePlaceholder { _ in } }
     }
 

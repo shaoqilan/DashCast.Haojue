@@ -1,3 +1,4 @@
+import CoreImage
 import UIKit
 
 /// 单次展示只有一条绘图队列，同时只处理一个请求。
@@ -6,6 +7,9 @@ final class InstrumentThemeRenderSession {
     private let queue = DispatchQueue(label: "DashCast.ThemeEngine.render", qos: .userInitiated)
     private let started = ProcessInfo.processInfo.systemUptime
     private var renderer: InstrumentThemeRenderer?
+    private lazy var videoContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+    private var videoRevision: UInt64?
+    private var videoImage: UIImage?
     private(set) var busy = false
 
     init(theme: InstrumentThemeStore.Theme) {
@@ -13,6 +17,7 @@ final class InstrumentThemeRenderSession {
     }
 
     func draw(data: InstrumentThemeData, size: InstrumentVideoProfile.Size,
+              carPlayFrame: EasyConnSender.SecondaryScreenCarPlay.Frame? = nil,
               completion: @escaping @MainActor (Result<CGImage, Error>) -> Void) {
         guard !busy else { return }
         busy = true
@@ -22,7 +27,14 @@ final class InstrumentThemeRenderSession {
         queue.async {
             let result = Result {
                 if self.renderer == nil { self.renderer = try self.theme.makeRenderer() }
-                guard let pixels = self.renderer?.image(for: data, size: size, elapsed: elapsed, pageTime: pageTime)?.cgImage else {
+                if self.videoRevision != carPlayFrame?.revision {
+                    self.videoRevision = carPlayFrame?.revision
+                    self.videoImage = carPlayFrame?.image.flatMap { frame in
+                        self.videoContext.createCGImage(frame, from: frame.extent).map { UIImage(cgImage: $0) }
+                    }
+                }
+                guard let pixels = self.renderer?.image(for: data, size: size, elapsed: elapsed, pageTime: pageTime,
+                                                        carPlayImage: self.videoImage)?.cgImage else {
                     throw InstrumentThemePackage.Failure.script
                 }
                 return pixels
@@ -46,7 +58,8 @@ final class InstrumentThemeScheduler {
         let fps = manifest.fps ?? 0
         animated = video || fps > 0
         let periodic = !(manifest.sources ?? []).isDisjoint(with: [.gps, .media, .system])
-        frameRate = max(fps, video ? 12 : 0, periodic ? 1 : 0)
+        let carPlayFPS = manifest.sources?.contains(.carplay) == true && fps == 0 ? 30 : 0
+        frameRate = max(fps, video ? 12 : 0, periodic ? 1 : 0, carPlayFPS)
     }
 
     func start(_ tick: @escaping () -> Void) {

@@ -36,6 +36,7 @@ final class CarPlayMediaSession {
     var onLog: ((String) -> Void)?
     var onVideo: ((Data, Bool) -> Bool)?
     var onInstrumentVideo: ((Data, Bool, UUID) -> Bool)?
+    var onInstrumentVideoEnded: ((UUID) -> Void)?
     var onShortcutAvailabilityChanged: (() -> Void)?
 
     /// 视频通道存在时，即使画面静止也仍可复用该会话。
@@ -94,10 +95,9 @@ final class CarPlayMediaSession {
                     throw ProtocolError.malformed("unsupported media stream type \(type)")
                 }
                 guard eventListener != nil else { throw ProtocolError.malformed("screen before initial SETUP") }
+                endVideoDelivery()
                 video?.stop(); video = nil; videoListener?.stop()
                 screen = ScreenStream(secret: secret, connectionID: connectionID.uint64Value)
-                videoStreamID = UUID()
-                resetVideoDelivery()
                 videoPackets = 0
                 let listener = try MediaTCPListener(queue: queue, peerAddress: peerAddress); videoListener = listener
                 listener.onConnection = { [weak self] connection in
@@ -121,8 +121,8 @@ final class CarPlayMediaSession {
                     }
                     connection.onClose = { [weak self, weak connection] in
                         guard let self, let connection, self.video === connection else { return }
+                        self.endVideoDelivery()
                         self.video = nil
-                        self.resetVideoDelivery()
                         self.onLog?("Video channel closed")
                     }
                     connection.start()
@@ -352,7 +352,9 @@ final class CarPlayMediaSession {
         videoRecoveryStarted = nil
     }
 
-    private func resetVideoDelivery() {
+    private func endVideoDelivery() {
+        if video != nil { onInstrumentVideoEnded?(videoStreamID) }
+        videoStreamID = UUID()
         stopVideoRecoveryTimer()
         localVideoDelivery = CarPlayVideoDelivery()
         instrumentVideoDelivery = CarPlayVideoDelivery()
@@ -372,7 +374,7 @@ final class CarPlayMediaSession {
     func stop() {
         if !stopped { logEventDiagnostics(reason: "停止会话", force: true) }
         stopped = true
-        resetVideoDelivery()
+        endVideoDelivery()
         onShortcutAvailabilityChanged?()
         recorded = false
         audio.values.forEach { $0.stop() }; audio.removeAll()
@@ -394,7 +396,10 @@ final class CarPlayMediaSession {
         for stream in streams {
             guard let type = stream["type"] as? NSNumber else { continue }
             onLog?("Stream-specific TEARDOWN: type=\(type)")
-            if type.intValue == 110 { video?.stop(); video = nil; videoListener?.stop(); videoListener = nil; screen = nil }
+            if type.intValue == 110 {
+                endVideoDelivery()
+                video?.stop(); video = nil; videoListener?.stop(); videoListener = nil; screen = nil
+            }
             audio.removeValue(forKey: type.intValue)?.stop()
         }
         return false

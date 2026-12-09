@@ -9,6 +9,7 @@ final class NativeReceiver {
     private var sessions: [UUID: SessionState] = [:]
     private let videoSlots = DispatchSemaphore(value: 12)
     private var instrumentVideoSink: ((Data, Bool, UUID) -> Bool)?
+    private var instrumentVideoEnded: ((UUID) -> Void)?
     private var generation = UUID()
     private var lastFeedbackLogTime = TimeInterval(0)
     private var airPlayIdentity: AirPlayCredentials?
@@ -23,11 +24,13 @@ final class NativeReceiver {
     var onShortcutAvailabilityChanged: ((Bool) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true,
+               instrumentVideoEnded: ((UUID) -> Void)? = nil,
                instrumentVideo: ((Data, Bool, UUID) -> Bool)? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopOnQueue()
             self.instrumentVideoSink = instrumentVideo
+            self.instrumentVideoEnded = instrumentVideoEnded
             do { self.airPlayIdentity = advertise ? try AirPlayCredentials() : nil }
             catch { self.fail("AirPlay identity failed: \(error.localizedDescription)"); return }
             if configuration.audioEnabled {
@@ -158,6 +161,7 @@ final class NativeReceiver {
     }
     private func stopOnQueue() {
         instrumentVideoSink = nil
+        instrumentVideoEnded = nil
         lastFeedbackLogTime = 0
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
         generation = UUID(); listener?.cancel(); listener = nil
@@ -239,6 +243,7 @@ final class NativeReceiver {
                     DispatchQueue.main.async { [weak self] in self?.onVehicleUIRequested?() }
                 }
                 media.onInstrumentVideo = instrumentVideoSink
+                media.onInstrumentVideoEnded = instrumentVideoEnded
                 media.onVideo = { [weak self] data, resumesAfterLoss in
                     guard let self, self.videoSlots.wait(timeout: .now()) == .success else { return false }
                     DispatchQueue.main.async { [weak self, videoSlots = self.videoSlots] in

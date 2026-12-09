@@ -49,12 +49,12 @@ final class InstrumentVideoTranscoder {
 
     deinit { reset() }
     func reset(quality: InstrumentVideoProfile.Quality? = nil) {
-        if let decoder { VTDecompressionSessionInvalidate(decoder) }
+        resetDecoder()
         if let encoder { VTCompressionSessionInvalidate(encoder) }
-        decoder = nil; encoder = nil; inputFormat = nil
+        encoder = nil
         epoch = nil; nextOutputTime = nil; pendingImage = nil
         latestImage = nil; buttonFeedback = nil; renderedButton = nil
-        forceIDR = true; needsInputKeyframe = true
+        forceIDR = true
         if let quality { self.quality = quality }
     }
     /// 在握手应答之前验证编码器能否使用仪表请求的尺寸。
@@ -80,6 +80,15 @@ final class InstrumentVideoTranscoder {
         if let previous = inputFormat, !CMFormatDescriptionEqual(previous, otherFormatDescription: format) {
             reset()
         }
+        guard let image = try decode(sample, format: format, keyframe: keyframe) else { return nil }
+        return try processImage(image, forceOutput: forceOutput)
+    }
+
+    /// 解码主题使用的原始 CarPlay 帧，无需配置仪表编码器。
+    func decode(_ sample: CMSampleBuffer, format: CMFormatDescription, keyframe: Bool) throws -> CIImage? {
+        if let previous = inputFormat, !CMFormatDescriptionEqual(previous, otherFormatDescription: format) {
+            resetDecoder()
+        }
         guard !needsInputKeyframe || keyframe else { return nil }
         if decoder == nil {
             let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
@@ -100,7 +109,14 @@ final class InstrumentVideoTranscoder {
         guard decoded.status == noErr else { throw Failure.operation("解码输出", decoded.status) }
         guard let image = decoded.image else { return nil }
         needsInputKeyframe = false
-        return try processImage(CIImage(cvPixelBuffer: image), forceOutput: forceOutput)
+        return CIImage(cvPixelBuffer: image)
+    }
+
+    private func resetDecoder() {
+        if let decoder { VTDecompressionSessionInvalidate(decoder) }
+        decoder = nil
+        inputFormat = nil
+        needsInputKeyframe = true
     }
 
     /// 接收已解码的画面，统一应用仪表尺寸、画质和输出节奏。

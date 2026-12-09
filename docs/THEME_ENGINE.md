@@ -84,6 +84,7 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 | `symbol` | `name`、`x`、`y`、`width`、`height`、`color` |
 | `lanes` | `x`、`y`、`width`、`height`、高亮 `color` |
 | `image` | `asset`、`x`、`y`、`width`、`height`、`fit` |
+| `carplay` | `x`、`y`、`width`、`height`、`fit` |
 | `linearGradient` | `x`、`y`、`width`、`height`、`startColor`、`endColor`、`angle` |
 | `radialGradient` | `x`、`y`、`width`、`height`、`startColor`、`endColor` |
 | `clear` | `color` |
@@ -99,6 +100,18 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 可用 frame.pageTime、data.event.page 和 data.event.previousPage 控制页面过渡，用 setAlpha、translate、rotate、scale 组合淡入、位移和旋转。
 
 系统字体默认使用半粗体（600）。`bold: true` 使用粗体（700），`bold: false` 使用常规（400）。`fontWeight` 可使用 100 至 900 的整百值，或 `ultralight`、`thin`、`light`、`regular`、`medium`、`semibold`、`bold`、`heavy`、`black`（`normal` 等同 `regular`）。有效的 `fontWeight` 优先于 `bold`。使用包内字体时，字重由所选字体文件决定，例如用 `font: "fonts/Inter-Bold.ttf"` 选择粗体文件。
+
+### 实时 CarPlay 画面
+
+此接口从 App Build 131 起可用。在 `manifest.json` 的 `sources` 中加入 `"carplay"`，将 `minAppBuild` 设为 131 或更高，再在 `render` 中加入以下指令。
+
+```js
+ctx.carplay({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
+```
+
+`contain` 是默认值，等比显示完整画面，留空处透出之前绘制的内容。`cover` 等比铺满矩形并裁切超出的边缘，`stretch` 拉伸到指定尺寸。绘图按脚本顺序执行。将视频矩形设成全画布，再用 `ctx.rect`、`ctx.text` 等指令绘制叠加内容。可通过 `ctx.setAlpha` 设置半透明效果。
+
+Windows 主题编辑器及 App 的示例预览会在指定矩形中显示「等待 CarPlay 画面」。仪表投屏时，有实时视频便显示画面。省略 `fps` 或设为 0 时，主题每秒最多读取 30 次新视频帧，无新帧时按数据变化更新。
 
 ### 导航图标
 

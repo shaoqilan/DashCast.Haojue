@@ -9,6 +9,8 @@ final class RouteGuidanceProjection: NSObject {
         let theme: InstrumentThemeStore.Theme
         let session: InstrumentThemeRenderSession
         let scheduler: InstrumentThemeScheduler
+        let carPlay: EasyConnSender.SecondaryScreenCarPlay?
+        var lastCarPlayRevision: UInt64?
         var lastData: InstrumentThemeData?
         var lastSize: InstrumentVideoProfile.Size?
         var needsRefresh = false
@@ -20,6 +22,7 @@ final class RouteGuidanceProjection: NSObject {
             self.completion = completion
             session = InstrumentThemeRenderSession(theme: theme)
             scheduler = InstrumentThemeScheduler(manifest: theme.manifest)
+            carPlay = theme.manifest.sources?.contains(.carplay) == true ? EasyConnSender.SecondaryScreenCarPlay() : nil
         }
     }
 
@@ -82,7 +85,7 @@ final class RouteGuidanceProjection: NSObject {
             guard let self, let receiver, let selection, self.pending === selection else { return }
             switch result {
             case .success(let pixels):
-                receiver.beginSecondaryScreen(id: selection.id, frame: CIImage(cgImage: pixels)) { [weak self, weak selection] result in
+                receiver.beginSecondaryScreen(id: selection.id, frame: CIImage(cgImage: pixels), carPlay: selection.carPlay) { [weak self, weak selection] result in
                     guard let self, let selection, self.pending === selection else { return }
                     switch result {
                     case .success:
@@ -216,10 +219,13 @@ final class RouteGuidanceProjection: NSObject {
         }
         let size = receiver.instrumentVideoSize
         let snapshot = snapshot(for: receiver, theme: active.theme)
-        guard active.lastData != snapshot || active.lastSize != size || (tick && active.scheduler.animated) else { return }
+        let carPlayFrame = active.carPlay?.latest()
+        guard active.lastData != snapshot || active.lastSize != size || active.lastCarPlayRevision != carPlayFrame?.revision ||
+              (tick && active.scheduler.animated) else { return }
         active.lastData = snapshot
         active.lastSize = size
-        active.session.draw(data: snapshot, size: size) { [weak self, weak active] result in
+        active.lastCarPlayRevision = carPlayFrame?.revision
+        active.session.draw(data: snapshot, size: size, carPlayFrame: carPlayFrame) { [weak self, weak active] result in
             guard let self, let active, self.active === active else { return }
             switch result {
             case .success(let image):
