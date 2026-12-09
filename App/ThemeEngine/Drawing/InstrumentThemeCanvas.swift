@@ -1,3 +1,4 @@
+import CoreFoundation
 import CoreText
 import UIKit
 
@@ -95,7 +96,9 @@ struct InstrumentThemeCanvas {
                 if let custom = resources.font(string(8)) {
                     font = CTFontCreateWithGraphicsFont(custom, fontSize, nil, nil)
                 } else {
-                    let systemFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+                    let bold = values.count > 15 ? Self.boolean(values[15]) : nil
+                    let weight = Self.fontWeight(string(14), bold: bold)
+                    let systemFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
                     font = CTFontCreateWithName(systemFont.fontName as CFString, fontSize, nil)
                 }
                 drawText(string(0), in: area, font: font, color: color(6), alignment: string(7),
@@ -148,6 +151,28 @@ struct InstrumentThemeCanvas {
         let number = InstrumentThemePackage.colorValue(value) ?? 0
         return UIColor(red: CGFloat((number >> 16) & 255) / 255, green: CGFloat((number >> 8) & 255) / 255,
                        blue: CGFloat(number & 255) / 255, alpha: 1)
+    }
+
+    private static func boolean(_ value: Any) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    private static func fontWeight(_ value: String, bold: Bool?) -> UIFont.Weight {
+        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "100", "ultralight": return .ultraLight
+        case "200", "thin": return .thin
+        case "300", "light": return .light
+        case "400", "regular", "normal": return .regular
+        case "500", "medium": return .medium
+        case "600", "semibold": return .semibold
+        case "700", "bold": return .bold
+        case "800", "heavy": return .heavy
+        case "900", "black": return .black
+        default:
+            guard let bold else { return .semibold }
+            return bold ? .bold : .regular
+        }
     }
 
     private func stroke(_ color: UIColor, width: CGFloat, path: () -> Void) {

@@ -80,7 +80,7 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 | `circle` | 圆心 `x`、`y`、`radius`、`color` |
 | `arc` | 圆心 `x`、`y`、`radius`、`startAngle`、`endAngle`、`color`、线宽 `width` |
 | `path` | `points`、`color`、线宽 `width`，坐标串示例 `"10,20 30,40"` |
-| `text` | `content`、`box`、`offset`、`fontSize`、`color`、`align`、`verticalAlign`、`font` |
+| `text` | `content`、`box`、`offset`、`fontSize`、`color`、`align`、`verticalAlign`、`font`、`fontWeight`、`bold` |
 | `symbol` | `name`、`x`、`y`、`width`、`height`、`color` |
 | `lanes` | `x`、`y`、`width`、`height`、高亮 `color` |
 | `image` | `asset`、`x`、`y`、`width`、`height`、`fit` |
@@ -97,6 +97,8 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 坐标和尺寸使用主题逻辑画布的像素，原点在左上，向右和向下为正。角度使用度。画布随仪表输出等比缩放。文字框的 `box` 使用 `x`、`y`、`width`、`height`，可加背景 `backgroundColor` 和圆角 `cornerRadius`。省略背景色时文字框透明。文字先按 `align`（left、center、right，默认 left）和 `verticalAlign`（top、center、bottom，默认 top）对齐，再加 `offset.x`、`offset.y`。偏移只移动文字，超出文字框的部分会被裁切。`font` 可指定包内字体资源路径。
 
 可用 frame.pageTime、data.event.page 和 data.event.previousPage 控制页面过渡，用 setAlpha、translate、rotate、scale 组合淡入、位移和旋转。
+
+系统字体默认使用半粗体（600）。`bold: true` 使用粗体（700），`bold: false` 使用常规（400）。`fontWeight` 可使用 100 至 900 的整百值，或 `ultralight`、`thin`、`light`、`regular`、`medium`、`semibold`、`bold`、`heavy`、`black`（`normal` 等同 `regular`）。有效的 `fontWeight` 优先于 `bold`。使用包内字体时，字重由所选字体文件决定，例如用 `font: "fonts/Inter-Bold.ttf"` 选择粗体文件。
 
 ### 导航图标
 

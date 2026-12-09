@@ -22,6 +22,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     private let projection: RouteGuidanceProjection
     private let table = SecondaryScreenTableView(frame: .zero, style: .insetGrouped)
     private let catalogRefresh = UIRefreshControl()
+    private let catalogRefreshIndicator = UIActivityIndicatorView(style: .medium)
     private let addButton = UIButton(type: .system)
     private let segments = UISegmentedControl(items: ["副屏主题", "切换编排", "主题源"])
     private var rows: [Row] = []
@@ -79,6 +80,11 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         view.addSubview(tableViewport)
         table.translatesAutoresizingMaskIntoConstraints = false
         tableViewport.addSubview(table)
+        // 有列表项时表格会上移，独立指示器固定在视口内，避免随表格被裁切。
+        catalogRefreshIndicator.translatesAutoresizingMaskIntoConstraints = false
+        catalogRefreshIndicator.hidesWhenStopped = true
+        catalogRefreshIndicator.isUserInteractionEnabled = false
+        tableViewport.addSubview(catalogRefreshIndicator)
         let tableTop = table.topAnchor.constraint(equalTo: tableViewport.topAnchor)
         table.onFirstRowTopMeasured = { [weak tableTop] top in
             tableTop?.constant = -top
@@ -97,7 +103,9 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             tableTop,
             table.leadingAnchor.constraint(equalTo: tableViewport.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: tableViewport.trailingAnchor),
-            table.bottomAnchor.constraint(equalTo: tableViewport.bottomAnchor)
+            table.bottomAnchor.constraint(equalTo: tableViewport.bottomAnchor),
+            catalogRefreshIndicator.centerXAnchor.constraint(equalTo: tableViewport.centerXAnchor),
+            catalogRefreshIndicator.topAnchor.constraint(equalTo: tableViewport.topAnchor, constant: 14)
         ])
         addButton.isEnabled = false
         downloadTask = Task { [weak self] in
@@ -270,6 +278,25 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         table.reloadData()
         table.invalidateFirstRowMeasurement()
         updateEmptyState()
+        updateCatalogRefreshIndicator()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === table, page == .sources else { return }
+        updateCatalogRefreshIndicator()
+    }
+
+    private func updateCatalogRefreshIndicator() {
+        let hasVisibleRows = page == .sources && catalog?.entries.isEmpty == false
+        // 空列表没有上移，沿用 UIKit 原生的刷新提示和动画。
+        catalogRefresh.tintColor = hasVisibleRows ? .clear : nil
+        let pulledDistance = -(table.contentOffset.y + table.adjustedContentInset.top)
+        let isPulling = table.isDragging && pulledDistance >= 32
+        if hasVisibleRows && (catalogRefresh.isRefreshing || isPulling) {
+            catalogRefreshIndicator.startAnimating()
+        } else {
+            catalogRefreshIndicator.stopAnimating()
+        }
     }
 
     private func updateEmptyState() {
@@ -570,8 +597,10 @@ private extension SecondaryScreenViewController {
     @objc func refreshCatalogFromGesture() {
         guard page == .sources, let address = InstrumentThemeCatalog.address else {
             catalogRefresh.endRefreshing()
+            updateCatalogRefreshIndicator()
             return
         }
+        updateCatalogRefreshIndicator()
         if catalogTask == nil { refreshCatalog(at: address) }
     }
 

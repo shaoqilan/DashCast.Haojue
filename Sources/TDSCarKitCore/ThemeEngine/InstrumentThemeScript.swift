@@ -13,7 +13,7 @@ enum InstrumentThemeScript {
         "circle": "x y radius color",
         "arc": "x y radius startAngle endAngle color width",
         "path": "points color width",
-        "text": "content box.x box.y box.width box.height fontSize color align font offset.x offset.y verticalAlign box.backgroundColor box.cornerRadius",
+        "text": "content box.x box.y box.width box.height fontSize color align font offset.x offset.y verticalAlign box.backgroundColor box.cornerRadius fontWeight bold",
         "symbol": "name x y width height color",
         "lanes": "x y width height color",
         "image": "asset x y width height fit",
