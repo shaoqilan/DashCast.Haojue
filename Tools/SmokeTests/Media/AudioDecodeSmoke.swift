@@ -12,8 +12,13 @@ private final class AudioPreparationProbe {
 struct AudioDecodeSmoke {
     static func main() throws {
         setbuf(stdout, nil)
+        guard CommandLine.arguments.count == 3 else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+        let fixtureDirectory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let iconDirectory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         print("Audio smoke: validating instrument settings and CarPlay capabilities")
-        try InstrumentSettingsSmoke.run()
+        try InstrumentSettingsSmoke.run(iconDirectory: iconDirectory)
         // 模拟首次系统音频初始化阻塞；端口协商和反馈必须能在初始化完成前返回。
         let probe = AudioPreparationProbe()
         let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
@@ -38,7 +43,7 @@ struct AudioDecodeSmoke {
         print("PASS: audio SETUP ports and feedback return while decoder/engine preparation is blocked")
         for (name, rate, bits) in [("44100", 44100, UInt64(0x400000)), ("48000", 48000, UInt64(0x800000))] {
             let decoder = try NativeAudioDecoder(format: ReceiverAudioFormat(bits: bits))
-            let wire = [UInt8](try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(name + ".aac")))
+            let wire = [UInt8](try Data(contentsOf: fixtureDirectory.appendingPathComponent(name + ".aac")))
             var offset = 0, frames = 0, energy = [Double](repeating: 0, count: 2)
             while offset + 7 <= wire.count {
                 guard wire[offset] == 0xff, wire[offset + 1] & 0xf6 == 0xf0 else { fatalError("Invalid ADTS fixture") }

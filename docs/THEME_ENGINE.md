@@ -98,6 +98,31 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 
 可用 frame.pageTime、data.event.page 和 data.event.previousPage 控制页面过渡，用 setAlpha、translate、rotate、scale 组合淡入、位移和旋转。
 
+### 导航图标
+
+`ctx.symbol({ name, x, y, width, height, color })` 使用车机投屏所用 iPhone 的 iOS 系统符号。只要当前 iOS 支持该 SF Symbols 名称，主题即可使用。符号等比缩放并在指定矩形中居中，名称为空或系统找不到该符号时回退到 `location.fill`。Windows 主题编辑器以箭头近似显示，实际图形以 iPhone 为准。
+
+主题可以用 `data.navigation.direction` 直接传入 App 根据导航动作生成的名称。目前 App 会输出这些名称：
+
+| 名称 | 用途 |
+| --- | --- |
+| `arrow.turn.up.left` | 左转 |
+| `arrow.turn.up.right` | 右转 |
+| `arrow.up` | 直行 |
+| `arrow.uturn.down` | 掉头 |
+| `arrow.up.left` | 左前方 |
+| `arrow.up.right` | 右前方 |
+| `arrow.clockwise` | 环岛类动作 |
+| `flag.checkered` | 到达目的地类动作 |
+
+等待导航或 App 未识别转向时，`data.navigation.direction` 可能为空。使用自定义图标时，把图片放入 `assets/`，用 `ctx.image` 指定完整的包内路径。可在脚本中用转向名称选择相应图片，例如：
+
+```javascript
+if (data.navigation.direction === "arrow.turn.up.right") ctx.image({
+    asset: "assets/turn-right.png", x: 40, y: 45, width: 110, height: 110, fit: "contain"
+});
+```
+
 主题可通过副屏上传入 HTTPS URL 或导入本地包。同标识的新包会在脚本和资源通过校验后安装，正在投屏的主题在准备好首帧后切换。长按主题可恢复上一版或删除。
 
 ## 启动事件

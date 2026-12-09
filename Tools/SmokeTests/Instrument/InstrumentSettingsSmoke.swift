@@ -3,7 +3,7 @@ import Security
 
 /// 验证分辨率保存、扫码保留，以及实际 CarPlay 显示配置。
 enum InstrumentSettingsSmoke {
-    static func run() throws {
+    static func run(iconDirectory: URL) throws {
         try verifyIndependentSettingWrites()
         verifyKeepAliveSessionHandoff()
         let defaults = UserDefaults.standard
@@ -246,7 +246,6 @@ enum InstrumentSettingsSmoke {
             precondition(restored.locationKeepAlive == enabled)
             precondition(restored.applying(invitation).locationKeepAlive == enabled)
         }
-        let iconsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/CarPlayIcons")
         precondition(InstrumentSettings.Resolution(rawValue: "800x384") == .haojueInstrument)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.width == 800)
         precondition(InstrumentSettings.Resolution.haojueInstrument.dimensions.height == 384)
@@ -264,14 +263,16 @@ enum InstrumentSettingsSmoke {
             config.height = settings.resolution.dimensions.height
             precondition(config.name == "MotoCar")
             precondition(!config.audioEnabled)
-            let info = CarPlayInfo.build(config, iconDirectory: iconsURL)
+            let info = CarPlayInfo.build(config, iconDirectory: iconDirectory)
             precondition(info["audioFormats"] == nil && info["audioLatencies"] == nil)
             let resources = (info["modes"] as! [String: Any])["resources"] as! [[String: Any]]
             precondition(resources.count == 1 && resources[0]["resourceID"] as? Int == 1)
             precondition((info["features"] as! NSNumber).uint64Value == CarPlayInfo.features(audio: false))
             precondition(info["name"] as? String == "MotoCar")
             precondition(info["oemIconLabel"] as? String == "仪表投屏" && info["oemIconVisible"] as? Bool == true)
-            let icons = info["oemIcons"] as! [[String: Any]]
+            guard let icons = info["oemIcons"] as? [[String: Any]] else {
+                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: iconDirectory.path])
+            }
             precondition(icons.count == 3)
             for icon in icons {
                 let png = icon["imageData"] as! Data

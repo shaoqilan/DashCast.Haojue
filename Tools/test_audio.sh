@@ -34,4 +34,4 @@ xcrun swiftc -Onone -g -parse-as-library -swift-version 5 \
   "$project_root/App/CarPlay/Connection/AirPlayCredentials.swift" "$project_root/App/CarPlay/Connection/ReceiverConfiguration.swift" \
   "$project_root/App/CarPlay/Connection/CarPlayInfo.swift" "$project_root/Tools/SmokeTests/Instrument/InstrumentSettingsSmoke.swift" \
   "$work_dir/crypto.o" -o "$work_dir/audio-test"
-"$work_dir/audio-test" "$work_dir"
+"$work_dir/audio-test" "$work_dir" "$project_root/App/CarPlayIcons"
