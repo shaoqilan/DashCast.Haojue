@@ -43,6 +43,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     /// 菜单仅随设备信息变化重建，避免播放状态刷新打断已展开的菜单。
     private var instrumentMenuDeviceName: String?
     private var lastVideoTime = TimeInterval(0)
+    private var themeVideoRun: UUID?
+    private(set) var themeCarPlaySessionID: UUID?
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
     private var videoDiagnosticsTimer: DispatchSourceTimer?
@@ -142,6 +144,16 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         return running && lastVideoTime > 0 && shortcutChannelReady
     }
 
+    var themeCarPlayState: InstrumentThemeData.CarPlay {
+        return .init(state: automationCarPlayState, videoReady: running && lastVideoTime > 0, commandReady: carPlayEventsReady)
+    }
+
+    func requestThemeCarPlayCommand(_ command: InstrumentThemeAction.Command) -> Bool {
+        if let shortcut = command.shortcut { return requestCarPlayShortcut(shortcut) }
+        if let direction = command.direction { return requestCarPlayEvents(direction.eventCommands, title: command.rawValue) }
+        return false
+    }
+
     /// 未收到视频帧或通道断开时拒绝提交，并记录缺少的条件。
     func requestCarPlayEvents(_ commands: [[String: Any]], title: String) -> Bool {
         guard carPlayEventsReady else {
@@ -162,14 +174,17 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self else { return }
             self.shortcutChannelReady = ready
             self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
+            self.routeGuidanceProjection.carPlayStateChanged()
         }
         receiver.onLog = { [weak self] in self?.log($0) }
         receiver.onFailure = { [weak self] in self?.sessionFailed($0) }
         receiver.onControlConnected = { [weak self] in
             guard let self, self.running else { return }
             self.carPlayControlConnected = true
+            self.themeCarPlaySessionID = UUID()
             self.sameDevice.didConnectControl()
             self.refreshButtons()
+            self.routeGuidanceProjection.carPlayStateChanged()
         }
         keepAlive.onRunningChanged = { [weak self] running in
             self?.dashboard.setKeepAliveRunning(running)
@@ -206,6 +221,10 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             VideoFrameDiagnostics.shared.record(\.processed)
             if firstSample {
                 self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
+                if self.themeCarPlaySessionID == nil && self.carPlayControlConnected {
+                    self.themeCarPlaySessionID = UUID()
+                }
+                self.routeGuidanceProjection.carPlayStateChanged()
             }
         }
         video.onTouch = { [weak self] point, down in self?.receiver.touch(x: UInt16(clamping: Int(point.x)), y: UInt16(clamping: Int(point.y)), down: down) }
@@ -394,6 +413,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         updateVideoFrameSampling()
         displayedVideo = false; lastVideoTime = 0
         let videoRun = UUID()
+        themeVideoRun = videoRun
+        themeCarPlaySessionID = nil
+        routeGuidanceProjection.carPlayStateChanged()
         easyConn.setCarPlayInputRun(videoRun, quality: quality)
         log("声音输出：iPhone；未声明虚拟 CarPlay 音频接收能力。")
         updateKeepAlive(reason: "开始启动 CarPlay")
@@ -405,8 +427,15 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self, self.running else { return }
             var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
         }
-        receiver.start(configuration: config, identity: identity, instrumentVideoEnded: { [weak sender = easyConn] stream in
+        receiver.start(configuration: config, identity: identity, instrumentVideoEnded: { [weak self, weak sender = easyConn] stream in
             sender?.endCarPlayThemeInput(run: videoRun, stream: stream)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.themeVideoRun == videoRun else { return }
+                self.themeCarPlaySessionID = nil
+                self.lastVideoTime = 0
+                self.dashboard.setShortcutsEnabled(self.carPlayEventsReady)
+                self.routeGuidanceProjection.carPlayStateChanged()
+            }
         }) { [weak sender = easyConn] data, resumed, stream in
             return sender?.enqueueCarPlay(data, resumesAfterLoss: resumed, run: videoRun, stream: stream) ?? false
         }
@@ -418,6 +447,9 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
+        themeVideoRun = nil
+        themeCarPlaySessionID = nil
+        routeGuidanceProjection.carPlayStateChanged()
         updateVideoFrameSampling()
         if wasConnected {
             DashCastAutomationAccess.buttonListener.cancelPlaybackResume()
@@ -884,6 +916,17 @@ enum DashCastAutomationAccess {
     static func requestCarPlayShortcut(_ shortcut: CarPlayShortcut) -> Bool {
         guard session.carPlayState != .stopped else { return false }
         return session.controllerForDisplay().requestCarPlayShortcut(shortcut)
+    }
+
+    static var activeThemeIDForButtons: String? {
+        guard session.projectionState == .connected else { return nil }
+        return session.controllerForDisplay().routeGuidanceProjection.activeThemeManifestID
+    }
+
+    static func requestThemeButton(_ key: String, themeID: String, source: String, gesture: String? = nil) -> Bool {
+        guard activeThemeIDForButtons == themeID else { return false }
+        return session.controllerForDisplay().routeGuidanceProjection
+            .receiveButton(key, themeID: themeID, source: source, gesture: gesture)
     }
 
     /// 按键只切换当前仪表会话的视频源。

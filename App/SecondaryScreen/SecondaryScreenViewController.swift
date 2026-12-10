@@ -202,7 +202,12 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         button.accessibilityLabel = "\(style.title ?? "投屏") · \(row.theme.name)"
         button.addAction(UIAction { [weak self] _ in
             guard let self, self.downloadTask == nil else { return }
-            self.projection.select(row.theme)
+            if self.projection.activeThemeID != row.theme.id, !row.theme.actionsApproved,
+               row.theme.manifest.permissions?.isEmpty == false {
+                self.confirmThemeActions(row.theme) { [weak self] in self?.projection.select(row.theme) }
+            } else {
+                self.projection.select(row.theme)
+            }
         }, for: .touchUpInside)
         cell.accessoryView = button
         return cell
@@ -243,6 +248,14 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let theme = rows[indexPath.row].theme
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions: [UIAction] = []
+            if theme.manifest.permissions?.isEmpty == false {
+                let approved = theme.actionsApproved
+                actions.append(UIAction(title: approved ? "撤销操作授权" : "主题操作授权",
+                                        image: UIImage(systemName: approved ? "lock" : "lock.open")) { [weak self] _ in
+                    if approved { theme.setActionsApproved(false) }
+                    else { self?.confirmThemeActions(theme) }
+                })
+            }
             if theme.canRollBack {
                 actions.append(UIAction(title: "恢复上一版本", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
                     self?.performInstallation { try InstrumentThemeStore.rollBack(theme) }
@@ -253,6 +266,17 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             })
             return UIMenu(children: actions)
         }
+    }
+
+    private func confirmThemeActions(_ theme: InstrumentThemeStore.Theme, completion: (() -> Void)? = nil) {
+        let permissions = (theme.manifest.permissions ?? []).map(\.title).sorted().joined(separator: "\n")
+        let alert = UIAlertController(title: "允许「\(theme.name)」执行操作？", message: permissions, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: completion == nil ? "取消" : "仅投屏", style: .cancel) { _ in completion?() })
+        alert.addAction(UIAlertAction(title: "允许", style: .default) { _ in
+            theme.setActionsApproved(true)
+            completion?()
+        })
+        present(alert, animated: true)
     }
 
     @objc private func pageChanged() {

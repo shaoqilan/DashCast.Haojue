@@ -5,6 +5,7 @@ import UIKit
 /// 管理已校验的主题包、封面、顺序和上一版本。
 enum InstrumentThemeStore {
     private static let orderKey = "dashCastSecondaryScreenThemeOrder"
+    private static let approvalsKey = "dashCastThemeActionApprovals"
     static let appBuild = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap { Int($0) } ?? 0
 
     struct Theme {
@@ -12,12 +13,26 @@ enum InstrumentThemeStore {
         let manifest: InstrumentThemePackage.Manifest
         let file: URL
         let thumbnail: UIImage?
+        let digest: String
         var name: String { manifest.name }
         var version: String { manifest.themeVersion }
         var canRollBack: Bool { FileManager.default.fileExists(atPath: file.appendingPathExtension("previous").path) }
+        var actionsApproved: Bool {
+            (UserDefaults.standard.dictionary(forKey: InstrumentThemeStore.approvalsKey)?[id] as? String) == digest
+        }
+
+        @MainActor
+        func setActionsApproved(_ approved: Bool) {
+            let defaults = UserDefaults.standard
+            var approvals = defaults.dictionary(forKey: InstrumentThemeStore.approvalsKey) ?? [:]
+            approvals[id] = approved ? digest : nil
+            defaults.set(approvals, forKey: InstrumentThemeStore.approvalsKey)
+        }
 
         func makeRenderer() throws -> InstrumentThemeRenderer {
-            let package = try InstrumentThemePackage(data: InstrumentThemeStore.read(file), appBuild: InstrumentThemeStore.appBuild)
+            let data = try InstrumentThemeStore.read(file)
+            guard InstrumentThemeStore.digest(data) == digest else { throw InstrumentThemePackage.Failure.archive }
+            let package = try InstrumentThemePackage(data: data, appBuild: InstrumentThemeStore.appBuild)
             return try InstrumentThemeRenderer(package: package)
         }
     }
@@ -65,7 +80,7 @@ enum InstrumentThemeStore {
         let id = identifier(package.manifest)
         guard file.lastPathComponent == id + ".dctheme" else { return nil }
         let thumbnail = UIImage(contentsOfFile: file.appendingPathExtension("png").path)
-        return Theme(id: id, manifest: package.manifest, file: file, thumbnail: thumbnail)
+        return Theme(id: id, manifest: package.manifest, file: file, thumbnail: thumbnail, digest: digest(data))
     }
 
     static func install(_ data: Data, matching entry: InstrumentThemeCatalog.Entry? = nil) throws -> Theme {
@@ -88,7 +103,7 @@ enum InstrumentThemeStore {
         }
         try data.write(to: file, options: .atomic)
         if let bytes = thumbnail?.pngData() { try? bytes.write(to: file.appendingPathExtension("png"), options: .atomic) }
-        return Theme(id: id, manifest: package.manifest, file: file, thumbnail: thumbnail)
+        return Theme(id: id, manifest: package.manifest, file: file, thumbnail: thumbnail, digest: digest(data))
     }
 
     static func rollBack(_ theme: Theme) throws -> Theme {
@@ -99,11 +114,17 @@ enum InstrumentThemeStore {
         UserDefaults.standard.set(ids, forKey: orderKey)
     }
 
+    @MainActor
     static func remove(_ theme: Theme) throws {
         let manager = FileManager.default
         for file in [theme.file, theme.file.appendingPathExtension("previous"), theme.file.appendingPathExtension("png")] {
             if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
         }
+        theme.setActionsApproved(false)
+    }
+
+    private static func digest(_ data: Data) -> String {
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     static func download(_ url: URL) async throws -> Data {

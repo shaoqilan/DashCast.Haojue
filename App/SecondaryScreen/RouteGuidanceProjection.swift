@@ -15,6 +15,8 @@ final class RouteGuidanceProjection: NSObject {
         var lastSize: InstrumentVideoProfile.Size?
         var needsRefresh = false
         var failureReported = false
+        var actionResult = InstrumentThemeData.ActionResult()
+        var pendingStartupAction: (command: InstrumentThemeAction.Command, carPlaySession: UUID)?
         let completion: ((Result<String, Error>) -> Void)?
 
         init(theme: InstrumentThemeStore.Theme, completion: ((Result<String, Error>) -> Void)?) {
@@ -45,13 +47,12 @@ final class RouteGuidanceProjection: NSObject {
         super.init()
         receiver.routeGuidance.onChange = { [weak self] in self?.refresh() }
         data.onChange = { [weak self] in self?.refresh() }
-        NotificationCenter.default.addObserver(self, selector: #selector(buttonReceived(_:)),
-                                               name: InstrumentThemeEvents.buttonNotification, object: nil)
     }
 
     var activeThemeID: String? { active?.theme.id }
     var pendingThemeID: String? { pending?.theme.id ?? loadingThemeID }
     var instrumentConnected: Bool { receiver?.instrumentConnected == true }
+    var activeThemeManifestID: String? { active?.theme.manifest.identifier }
 
     /// 编排界面和所有切换入口共用同一份顺序，修改后同步供本次连接使用。
     func updateArrangement(_ edit: (inout SecondaryScreenArrangement) -> Void) {
@@ -81,15 +82,20 @@ final class RouteGuidanceProjection: NSObject {
         onChange?()
         var snapshot = snapshot(for: receiver, theme: theme)
         snapshot.event = .init()
+        snapshot.actionResult = .init()
+        let startupSession = receiver.themeCarPlaySessionID
         selection.session.draw(data: snapshot, size: receiver.instrumentVideoSize) { [weak self, weak receiver, weak selection] result in
             guard let self, let receiver, let selection, self.pending === selection else { return }
             switch result {
-            case .success(let pixels):
-                receiver.beginSecondaryScreen(id: selection.id, frame: CIImage(cgImage: pixels), carPlay: selection.carPlay) { [weak self, weak selection] result in
+            case .success(let output):
+                receiver.beginSecondaryScreen(id: selection.id, frame: CIImage(cgImage: output.image), carPlay: selection.carPlay) { [weak self, weak selection] result in
                     guard let self, let selection, self.pending === selection else { return }
                     switch result {
                     case .success:
                         self.activate(selection)
+                        if let action = output.startupAction {
+                            self.executeStartup(action, selection: selection, carPlaySession: startupSession)
+                        }
                         self.finish(selection, result: .success(selection.theme.name))
                     case .failure(let error):
                         self.finish(selection, result: .failure(error))
@@ -228,9 +234,9 @@ final class RouteGuidanceProjection: NSObject {
         active.session.draw(data: snapshot, size: size, carPlayFrame: carPlayFrame) { [weak self, weak active] result in
             guard let self, let active, self.active === active else { return }
             switch result {
-            case .success(let image):
+            case .success(let output):
                 active.failureReported = false
-                self.frame = CIImage(cgImage: image)
+                self.frame = CIImage(cgImage: output.image)
                 self.offerFrame()
             case .failure(let error):
                 if !active.failureReported {
@@ -250,7 +256,10 @@ final class RouteGuidanceProjection: NSObject {
                                                       carPlayConnected: receiver.routeGuidance.connected,
                                                       instrumentConnected: receiver.instrumentConnected,
                                                       darkMode: UIScreen.main.traitCollection.userInterfaceStyle == .dark)
-        return data.snapshot(input: input, manifest: theme.manifest)
+        var snapshot = data.snapshot(input: input, manifest: theme.manifest)
+        snapshot.carPlay = receiver.themeCarPlayState
+        snapshot.actionResult = active?.actionResult ?? .init()
+        return snapshot
     }
 
     private func offerFrame() {
@@ -275,8 +284,102 @@ final class RouteGuidanceProjection: NSObject {
         frame = nil
     }
 
-    @objc private func buttonReceived(_ notification: Notification) {
-        guard let key = notification.object as? String else { return }
-        data.receive(key)
+    /// 只有当前投屏主题声明并绑定的操作才能进入主题。
+    func receiveButton(_ key: String, themeID: String, source: String, gesture: String? = nil) -> Bool {
+        guard let active, let receiver, receiver.instrumentConnected, active.theme.manifest.identifier == themeID,
+              let binding = active.theme.manifest.actions?.first(where: { $0.id == key }) else { return false }
+        data.receive(key, source: source, gesture: gesture, pageStep: binding.pageStep ?? 0)
+        let snapshot = snapshot(for: receiver, theme: active.theme)
+        let submitted = active.session.submitAction(data: snapshot) { [weak self, weak active] result in
+            guard let self, let active, self.active === active else { return }
+            switch result {
+            case .success(let action):
+                if let action { self.executeButton(action, key: key, selection: active) }
+                else {
+                    active.lastData = nil
+                    self.refresh()
+                }
+            case .failure:
+                self.recordAction("failed", key: key, selection: active)
+            }
+        }
+        if !submitted { recordAction("busy", key: key, selection: active) }
+        return true
+    }
+
+    func carPlayStateChanged() {
+        if let active, let pending = active.pendingStartupAction, let receiver {
+            if receiver.themeCarPlaySessionID != pending.carPlaySession ||
+                !active.theme.actionsApproved {
+                active.pendingStartupAction = nil
+                recordAction(active.theme.actionsApproved ? "notReady" : "denied", key: "onStart", selection: active)
+            } else if receiver.themeCarPlayState.commandReady {
+                active.pendingStartupAction = nil
+                let status = receiver.requestThemeCarPlayCommand(pending.command) ? "accepted" : "notReady"
+                recordAction(status, key: "onStart", selection: active)
+            }
+        }
+        refresh()
+    }
+
+    private func executeStartup(_ action: InstrumentThemeAction, selection: Selection, carPlaySession: UUID?) {
+        guard selection.theme.actionsApproved, selection.theme.manifest.permissions?.contains(.carPlayStartup) == true,
+              action.kind == .carPlay, let command = action.command, command == .maps || command == .nowPlaying else {
+            recordAction("denied", key: "onStart", selection: selection)
+            return
+        }
+        guard let receiver, let carPlaySession, receiver.themeCarPlaySessionID == carPlaySession,
+              receiver.themeCarPlayState.state == .running else {
+            recordAction("notReady", key: "onStart", selection: selection)
+            return
+        }
+        if receiver.themeCarPlayState.commandReady {
+            let status = receiver.requestThemeCarPlayCommand(command) ? "accepted" : "notReady"
+            recordAction(status, key: "onStart", selection: selection)
+        } else if action.whenReady == true {
+            selection.pendingStartupAction = (command, carPlaySession)
+            recordAction("waiting", key: "onStart", selection: selection)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak selection] in
+                guard let self, let selection, self.active === selection, selection.pendingStartupAction != nil else { return }
+                selection.pendingStartupAction = nil
+                self.recordAction("notReady", key: "onStart", selection: selection)
+            }
+        } else {
+            recordAction("notReady", key: "onStart", selection: selection)
+        }
+    }
+
+    private func executeButton(_ action: InstrumentThemeAction, key: String, selection: Selection) {
+        let permission: InstrumentThemePackage.Manifest.Permission = action.kind == .carPlay ? .carPlayCommands : .carPlaySession
+        guard let receiver, selection.theme.actionsApproved, selection.theme.manifest.permissions?.contains(permission) == true else {
+            recordAction("denied", key: key, selection: selection)
+            return
+        }
+        do {
+            switch action.kind {
+            case .carPlay:
+                guard let command = action.command else {
+                    recordAction("failed", key: key, selection: selection)
+                    return
+                }
+                recordAction(receiver.requestThemeCarPlayCommand(command) ? "accepted" : "notReady", key: key, selection: selection)
+            case .startCarPlay:
+                try receiver.automationStartCarPlay()
+                recordAction("accepted", key: key, selection: selection)
+            case .stopCarPlay:
+                if receiver.themeCarPlayState.state != .stopped { receiver.automationStopCarPlay() }
+                recordAction("accepted", key: key, selection: selection)
+            }
+        } catch {
+            recordAction("failed", key: key, selection: selection)
+            RuntimeDiagnostics.shared.record("[主题操作] CarPlay 启动失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func recordAction(_ status: String, key: String, selection: Selection) {
+        selection.actionResult = .init(status: status, key: key)
+        selection.lastData = nil
+        RuntimeDiagnostics.shared.record("[主题操作] \(selection.theme.name) · \(key) · \(status)")
+        refresh()
     }
 }

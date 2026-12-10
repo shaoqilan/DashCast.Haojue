@@ -46,6 +46,7 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         var name: String
         var feature: Feature?
         var bindings: [String: [CarPlayButtonAction: Data]] = [:]
+        var themeBindings: [String: [ThemeButtonReference: Data]]?
     }
 
     static let shared = BLEButtonMapping()
@@ -86,6 +87,17 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
     var bindings: [CarPlayButtonAction: Data] {
         guard let selected, let feature else { return [:] }
         return profiles[selected]?.bindings[feature.key] ?? [:]
+    }
+    var themeBindings: [ThemeButtonReference: Data] {
+        guard let selected, let feature else { return [:] }
+        return profiles[selected]?.themeBindings?[feature.key] ?? [:]
+    }
+
+    func value(for target: CarPlayButtonTarget) -> Data? {
+        switch target {
+        case .standard(let action): return bindings[action]
+        case .theme(let action): return themeBindings[action]
+        }
     }
 
     func startCapture(owner: AnyObject, onCapture: @escaping (Data) -> Void) {
@@ -180,10 +192,36 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
         if let value, let conflict = bindings.first(where: { $0.key != action && $0.value == value }) {
             throw ConfigurationError("这个键值已绑定「\(conflict.key.title)」。")
         }
+        if let value, themeBindings.values.contains(value) {
+            throw ConfigurationError("这个键值已绑定主题操作。")
+        }
         bindings[action] = value
         profiles[selected]?.bindings[feature.key] = bindings
         saveProfiles()
         publish()
+    }
+
+    func assignTarget(_ value: Data?, to target: CarPlayButtonTarget) throws {
+        switch target {
+        case .standard(let action): try assign(value, to: action)
+        case .theme(let action):
+            guard let selected, let feature, var profile = profiles[selected] else {
+                throw ConfigurationError("请先选择按键特征。")
+            }
+            if let value, bindings.values.contains(value) || themeBindings.contains(where: {
+                $0.key != action && $0.key.themeID == action.themeID && $0.value == value
+            }) {
+                throw ConfigurationError("这个键值已绑定其他操作。")
+            }
+            var byFeature = profile.themeBindings ?? [:]
+            var values = byFeature[feature.key] ?? [:]
+            values[action] = value
+            byFeature[feature.key] = values
+            profile.themeBindings = byFeature
+            profiles[selected] = profile
+            saveProfiles()
+            publish()
+        }
     }
 
     private func connect(_ device: CBPeripheral, using central: CBCentralManager) {
@@ -358,8 +396,13 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
             onCapture(value)
             return
         }
-        guard ButtonMappingDevice.current == .bluetooth,
-              let action = bindings.first(where: { $0.value == value })?.key else { return }
+        guard ButtonMappingDevice.current == .bluetooth else { return }
+        if let activeID = DashCastAutomationAccess.activeThemeIDForButtons,
+           let target = themeBindings.first(where: { $0.key.themeID == activeID && $0.value == value })?.key {
+            _ = DashCastAutomationAccess.requestThemeButton(target.key, themeID: target.themeID, source: "ble")
+            return
+        }
+        guard let action = bindings.first(where: { $0.value == value })?.key else { return }
         if action == .cycleSecondaryScreen {
             let submitted = DashCastAutomationAccess.requestSecondaryScreenCycle { result in
                 switch result {
@@ -369,7 +412,6 @@ final class BLEButtonMapping: NSObject, @preconcurrency CBCentralManagerDelegate
             }
             if !submitted { RuntimeDiagnostics.shared.record("[蓝牙按键] 仪表未连接，未切换副屏") }
         } else if let commands = action.eventCommands {
-            NotificationCenter.default.post(name: InstrumentThemeEvents.buttonNotification, object: action.rawValue)
             _ = DashCastAutomationAccess.buttonListener.onCarPlayRequest?(action.title, commands)
         }
     }

@@ -30,7 +30,9 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
     func start(_ manifest: InstrumentThemePackage.Manifest) {
         stop()
         sources = manifest.sources ?? []
-        if sources.contains(.buttons) { events = InstrumentThemeEvents(pageCount: manifest.pageCount ?? 1) }
+        if manifest.actions?.isEmpty == false {
+            events = InstrumentThemeEvents(pageCount: manifest.pageCount ?? 1)
+        }
         if sources.contains(.system) {
             batteryWasEnabled = UIDevice.current.isBatteryMonitoringEnabled
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -51,9 +53,9 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
         batteryWasEnabled = nil
     }
 
-    func receive(_ key: String) {
+    func receive(_ key: String, source: String, gesture: String?, pageStep: Int) {
         guard events != nil else { return }
-        events?.receive(key, at: ProcessInfo.processInfo.systemUptime)
+        events?.receive(key, at: ProcessInfo.processInfo.systemUptime, source: source, gesture: gesture, pageStep: pageStep)
         onChange?()
     }
 
@@ -83,7 +85,7 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
             data.instrumentConnected = input.instrumentConnected
             data.carPlayConnected = input.carPlayConnected
         }
-        if enabled.contains(.buttons), let events { data.event = events.snapshot }
+        if let events { data.event = events.snapshot }
         return data
     }
 

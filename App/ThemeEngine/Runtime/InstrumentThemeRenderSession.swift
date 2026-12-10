@@ -3,6 +3,11 @@ import UIKit
 
 /// 单次展示只有一条绘图队列，同时只处理一个请求。
 final class InstrumentThemeRenderSession {
+    struct Frame {
+        let image: CGImage
+        let startupAction: InstrumentThemeAction?
+    }
+
     private let theme: InstrumentThemeStore.Theme
     private let queue = DispatchQueue(label: "DashCast.ThemeEngine.render", qos: .userInitiated)
     private let started = ProcessInfo.processInfo.systemUptime
@@ -11,6 +16,7 @@ final class InstrumentThemeRenderSession {
     private var videoRevision: UInt64?
     private var videoImage: UIImage?
     private(set) var busy = false
+    private var pendingActions = 0
 
     init(theme: InstrumentThemeStore.Theme) {
         self.theme = theme
@@ -18,7 +24,7 @@ final class InstrumentThemeRenderSession {
 
     func draw(data: InstrumentThemeData, size: InstrumentVideoProfile.Size,
               carPlayFrame: EasyConnSender.SecondaryScreenCarPlay.Frame? = nil,
-              completion: @escaping @MainActor (Result<CGImage, Error>) -> Void) {
+              completion: @escaping @MainActor (Result<Frame, Error>) -> Void) {
         guard !busy else { return }
         busy = true
         let now = ProcessInfo.processInfo.systemUptime
@@ -37,13 +43,27 @@ final class InstrumentThemeRenderSession {
                                                         carPlayImage: self.videoImage)?.cgImage else {
                     throw InstrumentThemePackage.Failure.script
                 }
-                return pixels
+                return Frame(image: pixels, startupAction: self.renderer?.startupAction)
             }
             DispatchQueue.main.async {
                 self.busy = false
                 completion(result)
             }
         }
+    }
+
+    func submitAction(data: InstrumentThemeData,
+                      completion: @escaping @MainActor (Result<InstrumentThemeAction?, Error>) -> Void) -> Bool {
+        guard pendingActions < 8 else { return false }
+        pendingActions += 1
+        queue.async {
+            let result: Result<InstrumentThemeAction?, Error> = Result { try self.renderer?.action(for: data) }
+            DispatchQueue.main.async {
+                self.pendingActions -= 1
+                completion(result)
+            }
+        }
+        return true
     }
 }
 

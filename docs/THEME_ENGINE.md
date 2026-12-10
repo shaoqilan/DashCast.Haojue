@@ -12,12 +12,13 @@
   "identifier": "example.navigation",
   "name": "导航仪表",
   "themeVersion": "1.0.0",
-  "minAppBuild": 128,
   "width": 800,
   "height": 384,
   "background": "#0A141F",
   "fps": 24,
-  "sources": ["navigation", "gps", "system", "buttons"],
+  "sources": ["navigation", "gps", "system"],
+  "minAppBuild": 133,
+  "actions": [{ "id": "nextPage", "title": "下一页", "pageStep": 1 }],
   "pageCount": 2,
   "backgroundResource": {
     "asset": "assets/background.mp4",
@@ -38,14 +39,16 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 | media | title、artist、playing |
 | vehicle | available、rpm、gear、fuel |
 | system | time、darkMode、battery、instrumentConnected、carPlayConnected |
-| event | key、page、previousPage、sequence |
+| event | key、source、gesture、page、previousPage、sequence |
+| carPlay | state、videoReady、commandReady |
+| actionResult | status、key |
 | theme | version、name、identifier、themeVersion、minAppBuild、width、height、background、fps、pageCount、sources、backgroundResource |
 
-距离数字以米表示，剩余时间数字以秒表示。GPS 速度以 km/h 表示，displaySpeed 是逐帧平滑的速度。主题声明 gps 后，App 在主题投屏时启用定位，需要用户授权。缺失的数值与状态返回 null，缺失的显示文字返回空串。目前主题的媒体播放状态来自 CarPlay。车辆模型预留 OBD 字段，目前没有 OBD 实时采集。映射到上一项、下一项、左、右的 BLE 按键可循环切换主题页，现有 CarPlay 按键映射仍正常执行。
+距离数字以米表示，剩余时间数字以秒表示。GPS 速度以 km/h 表示，displaySpeed 是逐帧平滑的速度。主题声明 gps 后，App 在主题投屏时启用定位，需要用户授权。缺失的数值与状态返回 null，缺失的显示文字返回空串。目前主题的媒体播放状态来自 CarPlay。车辆模型预留 OBD 字段，目前没有 OBD 实时采集。主题按键事件来自当前主题声明并绑定的自定义操作。
 
 ### 当前主题信息
 
-从 App Build 132 起，`render` 和 `onStart` 都能通过只读的 `data.theme` 访问当前主题的配置。使用这个接口的主题应将 `minAppBuild` 设为 132 或更高。
+从 App Build 132 起，脚本可以通过只读的 `data.theme` 访问当前主题的配置。Build 133 起可通过 `context.data.theme` 读取同一份数据。
 
 - `width` 和 `height` 是主题逻辑画布的尺寸，`version` 是主题包格式版本，`themeVersion` 是主题自身的版本。
 - 省略 `pageCount` 时读取到 `1`，省略 `fps` 时读取到 `0`。当前页仍由 `data.event.page` 提供，从 `0` 开始。省略 `minAppBuild` 时读取到 `null`。
@@ -53,10 +56,10 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 - `data.theme.backgroundResource` 提供 `asset`、`fit`、`poster`。未配置背景资源时三个字段均为 `null`。已配置背景资源时，`fit` 默认是 `cover`，未设置的 `poster` 为 `null`。
 
 ```javascript
-function render(ctx, data, frame) {
-    ctx.text({
-        content: data.theme.name + " · " + (data.event.page + 1) + "/" + data.theme.pageCount,
-        box: { x: 16, y: 16, width: data.theme.width - 32, height: 40 },
+function render(context) {
+    context.ctx.text({
+        content: context.data.theme.name + " · " + (context.data.event.page + 1) + "/" + context.data.theme.pageCount,
+        box: { x: 16, y: 16, width: context.data.theme.width - 32, height: 40 },
         fontSize: 24, color: "#FFFFFF"
     });
 }
@@ -65,15 +68,15 @@ function render(ctx, data, frame) {
 ## 脚本与动画
 
 ```javascript
-function render(ctx, data, frame) {
-    const v_alpha = Animation.pulse({ time: frame.time, period: 1200 });
-    ctx.save({});
-    ctx.setAlpha({ alpha: v_alpha });
-    if (data.navigation.active) ctx.symbol({ name: data.navigation.direction || "location.fill",
+function render(context) {
+    const v_alpha = Animation.pulse({ time: context.frame.time, period: 1200 });
+    context.ctx.save({});
+    context.ctx.setAlpha({ alpha: v_alpha });
+    if (context.data.navigation.active) context.ctx.symbol({ name: context.data.navigation.direction || "location.fill",
         x: 40, y: 45, width: 110, height: 110, color: "#4AD9BA" });
-    ctx.restore({});
-    ctx.text({
-        content: data.navigation.distanceText || data.navigation.title,
+    context.ctx.restore({});
+    context.ctx.text({
+        content: context.data.navigation.distanceText || context.data.navigation.title,
         box: { x: 175, y: 45, width: 565, height: 100, backgroundColor: "#172636", cornerRadius: 12 },
         offset: { x: 12, y: 8 },
         fontSize: 56, color: "#FFFFFF", align: "left", verticalAlign: "top"
@@ -126,7 +129,7 @@ frame.time 和 frame.pageTime 以毫秒表示，frame.deltaTime 以秒表示。�
 此接口从 App Build 131 起可用。在 `manifest.json` 的 `sources` 中加入 `"carplay"`，将 `minAppBuild` 设为 131 或更高，再在 `render` 中加入以下指令。
 
 ```js
-ctx.carplay({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
+context.ctx.carplay({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
 ```
 
 `contain` 是默认值，等比显示完整画面，留空处透出之前绘制的内容。`cover` 等比铺满矩形并裁切超出的边缘，`stretch` 拉伸到指定尺寸。绘图按脚本顺序执行。将视频矩形设成全画布，再用 `ctx.rect`、`ctx.text` 等指令绘制叠加内容。可通过 `ctx.setAlpha` 设置半透明效果。
@@ -153,7 +156,7 @@ Windows 主题编辑器及 App 的示例预览会在指定矩形中显示「等�
 等待导航或 App 未识别转向时，`data.navigation.direction` 可能为空。使用自定义图标时，把图片放入 `assets/`，用 `ctx.image` 指定完整的包内路径。可在脚本中用转向名称选择相应图片，例如：
 
 ```javascript
-if (data.navigation.direction === "arrow.turn.up.right") ctx.image({
+if (context.data.navigation.direction === "arrow.turn.up.right") context.ctx.image({
     asset: "assets/turn-right.png", x: 40, y: 45, width: 110, height: 110, fit: "contain"
 });
 ```
@@ -162,23 +165,76 @@ if (data.navigation.direction === "arrow.turn.up.right") ctx.image({
 
 ## 启动事件
 
-`onStart(state, data)` 是可选函数。每次开启主题预览或开始一次新的仪表投屏时，首次绘制前各执行一次。安装时会单独用示例数据校验。启动时读取的是引擎已有的快照，GPS 和导航后续更新仍通过 `render` 提供。
+`onStart(context)` 是可选函数。每次开启主题预览或开始一次主题投屏时，首次绘制前执行一次。安装时会单独用示例数据校验。启动时读取的是引擎已有的快照，GPS 和导航后续更新通过 `render` 提供。
 
 ```javascript
-function onStart(state, data) {
-state.set({ key: "v_delay", value: 180 });
-if (data.system.instrumentConnected) state.setPage({ page: 1 });
+function onStart(context) {
+context.state.set({ key: "v_delay", value: 180 });
+if (context.data.system.instrumentConnected) context.state.setPage({ page: 1 });
 }
 
-function render(ctx, data, frame) {
-const v_progress = Animation.easeInOut({ progress: (frame.time - (frame.state.v_delay || 0)) / 300 });
-ctx.setAlpha({ alpha: v_progress });
-ctx.text({ content: data.event.page === 0 ? "导航" : "仪表",
+function render(context) {
+const v_progress = Animation.easeInOut({ progress: (context.frame.time - (context.frame.state.v_delay || 0)) / 300 });
+context.ctx.setAlpha({ alpha: v_progress });
+context.ctx.text({ content: context.data.event.page === 0 ? "导航" : "仪表",
     box: { x: 24, y: 24, width: 200, height: 44 }, fontSize: 28, color: "#FFFFFF" });
 }
 ```
 
-`state.setPage` 设置从 0 开始的初始页，范围由 `pageCount` 决定，后续 BLE 按键从该页继续切换。`state.set` 可保存最多 16 个以 `v_` 开头的数值，绘图时通过 `frame.state` 读取。状态只在本次会话内有效。启动脚本与绘图脚本使用同一套受限表达式，资源与网络请求仍由 App 管理。
+`context.state.setPage` 设置从 0 开始的初始页，范围由 `pageCount` 决定。
+
+## 自定义按键与 CarPlay 操作
+
+Build 133 起，`render`、`onStart` 和 `onAction` 各接收一个 `context` 对象。现有主题的 `render(ctx, data, frame)` 和 `onStart(state, data)` 仍可执行。
+
+| 函数 | context 字段 |
+| --- | --- |
+| `render` | `ctx`、`data`、`frame` |
+| `onStart` | `state`、`data`、`actions` |
+| `onAction` | `state`、`data`、`frame.state`、`actions` |
+
+在 `manifest.json` 的 `actions` 中声明自定义操作，每项填写 `id` 和显示用的 `title`。多页主题可以加 `pageStep: -1` 或 `pageStep: 1`，按下时按总页数循环切换。主题安装后，在蓝牙按键映射或音频按键映射中选择「主题名 · 操作名」。只有当前投屏主题的自定义操作会更新 `data.event` 并触发 `onAction`。App 和 CarPlay 的内置映射继续执行对应功能。
+
+`data.event.key` 是清单中的操作 ID。`source` 是 `ble` 或 `mediaButton`，音频按键的 `gesture` 是 `single` 或 `double`。蓝牙按键的 `gesture` 为 `null`。`page` 和 `previousPage` 从 0 开始，`sequence` 每次自定义操作递增。
+
+`onStart` 和 `onAction` 可通过 `context.state.set` 写入最多 16 个以 `v_` 开头的数值。`render` 通过 `context.frame.state` 读取最近提交的状态。按键完成后，即使静态主题也会重新绘制。状态在本次主题运行期间有效。
+
+```javascript
+function onAction(context) {
+    if (context.data.event.key === "countPress") context.state.set({
+        key: "v_count", value: (context.frame.state.v_count || 0) + 1
+    });
+}
+
+function render(context) {
+    context.ctx.text({ content: "按键次数 " + (context.frame.state.v_count || 0),
+        box: { x: 24, y: 24, width: 260, height: 44 }, fontSize: 28, color: "#FFFFFF" });
+}
+```
+
+这个示例的清单应包含 `"minAppBuild": 133` 及 `"actions": [{ "id": "countPress", "title": "按键计数" }]`。
+
+### CarPlay 操作
+
+在清单的 `permissions` 中声明所需权限。用户可以在副屏主题列表中授权或撤销。安装内容变化后，主题需要重新获得授权。
+
+| 权限 | 调用 |
+| --- | --- |
+| `carPlay.session` | `onAction` 中调用 `context.actions.startCarPlay({})` 或 `context.actions.stopCarPlay({})` |
+| `carPlay.commands` | `onAction` 中调用 `context.actions.carPlay({ command })` |
+| `carPlay.startup` | `onStart` 中调用 `context.actions.carPlay({ command, whenReady })`，命令可为 `maps` 或 `nowPlaying` |
+
+命令包括 `home`、`maps`、`nowPlaying`、`previousItem`、`select`、`nextItem`、`previousTrack`、`playPause`、`nextTrack`、`up`、`down`、`left`、`right`。每次回调最多提交一个操作。通过 `data.carPlay.commandReady` 可以读取当前能否发送指令。
+
+要在 CarPlay 已连接时启动主题并打开地图，在清单声明 `"permissions": ["carPlay.startup"]`，并加入以下启动函数。主题首帧投屏后，App 会尝试执行请求。`whenReady: true` 允许在同一次 CarPlay 连接中等待命令通道，最多 5 秒。
+
+```javascript
+function onStart(context) {
+    if (context.data.carPlay.state === "running") context.actions.carPlay({ command: "maps", whenReady: true });
+}
+```
+
+`data.actionResult.status` 提供最近一次操作结果，可为 `accepted`、`waiting`、`notReady`、`denied`、`failed`、`busy`。编辑器预览可模拟 CarPlay 状态、主题按键和操作结果。
 
 ## 主题源
 

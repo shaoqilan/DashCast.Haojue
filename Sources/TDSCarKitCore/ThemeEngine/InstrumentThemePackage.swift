@@ -11,6 +11,26 @@ struct InstrumentThemePackage: Equatable {
     struct Manifest: Decodable, Equatable {
         enum Source: String, CaseIterable, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons, carplay }
 
+        enum Permission: String, Decodable, Hashable {
+            case carPlaySession = "carPlay.session"
+            case carPlayCommands = "carPlay.commands"
+            case carPlayStartup = "carPlay.startup"
+
+            var title: String {
+                switch self {
+                case .carPlaySession: return "按键启动或停止 CarPlay"
+                case .carPlayCommands: return "按键发送 CarPlay 指令"
+                case .carPlayStartup: return "投屏开始时打开 CarPlay 地图或媒体"
+                }
+            }
+        }
+
+        struct Action: Decodable, Hashable {
+            let id: String
+            let title: String
+            let pageStep: Int?
+        }
+
         struct Background: Decodable, Equatable {
             enum Fit: String, Decodable, Equatable { case cover, contain, stretch }
             let asset: String
@@ -30,6 +50,8 @@ struct InstrumentThemePackage: Equatable {
         let sources: Set<Source>?
         let backgroundResource: Background?
         let pageCount: Int?
+        let permissions: Set<Permission>?
+        let actions: [Action]?
 
         /// 供主题脚本读取的配置，使用与渲染器一致的默认值。
         var scriptValues: [String: Any] {
@@ -63,11 +85,19 @@ struct InstrumentThemePackage: Equatable {
         do { manifest = try JSONDecoder().decode(Manifest.self, from: json) }
         catch { throw Failure.manifest }
         guard manifest.version == 2 else { throw Failure.version }
+        let actions = manifest.actions ?? []
         guard (200...2048).contains(manifest.width), (120...2048).contains(manifest.height),
               (1...48).contains(manifest.name.count), (1...24).contains(manifest.themeVersion.count),
               manifest.identifier.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"#, options: .regularExpression) != nil,
               Self.colorValue(manifest.background) != nil, Self.validMinimumAppBuild(manifest.minAppBuild),
-              (0...60).contains(manifest.fps ?? 0), (1...8).contains(manifest.pageCount ?? 1) else { throw Failure.manifest }
+              (0...60).contains(manifest.fps ?? 0), (1...8).contains(manifest.pageCount ?? 1),
+              actions.count <= 16, Set(actions.map(\.id)).count == actions.count,
+              actions.allSatisfy({
+                  $0.id.range(of: #"\A[A-Za-z][A-Za-z0-9_]{0,31}\z"#, options: .regularExpression) != nil &&
+                  (1...32).contains($0.title.trimmingCharacters(in: .whitespacesAndNewlines).count) &&
+                  $0.title.rangeOfCharacter(from: .controlCharacters) == nil &&
+                  ($0.pageStep.map { $0 == -1 || $0 == 1 } ?? true)
+              }) else { throw Failure.manifest }
 
         if let appBuild, let minimum = manifest.minAppBuild, appBuild < minimum {
             throw Failure.requiresAppBuild(minimum)

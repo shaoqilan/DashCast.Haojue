@@ -83,6 +83,7 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         return saved
     }()
     private var clicks = CarPlayButtonClicks()
+    private var lastThemeIDForInput: String?
     var onCarPlayRequest: ((String, [[String: Any]]) -> Bool)?
     var onButtonFeedback: ((CarPlayInputButton?) -> Void)?
 
@@ -119,6 +120,12 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
         return mapping.binding(for: action)
     }
 
+    var themeBindings: [ThemeButtonReference: CarPlayButtonBinding] { mapping.themeBindings }
+
+    func binding(for target: CarPlayButtonTarget) -> CarPlayButtonBinding? {
+        return mapping.binding(for: target)
+    }
+
     /// 清除实验页的内存记录，监听和映射继续运行。
     func clearEvents() {
         events.removeAll()
@@ -126,8 +133,12 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     }
 
     func assign(_ binding: CarPlayButtonBinding?, to action: CarPlayButtonAction) throws {
+        try assignTarget(binding, to: .standard(action))
+    }
+
+    func assignTarget(_ binding: CarPlayButtonBinding?, to target: CarPlayButtonTarget) throws {
         var updated = mapping
-        guard updated.assign(binding, to: action) else {
+        guard updated.assignTarget(binding, to: target) else {
             let existing = binding.flatMap { mapping.action(for: $0) }
             throw ConfigurationError("「\(binding?.title ?? "该按键")」已绑定「\(existing?.title ?? "其他操作")」，请先修改原绑定。")
         }
@@ -540,16 +551,29 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
     /// 第一击立即执行单击；第二击命中双击时可按偏好执行两个动作。
     private func handleInput(_ button: CarPlayInputButton, at receivedAt: DispatchTime) {
         guard ButtonMappingDevice.current == .media else { return }
+        let themeID = DashCastAutomationAccess.activeThemeIDForButtons
+        if lastThemeIDForInput != themeID {
+            clicks = CarPlayButtonClicks()
+            lastThemeIDForInput = themeID
+        }
         let mediaListening = isMediaListening
         let round = generation
         let isVolume = button == .volumeUp || button == .volumeDown
-        let doubleAction = mapping.resolvedAction(for: button, doubleClick: true, mediaListening: mediaListening)
+        let doubleAction = mapping.resolvedTarget(for: button, doubleClick: true, mediaListening: mediaListening, themeID: themeID)
         let doubleClick = clicks.isDoubleClick(button, at: receivedAt,
             intervalMilliseconds: doubleClickIntervalMilliseconds, hasDoubleAction: doubleAction != nil)
-        let singleAction = mapping.resolvedAction(for: button, mediaListening: mediaListening)
+        let singleAction = mapping.resolvedTarget(for: button, doubleClick: false, mediaListening: mediaListening, themeID: themeID)
         var shouldRestoreVolume = isVolume && mediaListening
-        func execute(_ action: CarPlayButtonAction, press: String) {
-            let submitted = perform(action, button: button, input: "\(button.title) · \(press)")
+        func execute(_ target: CarPlayButtonTarget, double: Bool) {
+            let input = "\(button.title) · \(double ? "双击" : "单击")"
+            let submitted: Bool
+            switch target {
+            case .standard(let action): submitted = perform(action, button: button, input: input)
+            case .theme(let action):
+                submitted = DashCastAutomationAccess.requestThemeButton(action.key, themeID: action.themeID,
+                    source: "mediaButton", gesture: double ? "double" : "single")
+                recordEvent(input, actionTitle: action.key, result: submitted ? "已交给当前主题" : "主题未就绪")
+            }
             if submitted && shouldRestoreVolume && generation == round {
                 shouldRestoreVolume = false
                 restoreOriginalVolume()
@@ -558,12 +582,12 @@ final class CarPlayButtonListener: NSObject, AVAudioPlayerDelegate {
 
         if !doubleClick || keepsSingleClickOnDoubleClick {
             if let singleAction {
-                execute(singleAction, press: "单击")
+                execute(singleAction, double: false)
             } else if !doubleClick {
                 recordEvent("\(button.title) · 单击", actionTitle: nil, result: "未绑定操作")
             }
         }
-        if doubleClick, let doubleAction { execute(doubleAction, press: "双击") }
+        if doubleClick, let doubleAction { execute(doubleAction, double: true) }
     }
 
     /// 执行一个映射并返回是否已提交投屏或 CarPlay 操作。

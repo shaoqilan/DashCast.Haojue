@@ -1,5 +1,28 @@
 import UIKit
 
+private struct ButtonMappingOption: Sendable {
+    let target: CarPlayButtonTarget
+    let title: String
+
+    static func installedThemes() -> [ButtonMappingOption] {
+        InstrumentThemeStore.load().flatMap { theme in
+            (theme.manifest.actions ?? []).map {
+                ButtonMappingOption(target: .theme(.init(themeID: theme.manifest.identifier, key: $0.id)),
+                                    title: "\(theme.name) · \($0.title)")
+            }
+        }
+    }
+
+    static func options(_ builtIn: [CarPlayButtonAction], themes: [ButtonMappingOption],
+                        saved: [ThemeButtonReference]) -> [ButtonMappingOption] {
+        let known = Set(themes.map(\.target))
+        let missing = saved.filter { !known.contains(.theme($0)) }
+            .sorted { ($0.themeID, $0.key) < ($1.themeID, $1.key) }
+            .map { ButtonMappingOption(target: .theme($0), title: "\($0.themeID) · \($0.key)") }
+        return builtIn.map { ButtonMappingOption(target: .standard($0), title: $0.title) } + themes + missing
+    }
+}
+
 /// 媒体按键设置及已分配的操作。
 final class MediaButtonSettingsViewController: UITableViewController {
     private let listener = DashCastAutomationAccess.buttonListener
@@ -7,14 +30,17 @@ final class MediaButtonSettingsViewController: UITableViewController {
     private let volume = UISwitch()
     private let resume = UISwitch()
     private let feedback = UISwitch()
+    private var themeActions: [ButtonMappingOption] = []
     var onResumeChanged: ((Bool) -> Void)?
 
-    private var actions: [CarPlayButtonAction] {
-        return CarPlayButtonAction.allCases.filter { listener.binding(for: $0) != nil }
+    private var actions: [ButtonMappingOption] {
+        return ButtonMappingOption.options(CarPlayButtonAction.allCases, themes: themeActions, saved: Array(listener.themeBindings.keys))
+            .filter { listener.binding(for: $0.target) != nil }
     }
 
-    private var availableActions: [CarPlayButtonAction] {
-        return CarPlayButtonAction.allCases.filter { listener.binding(for: $0) == nil }
+    private var availableActions: [ButtonMappingOption] {
+        return ButtonMappingOption.options(CarPlayButtonAction.allCases, themes: themeActions, saved: Array(listener.themeBindings.keys))
+            .filter { listener.binding(for: $0.target) == nil }
     }
 
     init() {
@@ -43,6 +69,11 @@ final class MediaButtonSettingsViewController: UITableViewController {
         navigationController?.setNavigationBarHidden(false, animated: animated)
         refreshListeningControls()
         reloadMappings()
+        Task { [weak self] in
+            let actions = await Task.detached { ButtonMappingOption.installedThemes() }.value
+            self?.themeActions = actions
+            self?.reloadMappings()
+        }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
@@ -73,7 +104,7 @@ final class MediaButtonSettingsViewController: UITableViewController {
         } else {
             let action = actions[path.row]
             cell.textLabel?.text = action.title
-            cell.detailTextLabel?.text = listener.binding(for: action)?.title
+            cell.detailTextLabel?.text = listener.binding(for: action.target)?.title
             cell.detailTextLabel?.adjustsFontSizeToFitWidth = true
             cell.accessoryType = .disclosureIndicator
         }
@@ -103,7 +134,7 @@ final class MediaButtonSettingsViewController: UITableViewController {
         let action = actions[path.row]
         return deleteButtonMappingMenu { [weak self] in
             guard let self else { return }
-            try self.listener.assign(nil, to: action)
+            try self.listener.assignTarget(nil, to: action.target)
             self.reloadMappings()
         }
     }
@@ -119,10 +150,10 @@ final class MediaButtonSettingsViewController: UITableViewController {
         tableView.reloadData()
     }
 
-    private func edit(_ action: CarPlayButtonAction) {
-        let editor = ButtonMappingPicker(action: action, binding: listener.binding(for: action)) { [weak self] binding in
+    private func edit(_ action: ButtonMappingOption) {
+        let editor = ButtonMappingPicker(action: action.target, actionTitle: action.title, binding: listener.binding(for: action.target)) { [weak self] binding in
             guard let self else { return }
-            try self.listener.assign(binding, to: action)
+            try self.listener.assignTarget(binding, to: action.target)
             self.reloadMappings()
         }
         presentButtonEditor(editor)
@@ -176,13 +207,16 @@ final class MediaButtonSettingsViewController: UITableViewController {
 /// 蓝牙连接、通知特征和已分配的外设操作。
 final class BLEButtonSettingsViewController: UITableViewController {
     private let mapping = BLEButtonMapping.shared
+    private var themeActions: [ButtonMappingOption] = []
 
-    private var actions: [CarPlayButtonAction] {
-        return BLEButtonMapping.actions.filter { mapping.bindings[$0] != nil }
+    private var actions: [ButtonMappingOption] {
+        return ButtonMappingOption.options(BLEButtonMapping.actions, themes: themeActions, saved: Array(mapping.themeBindings.keys))
+            .filter { mapping.value(for: $0.target) != nil }
     }
 
-    private var availableActions: [CarPlayButtonAction] {
-        return BLEButtonMapping.actions.filter { mapping.bindings[$0] == nil }
+    private var availableActions: [ButtonMappingOption] {
+        return ButtonMappingOption.options(BLEButtonMapping.actions, themes: themeActions, saved: Array(mapping.themeBindings.keys))
+            .filter { mapping.value(for: $0.target) == nil }
     }
 
     init() {
@@ -202,6 +236,11 @@ final class BLEButtonSettingsViewController: UITableViewController {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         reloadMappings()
+        Task { [weak self] in
+            let actions = await Task.detached { ButtonMappingOption.installedThemes() }.value
+            self?.themeActions = actions
+            self?.reloadMappings()
+        }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
@@ -223,7 +262,7 @@ final class BLEButtonSettingsViewController: UITableViewController {
         } else {
             let action = actions[path.row]
             cell.textLabel?.text = action.title
-            cell.detailTextLabel?.text = mapping.bindings[action]?.buttonHex
+            cell.detailTextLabel?.text = mapping.value(for: action.target)?.buttonHex
             cell.detailTextLabel?.lineBreakMode = .byTruncatingTail
         }
         cell.accessoryType = .disclosureIndicator
@@ -252,7 +291,7 @@ final class BLEButtonSettingsViewController: UITableViewController {
         guard path.section == 1, path.row < actions.count else { return nil }
         let action = actions[path.row]
         return deleteButtonMappingMenu { [weak self] in
-            try self?.mapping.assign(nil, to: action)
+            try self?.mapping.assignTarget(nil, to: action.target)
         }
     }
 
@@ -262,7 +301,7 @@ final class BLEButtonSettingsViewController: UITableViewController {
         navigationController?.pushViewController(editor, animated: true)
     }
 
-    private func edit(_ action: CarPlayButtonAction) {
+    private func edit(_ action: ButtonMappingOption) {
         presentButtonEditor(BLEButtonValueEditor(mapping: mapping, action: action))
     }
 
@@ -281,15 +320,15 @@ private final class BLEButtonValueEditor: SettingsInputEditor {
     private let mapping: BLEButtonMapping
     private var awaitingFirstPress = true
 
-    init(mapping: BLEButtonMapping, action: CarPlayButtonAction) {
+    init(mapping: BLEButtonMapping, action: ButtonMappingOption) {
         self.mapping = mapping
         super.init(title: action.title, fieldLabel: "按键值", placeholder: "例如 05 11 02",
-                   keyboard: .asciiCapable, text: mapping.bindings[action]?.buttonHex ?? "",
+                   keyboard: .asciiCapable, text: mapping.value(for: action.target)?.buttonHex ?? "",
                    focusesInputOnAppearance: false) { text in
             guard let value = Data(buttonHex: text) else {
                 throw ConfigurationError("请输入完整的十六进制键值。")
             }
-            try mapping.assign(value, to: action)
+            try mapping.assignTarget(value, to: action.target)
         }
     }
 
@@ -508,12 +547,12 @@ private final class BLEButtonFeaturePicker: UITableViewController {
 /// 用可搜索的操作列表选择要添加的映射。
 private final class ButtonActionPicker: UITableViewController, UISearchResultsUpdating {
     private static let reuseIdentifier = "ButtonActionChoice"
-    private let actions: [CarPlayButtonAction]
-    private let onSelect: (CarPlayButtonAction) -> Void
-    private var visibleActions: [CarPlayButtonAction]
+    private let actions: [ButtonMappingOption]
+    private let onSelect: (ButtonMappingOption) -> Void
+    private var visibleActions: [ButtonMappingOption]
     private let noResults = UILabel()
 
-    init(actions: [CarPlayButtonAction], onSelect: @escaping (CarPlayButtonAction) -> Void) {
+    init(actions: [ButtonMappingOption], onSelect: @escaping (ButtonMappingOption) -> Void) {
         self.actions = actions
         self.onSelect = onSelect
         visibleActions = actions
@@ -589,7 +628,7 @@ private extension UITableViewController {
         present(navigation, animated: true)
     }
 
-    func chooseButtonAction(_ actions: [CarPlayButtonAction], onSelect: @escaping (CarPlayButtonAction) -> Void) {
+    func chooseButtonAction(_ actions: [ButtonMappingOption], onSelect: @escaping (ButtonMappingOption) -> Void) {
         guard !actions.isEmpty else { return }
         let picker = ButtonActionPicker(actions: actions, onSelect: onSelect)
         let navigation = UINavigationController(rootViewController: picker)

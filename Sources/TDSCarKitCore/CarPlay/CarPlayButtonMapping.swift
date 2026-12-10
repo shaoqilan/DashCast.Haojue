@@ -16,7 +16,7 @@ enum CarPlayInputButton: Int, CaseIterable, Codable {
     }
 }
 
-enum CarPlayButtonAction: String, CaseIterable, Codable {
+enum CarPlayButtonAction: String, CaseIterable, Codable, Sendable {
     case previousItem, select, nextItem, home, maps, up, down, left, right, startListening, stopListening, cycleSecondaryScreen
 
     var allowedButtons: [CarPlayInputButton] {
@@ -63,7 +63,7 @@ enum CarPlayButtonAction: String, CaseIterable, Codable {
 }
 
 /// 绑定由按键、单击或双击、媒体按键是否必须开启组成。
-struct CarPlayButtonBinding: Equatable, Encodable {
+struct CarPlayButtonBinding: Equatable, Codable {
     let button: CarPlayInputButton
     let doubleClick: Bool
     let requiresMediaListening: Bool
@@ -80,8 +80,28 @@ struct CarPlayButtonBinding: Equatable, Encodable {
     }
 }
 
+struct ThemeButtonReference: Codable, Hashable, Sendable {
+    let themeID: String
+    let key: String
+}
+
+enum CarPlayButtonTarget: Hashable, Sendable {
+    case standard(CarPlayButtonAction)
+    case theme(ThemeButtonReference)
+
+    var allowedButtons: [CarPlayInputButton] {
+        if case .standard(let action) = self { return action.allowedButtons }
+        return CarPlayInputButton.allCases
+    }
+
+    var allowsMediaCondition: Bool {
+        if case .standard(let action) = self { return action.allowsMediaCondition }
+        return true
+    }
+}
+
 struct CarPlayButtonMapping: Codable {
-    private enum CodingKeys: String, CodingKey { case bindings }
+    private enum CodingKeys: String, CodingKey { case bindings, themeBindings }
 
     /// 兼容缺少点击方式或媒体条件的旧格式。
     private struct SavedBinding: Decodable {
@@ -91,6 +111,7 @@ struct CarPlayButtonMapping: Codable {
     }
 
     private var bindings: [CarPlayButtonAction: CarPlayButtonBinding]
+    private(set) var themeBindings: [ThemeButtonReference: CarPlayButtonBinding] = [:]
 
     init() {
         bindings = [
@@ -114,6 +135,7 @@ struct CarPlayButtonMapping: Codable {
                                                requiresMediaListening: entry.requiresMediaListening ?? false)
             if action.allows(binding) { bindings[action] = binding }
         }
+        themeBindings = (try? values.decode([ThemeButtonReference: CarPlayButtonBinding].self, forKey: .themeBindings)) ?? [:]
     }
 
     func encode(to encoder: Encoder) throws {
@@ -124,6 +146,7 @@ struct CarPlayButtonMapping: Codable {
             try saved.encode(action.rawValue)
             try saved.encode(binding)
         }
+        if !themeBindings.isEmpty { try values.encode(themeBindings, forKey: .themeBindings) }
     }
 
     func binding(for action: CarPlayButtonAction) -> CarPlayButtonBinding? {
@@ -149,9 +172,47 @@ struct CarPlayButtonMapping: Codable {
         if let binding {
             guard action.allows(binding) else { return false }
             if let existing = self.action(for: binding), existing != action { return false }
+            guard !themeBindings.values.contains(binding) else { return false }
         }
         bindings[action] = binding
         return true
+    }
+
+    func binding(for target: CarPlayButtonTarget) -> CarPlayButtonBinding? {
+        switch target {
+        case .standard(let action): return binding(for: action)
+        case .theme(let action): return themeBindings[action]
+        }
+    }
+
+    mutating func assignTarget(_ binding: CarPlayButtonBinding?, to target: CarPlayButtonTarget) -> Bool {
+        switch target {
+        case .standard(let action):
+            return assign(binding, to: action)
+        case .theme(let action):
+            if let binding {
+                guard self.action(for: binding) == nil,
+                      !themeBindings.contains(where: {
+                          $0.key != action && $0.key.themeID == action.themeID && $0.value == binding
+                      }) else { return false }
+            }
+            themeBindings[action] = binding
+            return true
+        }
+    }
+
+    func resolvedTarget(for button: CarPlayInputButton, doubleClick: Bool, mediaListening: Bool,
+                        themeID: String?) -> CarPlayButtonTarget? {
+        func target(restricted: Bool) -> CarPlayButtonTarget? {
+            let binding = CarPlayButtonBinding(button: button, doubleClick: doubleClick, requiresMediaListening: restricted)
+            if let action = action(for: binding) { return .standard(action) }
+            guard let themeID, let action = themeBindings.first(where: {
+                $0.key.themeID == themeID && $0.value == binding
+            })?.key else { return nil }
+            return .theme(action)
+        }
+        if mediaListening, let restricted = target(restricted: true) { return restricted }
+        return target(restricted: false)
     }
 }
 

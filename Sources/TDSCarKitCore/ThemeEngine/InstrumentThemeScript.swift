@@ -30,6 +30,9 @@ enum InstrumentThemeScript {
         "restore": "",
         "state.set": "key value",
         "state.setPage": "page",
+        "actions.carPlay": "command whenReady",
+        "actions.startCarPlay": "",
+        "actions.stopCarPlay": "",
         "Animation.blink": "time period",
         "Animation.pulse": "time period",
         "Animation.lerp": "from to progress",
@@ -54,7 +57,9 @@ enum InstrumentThemeScript {
         "data.media.title", "data.media.artist", "data.media.playing", "data.vehicle.available", "data.vehicle.rpm",
         "data.vehicle.gear", "data.vehicle.fuel", "data.system.time", "data.system.darkMode", "data.system.battery",
         "data.system.instrumentConnected", "data.system.carPlayConnected", "data.event.key",
-        "data.event.page", "data.event.previousPage", "data.event.sequence",
+        "data.event.page", "data.event.previousPage", "data.event.sequence", "data.event.source", "data.event.gesture",
+        "data.carPlay.state", "data.carPlay.videoReady", "data.carPlay.commandReady",
+        "data.actionResult.status", "data.actionResult.key",
         "data.theme.version", "data.theme.name", "data.theme.identifier", "data.theme.themeVersion",
         "data.theme.minAppBuild", "data.theme.width", "data.theme.height", "data.theme.background",
         "data.theme.fps", "data.theme.pageCount", "data.theme.backgroundResource.asset",
@@ -68,30 +73,53 @@ enum InstrumentThemeScript {
     private enum Entry: String, Hashable {
         case render = "function render(ctx, data, frame) {"
         case start = "function onStart(state, data) {"
+        case contextRender = "function render(context) {"
+        case contextStart = "function onStart(context) {"
+        case contextAction = "function onAction(context) {"
 
-        var receiver: String { self == .render ? "ctx" : "state" }
-        var methods: [String] { self == .render ? InstrumentThemeScript.drawingMethods : ["set", "setPage"] }
+        var usesContext: Bool { self != .render && self != .start }
+        var isRender: Bool { self == .render || self == .contextRender }
+        var header: String {
+            switch self {
+            case .render, .contextRender: return Entry.render.rawValue
+            case .start: return Entry.start.rawValue
+            case .contextStart: return "function onStart(state, data, actions) {"
+            case .contextAction: return "function onAction(state, data, actions, frame) {"
+            }
+        }
+        var name: String {
+            if isRender { return "render" }
+            return self == .contextAction ? "onAction" : "onStart"
+        }
+        var methods: [String: [String]] {
+            switch self {
+            case .render, .contextRender: return ["ctx": InstrumentThemeScript.drawingMethods]
+            case .start: return ["state": ["set", "setPage"]]
+            case .contextStart: return ["state": ["set", "setPage"], "actions": ["carPlay"]]
+            case .contextAction: return ["state": ["set"], "actions": ["carPlay", "startCarPlay", "stopCarPlay"]]
+            }
+        }
     }
 
     static func validate(_ source: String, allowsCarPlay: Bool = false) throws -> String {
         let failure = InstrumentThemePackage.Failure.script
         guard source.utf8.count <= 24_576 else { throw failure }
         let lines = try statements(source)
-        guard (3...164).contains(lines.count) else { throw failure }
+        guard (3...198).contains(lines.count) else { throw failure }
         var remaining = lines[...]
-        var entries: Set<Entry> = []
+        var entries: Set<String> = []
         var result: [String] = []
         while let header = remaining.first {
-            guard let entry = Entry(rawValue: header), entries.insert(entry).inserted,
+            guard let entry = Entry(rawValue: header), entries.insert(entry.name).inserted,
                   let end = remaining.firstIndex(of: "}") else { throw failure }
             let body = remaining[remaining.index(after: remaining.startIndex)..<end]
-            guard entry == .render ? (1...128).contains(body.count) : body.count <= 32 else { throw failure }
-            result.append(header)
+            guard entry.isRender ? (1...128).contains(body.count) : body.count <= 32 else { throw failure }
+            result.append(entry.header)
             result.append(contentsOf: try validateBody(body, entry: entry, allowsCarPlay: allowsCarPlay))
             result.append("}")
             remaining = remaining[remaining.index(after: end)...]
         }
-        guard entries.contains(.render) else { throw failure }
+        guard entries.contains("render") else { throw failure }
         return result.joined(separator: "\n")
     }
 
@@ -128,7 +156,9 @@ enum InstrumentThemeScript {
         let failure = InstrumentThemePackage.Failure.script
         var locals: Set<String> = []
         var result: [String] = []
-        let prefix = entry.receiver + "."
+        let methods = entry.methods
+        let scope = entry.usesContext ? "context." : ""
+        let prefixes = methods.keys.map { scope + $0 + "." }
         for line in lines {
             if let match = variable?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
                let nameRange = Range(match.range(at: 1), in: line), let valueRange = Range(match.range(at: 2), in: line) {
@@ -142,23 +172,27 @@ enum InstrumentThemeScript {
             }
             var call = line
             var condition = ""
-            if line.hasPrefix("if ("), let split = line.range(of: ") " + prefix, options: .backwards) {
+            if line.hasPrefix("if ("),
+               let split = prefixes.compactMap({ line.range(of: ") " + $0, options: .backwards) })
+                .max(by: { $0.lowerBound < $1.lowerBound }) {
                 guard let predicate = expression(String(line[line.index(line.startIndex, offsetBy: 4)..<split.lowerBound]),
                                                  locals: locals, entry: entry) else {
                     throw failure
                 }
                 condition = "if (\(predicate)) "
-                call = prefix + String(line[split.upperBound...])
+                call = String(line[line.index(split.lowerBound, offsetBy: 2)...])
             }
-            guard call.hasPrefix(prefix), call.hasSuffix(");"), let open = call.firstIndex(of: "(") else { throw failure }
+            guard let prefix = prefixes.first(where: { call.hasPrefix($0) }),
+                  call.hasSuffix(");"), let open = call.firstIndex(of: "(") else { throw failure }
+            let receiver = String(prefix.dropFirst(scope.count).dropLast())
             let method = String(call[call.index(call.startIndex, offsetBy: prefix.count)..<open])
             let arguments = String(call[call.index(after: open)..<call.index(call.endIndex, offsetBy: -2)])
-            let schemaKey = entry == .render ? method : prefix + method
-            guard entry.methods.contains(method),
-                  method != "carplay" || allowsCarPlay,
+            let schemaKey = receiver == "ctx" ? method : receiver + "." + method
+            guard methods[receiver]?.contains(method) == true,
+                  schemaKey != "carplay" || allowsCarPlay,
                   let args = tokenize(arguments),
                   let value = objectArguments(args[...], method: schemaKey, locals: locals, entry: entry) else { throw failure }
-            result.append("\(condition)\(prefix)\(method)(\(value));")
+            result.append("\(condition)\(receiver).\(method)(\(value));")
         }
         return result
     }
@@ -192,7 +226,9 @@ enum InstrumentThemeScript {
         var index = tokens.startIndex
         var result: [String] = []
         while index < tokens.endIndex {
-            let item = tokens[index]
+            let original = tokens[index]
+            let item = entry.usesContext && original.hasPrefix("context.") ? String(original.dropFirst(8)) : original
+            if original != item && !item.hasPrefix("data.") && !item.hasPrefix("frame.") { return nil }
             if item.hasPrefix("Animation.") {
                 guard functions.contains(item), index + 1 < tokens.endIndex, tokens[index + 1] == "(",
                       let end = matchingEnd(tokens, opening: index + 1),
@@ -204,8 +240,9 @@ enum InstrumentThemeScript {
             if item == "{" || item == "}" { return nil }
             if item.first?.isLetter == true || item.first == "_" {
                 if item.hasPrefix("frame.") {
-                    guard entry == .render, fields.contains(item) ||
-                            stateField?.firstMatch(in: item, range: NSRange(item.startIndex..., in: item)) != nil else { return nil }
+                    let state = stateField?.firstMatch(in: item, range: NSRange(item.startIndex..., in: item)) != nil
+                    guard (entry.isRender && fields.contains(item)) ||
+                            ((entry.isRender || entry == .contextAction) && state) else { return nil }
                 } else {
                     guard fields.contains(item) || functions.contains(item) || locals.contains(item) else { return nil }
                 }

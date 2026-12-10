@@ -93,6 +93,31 @@ final class InstrumentThemePackageTests: XCTestCase {
         XCTAssertFalse(InstrumentThemePackage.validMinimumAppBuild(1_000_000_000))
     }
 
+    func testContextActionCanShareStateWithRender() throws {
+        let script = """
+        function onStart(context) {
+            if (context.data.carPlay.state === "running") context.actions.carPlay({ command: "maps", whenReady: true });
+        }
+        function onAction(context) {
+            if (context.data.event.key === "countPress") context.state.set({
+                key: "v_count", value: (context.frame.state.v_count || 0) + 1
+            });
+        }
+        function render(context) {
+            context.ctx.text({ content: "按键次数 " + (context.frame.state.v_count || 0),
+                box: { x: 24, y: 24, width: 260, height: 44 }, fontSize: 28, color: "#FFFFFF" });
+        }
+        """
+        let validated = try InstrumentThemeScript.validate(script)
+        XCTAssertTrue(validated.contains("function onAction(state, data, actions, frame)"))
+        XCTAssertTrue(validated.contains("frame.state.v_count"))
+        XCTAssertFalse(validated.contains("context."))
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(script.replacingOccurrences(
+            of: "context.ctx.text", with: "context.actions.carPlay")))
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(script.replacingOccurrences(
+            of: "context.actions.carPlay({ command: \"maps\", whenReady: true })", with: "context.actions.startCarPlay({})")))
+    }
+
     func testDrawingScriptsRestrictDynamicAccessAndControlFlow() throws {
         func script(_ command: String) -> String {
             return "function render(ctx, data, frame) {\n\(command)\n}"

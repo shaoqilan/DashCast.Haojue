@@ -734,15 +734,18 @@ final class DoubleClickSettingsEditor: UITableViewController {
 
 /// 按键、点击方式和媒体开启条件保留在草稿中，点勾后保存。
 final class ButtonMappingPicker: UITableViewController {
-    private let action: CarPlayButtonAction
+    private let action: CarPlayButtonTarget
+    private let actionTitle: String
     private let currentBinding: CarPlayButtonBinding?
     private let onSave: (CarPlayButtonBinding?) throws -> Void
     private var selectedButton: CarPlayInputButton?
     private let doubleClick = UISwitch()
     private let requiresMediaListening = UISwitch()
 
-    init(action: CarPlayButtonAction, binding: CarPlayButtonBinding?, onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
+    init(action: CarPlayButtonTarget, actionTitle: String, binding: CarPlayButtonBinding?,
+         onSave: @escaping (CarPlayButtonBinding?) throws -> Void) {
         self.action = action
+        self.actionTitle = actionTitle
         currentBinding = binding
         selectedButton = binding?.button
         self.onSave = onSave
@@ -753,7 +756,7 @@ final class ButtonMappingPicker: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = action.title
+        title = actionTitle
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
         let save = UIBarButtonItem(image: UIImage(systemName: "checkmark"), style: .done, target: self, action: #selector(saveBinding))
         save.accessibilityLabel = "保存按键映射"

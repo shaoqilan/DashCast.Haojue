@@ -58,7 +58,7 @@ final class SecondaryScreenThemePreview: UIViewController {
 
     private func draw() {
         session.draw(data: .sample, size: .haojueInstrument) { [weak self] result in
-            if case .success(let pixels) = result { self?.image.image = UIImage(cgImage: pixels) }
+            if case .success(let frame) = result { self?.image.image = UIImage(cgImage: frame.image) }
         }
     }
 
