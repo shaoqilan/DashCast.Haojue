@@ -28,7 +28,7 @@ final class InstrumentThemeRenderer {
         self.resources = InstrumentThemeResources(package: package)
         self.themeInfo = package.manifest.scriptValues
         try resources.prepare()
-        guard commands(data: .sample, elapsed: 0, pageTime: 0, validating: true) != nil else {
+        guard commands(data: .sample, elapsed: 0, timeSinceAction: 0, validating: true) != nil else {
             throw InstrumentThemePackage.Failure.script
         }
         lastFrameSeconds = nil
@@ -36,8 +36,8 @@ final class InstrumentThemeRenderer {
     }
 
     func image(for data: InstrumentThemeData, size: InstrumentVideoProfile.Size, elapsed: TimeInterval,
-               pageTime: TimeInterval, carPlayImage: UIImage? = nil) -> UIImage? {
-        let commands = commands(data: data, elapsed: elapsed, pageTime: pageTime)
+               timeSinceAction: TimeInterval, carPlayImage: UIImage? = nil) -> UIImage? {
+        let commands = commands(data: data, elapsed: elapsed, timeSinceAction: timeSinceAction)
         guard commands != nil || resources.hasVideoBackground else { return nil }
         if commands == nil && !reportedOverlayFailure {
             RuntimeDiagnostics.shared.record("[主题引擎] 绘图脚本执行失败，继续播放主题背景视频。")
@@ -70,7 +70,7 @@ final class InstrumentThemeRenderer {
     func thumbnail() -> UIImage? {
         if let preview = resources.image("preview.png") { return preview }
         return image(for: .sample, size: InstrumentVideoProfile.Size(width: 328, height: 158) ?? .haojueInstrument,
-                     elapsed: 0.35, pageTime: 1)
+                     elapsed: 0.35, timeSinceAction: 0)
     }
 
     func action(for data: InstrumentThemeData) throws -> InstrumentThemeAction? {
@@ -82,14 +82,15 @@ final class InstrumentThemeRenderer {
         return try JSONDecoder().decode(InstrumentThemeAction?.self, from: Data(json.utf8))
     }
 
-    private func commands(data: InstrumentThemeData, elapsed: TimeInterval, pageTime: TimeInterval, validating: Bool = false) -> [[Any]]? {
+    private func commands(data: InstrumentThemeData, elapsed: TimeInterval, timeSinceAction: TimeInterval,
+                          validating: Bool = false) -> [[Any]]? {
         let delta = min(1, max(0, elapsed - (lastFrameSeconds ?? elapsed)))
         lastFrameSeconds = elapsed
         if let speed = data.gps?.speed {
             let previous = displaySpeed ?? speed
             displaySpeed = previous + (speed - previous) * (1 - exp(-8 * delta))
         } else { displaySpeed = nil }
-        let frame = ["time": elapsed * 1000, "deltaTime": delta, "pageTime": pageTime * 1000]
+        let frame = ["time": elapsed * 1000, "deltaTime": delta, "timeSinceAction": timeSinceAction * 1000]
         startupAction = nil
         context.exception = nil
         guard let output = render.call(withArguments: [data.scriptValues(displaySpeed: displaySpeed), frame, themeInfo, validating]),
@@ -104,7 +105,7 @@ final class InstrumentThemeRenderer {
     }
 
     private static let driver = """
-    let themeStart;
+    let themeValues;
     function actionCollector() {
         let request = null;
         function store(value) { if (request === null) request = value; }
@@ -125,15 +126,14 @@ final class InstrumentThemeRenderer {
         if (!(key in values) && Object.keys(values).length === 16) return;
         values[key] = Animation.finite(value);
     }
-    function startTheme(data, pageCount, actions) {
-        const startup = {page: 0, values: Object.create(null)};
+    function startTheme(data, actions) {
+        const values = Object.create(null);
         if (typeof onStart === "function") {
             onStart(Object.freeze({
-                set: (key, value) => setThemeValue(startup.values, key, value),
-                setPage: number => { startup.page = Math.max(0, Math.min(pageCount - 1, Math.trunc(Animation.finite(number)))); }
+                set: (key, value) => setThemeValue(values, key, value)
             }), data, actions);
         }
-        return startup;
+        return values;
     }
     function withThemeInfo(data, theme) {
         return Object.defineProperty(data, "theme", {value: theme, enumerable: true});
@@ -142,28 +142,21 @@ final class InstrumentThemeRenderer {
         return Object.freeze({...metadata, sources: Object.freeze({...metadata.sources}),
             backgroundResource: Object.freeze({...metadata.backgroundResource})});
     }
-    function withThemePage(data, theme, page) {
-        const pageCount = theme.pageCount;
-        const event = {...data.event, page:(page + data.event.page) % pageCount,
-            previousPage:(page + data.event.previousPage) % pageCount};
-        return withThemeInfo({...data, event}, theme);
-    }
     function runThemeAction(data, metadata) {
         const collector = actionCollector();
-        if (typeof onAction === "function" && themeStart) {
-            const state = Object.freeze({set: (key, value) => setThemeValue(themeStart.values, key, value)});
-            onAction(state, withThemePage(data, freezeTheme(metadata), themeStart.page), collector.actions,
-                Object.freeze({state:Object.freeze({...themeStart.values})}));
+        if (typeof onAction === "function" && themeValues) {
+            const state = Object.freeze({set: (key, value) => setThemeValue(themeValues, key, value)});
+            onAction(state, withThemeInfo({...data}, freezeTheme(metadata)), collector.actions,
+                Object.freeze({state:Object.freeze({...themeValues})}));
         }
         return JSON.stringify(collector.result());
     }
     function drawTheme(data, frame, metadata, validating) {
         const theme = freezeTheme(metadata);
-        const pageCount = theme.pageCount;
         const input = withThemeInfo({...data}, theme);
         const collector = actionCollector();
-        const startup = validating ? startTheme(input, pageCount, collector.actions) :
-            (themeStart ??= startTheme(input, pageCount, collector.actions));
+        const values = validating ? startTheme(input, collector.actions) :
+            (themeValues ??= startTheme(input, collector.actions));
         const commands = [];
         const ctx = Object.create(null);
         for (const name of \(methodsJSON)) {
@@ -171,7 +164,7 @@ final class InstrumentThemeRenderer {
                 typeof value === "string" ? value.slice(0, 512) :
                 typeof value === "number" || typeof value === "boolean" ? value : null)]);
         }
-        render(ctx, withThemePage(data, theme, startup.page), {...frame, state: Object.freeze({...startup.values})});
+        render(ctx, input, {...frame, state: Object.freeze({...values})});
         return JSON.stringify({commands, startupAction:collector.result()});
     }
     """

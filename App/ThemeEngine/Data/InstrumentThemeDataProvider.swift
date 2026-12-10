@@ -31,7 +31,7 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
         stop()
         sources = manifest.sources ?? []
         if manifest.actions?.isEmpty == false {
-            events = InstrumentThemeEvents(pageCount: manifest.pageCount ?? 1)
+            events = InstrumentThemeEvents()
         }
         if sources.contains(.system) {
             batteryWasEnabled = UIDevice.current.isBatteryMonitoringEnabled
@@ -53,10 +53,8 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
         batteryWasEnabled = nil
     }
 
-    func receive(_ key: String, source: String, gesture: String?, pageStep: Int) {
-        guard events != nil else { return }
-        events?.receive(key, at: ProcessInfo.processInfo.systemUptime, source: source, gesture: gesture, pageStep: pageStep)
-        onChange?()
+    func receive(_ key: String, source: String, gesture: String?) {
+        events?.receive(key, at: ProcessInfo.processInfo.systemUptime, source: source, gesture: gesture)
     }
 
     func snapshot(input: Input, manifest: InstrumentThemePackage.Manifest) -> InstrumentThemeData {

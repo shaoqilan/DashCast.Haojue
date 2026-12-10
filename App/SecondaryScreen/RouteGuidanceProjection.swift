@@ -287,10 +287,11 @@ final class RouteGuidanceProjection: NSObject {
     /// 只有当前投屏主题声明并绑定的操作才能进入主题。
     func receiveButton(_ key: String, themeID: String, source: String, gesture: String? = nil) -> Bool {
         guard let active, let receiver, receiver.instrumentConnected, active.theme.manifest.identifier == themeID,
-              let binding = active.theme.manifest.actions?.first(where: { $0.id == key }) else { return false }
-        data.receive(key, source: source, gesture: gesture, pageStep: binding.pageStep ?? 0)
-        let snapshot = snapshot(for: receiver, theme: active.theme)
-        let submitted = active.session.submitAction(data: snapshot) { [weak self, weak active] result in
+              active.theme.manifest.actions?.contains(where: { $0.id == key }) == true else { return false }
+        let submitted = active.session.submitAction(capture: {
+            data.receive(key, source: source, gesture: gesture)
+            return snapshot(for: receiver, theme: active.theme)
+        }) { [weak self, weak active] result in
             guard let self, let active, self.active === active else { return }
             switch result {
             case .success(let action):
@@ -323,7 +324,7 @@ final class RouteGuidanceProjection: NSObject {
     }
 
     private func executeStartup(_ action: InstrumentThemeAction, selection: Selection, carPlaySession: UUID?) {
-        guard selection.theme.actionsApproved, selection.theme.manifest.permissions?.contains(.carPlayStartup) == true,
+        guard selection.theme.actionsApproved, selection.theme.manifest.permissions?.contains(.carPlay) == true,
               action.kind == .carPlay, let command = action.command, command == .maps || command == .nowPlaying else {
             recordAction("denied", key: "onStart", selection: selection)
             return
@@ -350,8 +351,8 @@ final class RouteGuidanceProjection: NSObject {
     }
 
     private func executeButton(_ action: InstrumentThemeAction, key: String, selection: Selection) {
-        let permission: InstrumentThemePackage.Manifest.Permission = action.kind == .carPlay ? .carPlayCommands : .carPlaySession
-        guard let receiver, selection.theme.actionsApproved, selection.theme.manifest.permissions?.contains(permission) == true else {
+        guard let receiver, selection.theme.actionsApproved,
+              selection.theme.manifest.permissions?.contains(action.kind.permission) == true else {
             recordAction("denied", key: key, selection: selection)
             return
         }

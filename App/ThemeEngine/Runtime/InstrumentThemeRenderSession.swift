@@ -29,7 +29,7 @@ final class InstrumentThemeRenderSession {
         busy = true
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = now - started
-        let pageTime = data.event.sequence == 0 ? elapsed : max(0, now - data.event.timestamp)
+        let timeSinceAction = data.event.timestamp.map { max(0, now - $0) } ?? 0
         queue.async {
             let result = Result {
                 if self.renderer == nil { self.renderer = try self.theme.makeRenderer() }
@@ -39,7 +39,7 @@ final class InstrumentThemeRenderSession {
                         self.videoContext.createCGImage(frame, from: frame.extent).map { UIImage(cgImage: $0) }
                     }
                 }
-                guard let pixels = self.renderer?.image(for: data, size: size, elapsed: elapsed, pageTime: pageTime,
+                guard let pixels = self.renderer?.image(for: data, size: size, elapsed: elapsed, timeSinceAction: timeSinceAction,
                                                         carPlayImage: self.videoImage)?.cgImage else {
                     throw InstrumentThemePackage.Failure.script
                 }
@@ -52,10 +52,11 @@ final class InstrumentThemeRenderSession {
         }
     }
 
-    func submitAction(data: InstrumentThemeData,
+    func submitAction(capture: () -> InstrumentThemeData,
                       completion: @escaping @MainActor (Result<InstrumentThemeAction?, Error>) -> Void) -> Bool {
         guard pendingActions < 8 else { return false }
         pendingActions += 1
+        let data = capture()
         queue.async {
             let result: Result<InstrumentThemeAction?, Error> = Result { try self.renderer?.action(for: data) }
             DispatchQueue.main.async {

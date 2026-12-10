@@ -29,7 +29,6 @@ enum InstrumentThemeScript {
         "save": "",
         "restore": "",
         "state.set": "key value",
-        "state.setPage": "page",
         "actions.carPlay": "command whenReady",
         "actions.startCarPlay": "",
         "actions.stopCarPlay": "",
@@ -48,7 +47,7 @@ enum InstrumentThemeScript {
         "Animation.easeOutBounce", "Animation.colorLerp", "Animation.fixed"
     ])
     private static let fields = Set([
-        "true", "false", "null", "Math.PI", "frame.time", "frame.deltaTime", "frame.pageTime",
+        "true", "false", "null", "Math.PI", "frame.time", "frame.deltaTime", "frame.timeSinceAction",
         "data.navigation.active", "data.navigation.phase", "data.navigation.title", "data.navigation.direction",
         "data.navigation.distance", "data.navigation.distanceText", "data.navigation.instruction", "data.navigation.currentRoad",
         "data.navigation.nextRoad", "data.navigation.remainingDistance", "data.navigation.remainingDistanceText",
@@ -57,7 +56,7 @@ enum InstrumentThemeScript {
         "data.media.title", "data.media.artist", "data.media.playing", "data.vehicle.available", "data.vehicle.rpm",
         "data.vehicle.gear", "data.vehicle.fuel", "data.system.time", "data.system.darkMode", "data.system.battery",
         "data.system.instrumentConnected", "data.system.carPlayConnected", "data.event.key",
-        "data.event.page", "data.event.previousPage", "data.event.sequence", "data.event.source", "data.event.gesture",
+        "data.event.sequence", "data.event.source", "data.event.gesture",
         "data.carPlay.state", "data.carPlay.videoReady", "data.carPlay.commandReady",
         "data.actionResult.status", "data.actionResult.key",
         "data.theme.version", "data.theme.name", "data.theme.identifier", "data.theme.themeVersion",
@@ -94,8 +93,8 @@ enum InstrumentThemeScript {
         var methods: [String: [String]] {
             switch self {
             case .render, .contextRender: return ["ctx": InstrumentThemeScript.drawingMethods]
-            case .start: return ["state": ["set", "setPage"]]
-            case .contextStart: return ["state": ["set", "setPage"], "actions": ["carPlay"]]
+            case .start: return ["state": ["set"]]
+            case .contextStart: return ["state": ["set"], "actions": ["carPlay"]]
             case .contextAction: return ["state": ["set"], "actions": ["carPlay", "startCarPlay", "stopCarPlay"]]
             }
         }

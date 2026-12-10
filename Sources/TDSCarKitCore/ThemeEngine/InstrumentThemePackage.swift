@@ -12,15 +12,20 @@ struct InstrumentThemePackage: Equatable {
         enum Source: String, CaseIterable, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons, carplay }
 
         enum Permission: String, Decodable, Hashable {
-            case carPlaySession = "carPlay.session"
-            case carPlayCommands = "carPlay.commands"
-            case carPlayStartup = "carPlay.startup"
+            case carPlay = "actions.carPlay"
+            case startCarPlay = "actions.startCarPlay"
+            case stopCarPlay = "actions.stopCarPlay"
+            // Build 133 的主题仍可绘制。旧声明不授予操作权限。
+            case legacySession = "carPlay.session"
+            case legacyCommands = "carPlay.commands"
+            case legacyStartup = "carPlay.startup"
 
-            var title: String {
+            var title: String? {
                 switch self {
-                case .carPlaySession: return "按键启动或停止 CarPlay"
-                case .carPlayCommands: return "按键发送 CarPlay 指令"
-                case .carPlayStartup: return "投屏开始时打开 CarPlay 地图或媒体"
+                case .carPlay: return "发送 CarPlay 指令"
+                case .startCarPlay: return "启动 CarPlay"
+                case .stopCarPlay: return "停止 CarPlay"
+                case .legacySession, .legacyCommands, .legacyStartup: return nil
                 }
             }
         }
@@ -28,7 +33,6 @@ struct InstrumentThemePackage: Equatable {
         struct Action: Decodable, Hashable {
             let id: String
             let title: String
-            let pageStep: Int?
         }
 
         struct Background: Decodable, Equatable {
@@ -52,6 +56,10 @@ struct InstrumentThemePackage: Equatable {
         let pageCount: Int?
         let permissions: Set<Permission>?
         let actions: [Action]?
+
+        var actionPermissionTitles: [String] {
+            return (permissions ?? []).compactMap(\.title).sorted()
+        }
 
         /// 供主题脚本读取的配置，使用与渲染器一致的默认值。
         var scriptValues: [String: Any] {
@@ -95,11 +103,11 @@ struct InstrumentThemePackage: Equatable {
               actions.allSatisfy({
                   $0.id.range(of: #"\A[A-Za-z][A-Za-z0-9_]{0,31}\z"#, options: .regularExpression) != nil &&
                   (1...32).contains($0.title.trimmingCharacters(in: .whitespacesAndNewlines).count) &&
-                  $0.title.rangeOfCharacter(from: .controlCharacters) == nil &&
-                  ($0.pageStep.map { $0 == -1 || $0 == 1 } ?? true)
+                  $0.title.rangeOfCharacter(from: .controlCharacters) == nil
               }) else { throw Failure.manifest }
 
-        if let appBuild, let minimum = manifest.minAppBuild, appBuild < minimum {
+        let minimum = max(manifest.minAppBuild ?? 0, manifest.actionPermissionTitles.isEmpty ? 0 : 134)
+        if let appBuild, appBuild < minimum {
             throw Failure.requiresAppBuild(minimum)
         }
         resources = entries.filter { !["manifest.json", "theme.js"].contains($0.key) }

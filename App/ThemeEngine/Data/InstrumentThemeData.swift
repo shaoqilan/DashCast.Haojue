@@ -26,10 +26,8 @@ struct InstrumentThemeData: Equatable {
         var key = ""
         var source: String?
         var gesture: String?
-        var page = 0
-        var previousPage = 0
         var sequence = 0
-        var timestamp: TimeInterval = 0
+        var timestamp: TimeInterval?
     }
 
     struct CarPlay: Equatable {
@@ -100,7 +98,7 @@ struct InstrumentThemeData: Equatable {
                 "time": time, "darkMode": darkMode, "battery": optional(battery),
                 "instrumentConnected": instrumentConnected, "carPlayConnected": carPlayConnected
             ],
-            "event": ["key": event.key, "page": event.page, "previousPage": event.previousPage, "sequence": event.sequence,
+            "event": ["key": event.key, "sequence": event.sequence,
                       "source": optional(event.source), "gesture": optional(event.gesture)],
             "carPlay": ["state": carPlay.state.rawValue, "videoReady": carPlay.videoReady, "commandReady": carPlay.commandReady],
             "actionResult": ["status": actionResult.status, "key": actionResult.key]

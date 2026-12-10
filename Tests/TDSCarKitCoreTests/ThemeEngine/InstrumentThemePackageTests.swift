@@ -93,6 +93,19 @@ final class InstrumentThemePackageTests: XCTestCase {
         XCTAssertFalse(InstrumentThemePackage.validMinimumAppBuild(1_000_000_000))
     }
 
+    func testPermissionDeclarationsDistinguishCarPlayMethods() throws {
+        let manifest = """
+        {"version":2,"identifier":"theme.permissions","name":"Permissions","themeVersion":"1.0",
+         "width":800,"height":384,"background":"#000000",
+         "permissions":["actions.startCarPlay","carPlay.session","carPlay.startup"]}
+        """
+        let decoded = try JSONDecoder().decode(InstrumentThemePackage.Manifest.self, from: Data(manifest.utf8))
+        XCTAssertEqual(decoded.actionPermissionTitles, ["启动 CarPlay"])
+        XCTAssertEqual(decoded.permissions?.contains(.startCarPlay), true)
+        XCTAssertEqual(decoded.permissions?.contains(.stopCarPlay), false)
+        XCTAssertEqual(decoded.permissions?.contains(.carPlay), false)
+    }
+
     func testContextActionCanShareStateWithRender() throws {
         let script = """
         function onStart(context) {
@@ -160,7 +173,7 @@ final class InstrumentThemePackageTests: XCTestCase {
     func testThemeMetadataAllowedAtStartupAndDuringDrawing() throws {
         let script = """
         function onStart(state, data) {
-            state.setPage({ page: data.theme.pageCount - 1 });
+            state.set({ key: "v_page", value: data.theme.pageCount - 1 });
         }
         function render(ctx, data, frame) {
             if (data.theme.sources.carplay) ctx.text({
@@ -183,28 +196,33 @@ final class InstrumentThemePackageTests: XCTestCase {
         function onStart(state, data) {
         const v_offset = data.gps.available ? 120 : 0;
         state.set({ key: "v_offset", value: v_offset });
-        if (data.system.instrumentConnected) state.setPage({ page: 1 });
+        if (data.system.instrumentConnected) state.set({ key: "v_page", value: 1 });
         }
         """
         let render = """
         function render(ctx, data, frame) {
-        ctx.translate({ x: frame.state.v_offset || 0, y: 0 });
+        ctx.translate({ x: frame.state.v_offset || 0, y: frame.timeSinceAction });
         }
         """
         for source in [startup + "\n" + render, render + "\n" + startup] {
             let validated = try InstrumentThemeScript.validate(source)
-            XCTAssertTrue(validated.contains("state.setPage((1))"))
+            XCTAssertTrue(validated.contains("state.set((\"v_page\"), (1))"))
             XCTAssertTrue(validated.contains("frame.state.v_offset"))
+            XCTAssertTrue(validated.contains("frame.timeSinceAction"))
         }
         XCTAssertNoThrow(try InstrumentThemeScript.validate(render))
         XCTAssertThrowsError(try InstrumentThemeScript.validate(startup))
         XCTAssertThrowsError(try InstrumentThemeScript.validate([startup, startup, render].joined(separator: "\n")))
         for line in [
             "state.set({ key: \"v_offset\", value: fetch(1) });", "state.set({ key: \"v_offset\", value: frame.time });",
-            "ctx.clear();", "render(state, data, 0);", "state.constructor();",
+            "ctx.clear();", "render(state, data, 0);", "state.constructor();", "state.setPage({ page: 1 });",
         ] {
             let invalid = "function onStart(state, data) {\n\(line)\n}"
             XCTAssertThrowsError(try InstrumentThemeScript.validate(invalid + "\n" + render), line)
+        }
+        for oldField in ["data.event.page", "data.event.previousPage", "frame.pageTime"] {
+            let invalid = render.replacingOccurrences(of: "frame.timeSinceAction", with: oldField)
+            XCTAssertThrowsError(try InstrumentThemeScript.validate(invalid), oldField)
         }
     }
 }

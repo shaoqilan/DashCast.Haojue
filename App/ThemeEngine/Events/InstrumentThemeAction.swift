@@ -4,6 +4,14 @@ import Foundation
 struct InstrumentThemeAction: Decodable {
     enum Kind: String, Decodable {
         case carPlay, startCarPlay, stopCarPlay
+
+        var permission: InstrumentThemePackage.Manifest.Permission {
+            switch self {
+            case .carPlay: return .carPlay
+            case .startCarPlay: return .startCarPlay
+            case .stopCarPlay: return .stopCarPlay
+            }
+        }
     }
 
     enum Command: String, Decodable {

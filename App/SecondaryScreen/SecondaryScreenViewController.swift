@@ -203,7 +203,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         button.addAction(UIAction { [weak self] _ in
             guard let self, self.downloadTask == nil else { return }
             if self.projection.activeThemeID != row.theme.id, !row.theme.actionsApproved,
-               row.theme.manifest.permissions?.isEmpty == false {
+               !row.theme.manifest.actionPermissionTitles.isEmpty {
                 self.confirmThemeActions(row.theme) { [weak self] in self?.projection.select(row.theme) }
             } else {
                 self.projection.select(row.theme)
@@ -248,7 +248,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let theme = rows[indexPath.row].theme
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions: [UIAction] = []
-            if theme.manifest.permissions?.isEmpty == false {
+            if !theme.manifest.actionPermissionTitles.isEmpty {
                 let approved = theme.actionsApproved
                 actions.append(UIAction(title: approved ? "撤销操作授权" : "主题操作授权",
                                         image: UIImage(systemName: approved ? "lock" : "lock.open")) { [weak self] _ in
@@ -269,7 +269,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     }
 
     private func confirmThemeActions(_ theme: InstrumentThemeStore.Theme, completion: (() -> Void)? = nil) {
-        let permissions = (theme.manifest.permissions ?? []).map(\.title).sorted().joined(separator: "\n")
+        let permissions = theme.manifest.actionPermissionTitles.joined(separator: "\n")
         let alert = UIAlertController(title: "允许「\(theme.name)」执行操作？", message: permissions, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: completion == nil ? "取消" : "仅投屏", style: .cancel) { _ in completion?() })
         alert.addAction(UIAlertAction(title: "允许", style: .default) { _ in
