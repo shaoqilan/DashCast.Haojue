@@ -9,7 +9,7 @@ struct InstrumentThemePackage: Equatable {
     }
 
     struct Manifest: Decodable, Equatable {
-        enum Source: String, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons, carplay }
+        enum Source: String, CaseIterable, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons, carplay }
 
         struct Background: Decodable, Equatable {
             enum Fit: String, Decodable, Equatable { case cover, contain, stretch }
@@ -30,6 +30,24 @@ struct InstrumentThemePackage: Equatable {
         let sources: Set<Source>?
         let backgroundResource: Background?
         let pageCount: Int?
+
+        /// 供主题脚本读取的配置，使用与渲染器一致的默认值。
+        var scriptValues: [String: Any] {
+            let sourceFlags = Dictionary(uniqueKeysWithValues: Source.allCases.map {
+                ($0.rawValue, sources?.contains($0) == true)
+            })
+            let backgroundValues: [String: Any] = [
+                "asset": (backgroundResource?.asset).map { $0 as Any } ?? NSNull(),
+                "fit": backgroundResource.map { ($0.fit ?? .cover).rawValue as Any } ?? NSNull(),
+                "poster": (backgroundResource?.poster).map { $0 as Any } ?? NSNull()
+            ]
+            return [
+                "version": version, "name": name, "identifier": identifier, "themeVersion": themeVersion,
+                "minAppBuild": minAppBuild.map { $0 as Any } ?? NSNull(),
+                "width": width, "height": height, "background": background, "fps": fps ?? 0,
+                "pageCount": pageCount ?? 1, "sources": sourceFlags, "backgroundResource": backgroundValues
+            ]
+        }
     }
 
     let manifest: Manifest

@@ -43,6 +43,18 @@ final class InstrumentThemePackageTests: XCTestCase {
         XCTAssertEqual(package.manifest.name, "Fixture")
         XCTAssertEqual(package.manifest.fps, 30)
         XCTAssertEqual(package.manifest.backgroundResource?.asset, "assets/road.png")
+        let info = package.manifest.scriptValues
+        XCTAssertEqual(info["name"] as? String, "Fixture")
+        XCTAssertEqual(info["width"] as? Int, 800)
+        XCTAssertEqual(info["pageCount"] as? Int, 1)
+        XCTAssertTrue(info["minAppBuild"] is NSNull)
+        let sources = try XCTUnwrap(info["sources"] as? [String: Bool])
+        XCTAssertEqual(sources["gps"], true)
+        XCTAssertEqual(sources["carplay"], false)
+        let background = try XCTUnwrap(info["backgroundResource"] as? [String: Any])
+        XCTAssertEqual(background["asset"] as? String, "assets/road.png")
+        XCTAssertEqual(background["fit"] as? String, "cover")
+        XCTAssertTrue(background["poster"] is NSNull)
         XCTAssertEqual(package.resources["assets/road.png"], Data("resource-payload".utf8))
         XCTAssertTrue(package.script.contains("Animation.pulse"))
         var corrupt = data
@@ -70,7 +82,12 @@ final class InstrumentThemePackageTests: XCTestCase {
                 return
             }
         }
-        XCTAssertEqual(try InstrumentThemePackage(data: data, appBuild: 125).manifest.minAppBuild, 125)
+        let manifest = try InstrumentThemePackage(data: data, appBuild: 125).manifest
+        XCTAssertEqual(manifest.minAppBuild, 125)
+        XCTAssertEqual(manifest.scriptValues["minAppBuild"] as? Int, 125)
+        XCTAssertEqual(manifest.scriptValues["fps"] as? Int, 0)
+        let background = try XCTUnwrap(manifest.scriptValues["backgroundResource"] as? [String: Any])
+        XCTAssertTrue(background["asset"] is NSNull && background["fit"] is NSNull && background["poster"] is NSNull)
         XCTAssertNoThrow(try InstrumentThemePackage(data: data, appBuild: 126))
         XCTAssertFalse(InstrumentThemePackage.validMinimumAppBuild(0))
         XCTAssertFalse(InstrumentThemePackage.validMinimumAppBuild(1_000_000_000))
@@ -113,6 +130,27 @@ final class InstrumentThemePackageTests: XCTestCase {
         let lines = normalized.split(separator: "\n")
         XCTAssertEqual(lines[1], "ctx.carplay((0), (0), (560), (384), (\"contain\"));")
         XCTAssertTrue(lines[2].hasPrefix("ctx.text("))
+    }
+
+    func testThemeMetadataAllowedAtStartupAndDuringDrawing() throws {
+        let script = """
+        function onStart(state, data) {
+            state.setPage({ page: data.theme.pageCount - 1 });
+        }
+        function render(ctx, data, frame) {
+            if (data.theme.sources.carplay) ctx.text({
+                content: data.theme.name,
+                box: { x: 0, y: 0, width: data.theme.width, height: data.theme.height }
+            });
+        }
+        """
+        let normalized = try InstrumentThemeScript.validate(script)
+        XCTAssertTrue(normalized.contains("data.theme.pageCount"))
+        XCTAssertTrue(normalized.contains("data.theme.sources.carplay"))
+        for change in [("data.theme.width", "data.theme.unknown"), ("data.theme.name", "data.theme.constructor"),
+                       ("data.theme.name", "(data.theme.name = \"修改\")")] {
+            XCTAssertThrowsError(try InstrumentThemeScript.validate(script.replacingOccurrences(of: change.0, with: change.1)))
+        }
     }
 
     func testOptionalStartupInitializesPageAndNumericState() throws {

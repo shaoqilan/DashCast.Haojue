@@ -10,8 +10,8 @@ enum CarPlayInfo {
         var view = area
         if !config.squareCarPlay { var safe = area; safe["drawUIOutsideSafeArea"] = true; view["safeArea"] = safe }
         var display: [String: Any] = ["uuid": displayID, "type": 110, "maxFPS": config.maximumFPS,
-            "widthPixels": config.width, "heightPixels": config.height, "widthPhysical": 180,
-            "heightPhysical": Int((180.0 * Double(config.height) / Double(config.width)).rounded()),
+            "widthPixels": config.width, "heightPixels": config.height, "widthPhysical": config.physicalWidthMillimeters,
+            "heightPhysical": config.physicalHeightMillimeters,
             "features": 10, "primaryInputDevice": 1, "viewAreas": [view], "initialViewArea": 0]
         // 委托接收端裁切时手机提供矩形视频；本项目保留矩形，不对视频应用圆角蒙版。
         if config.squareCarPlay { display["cornerMasks"] = true }

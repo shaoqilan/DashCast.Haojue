@@ -11,7 +11,8 @@ enum InstrumentSettingsSmoke {
         let retiredVideoKeys = ["videoExperimentBitrate", "videoExperimentMatrix", "videoExperimentRange", "videoExperimentDither", "videoExperimentPassthrough"]
         let previousVideoKeys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("videoExperiment") }
         let pictureQualityKeys = ["pictureQualityClarity", "pictureQualityFrameRate", "pictureQualityBitrate"]
-        let previous = Set(keys + retiredVideoKeys + previousVideoKeys + pictureQualityKeys).map { ($0, defaults.object(forKey: $0)) }
+        let previous = Set(keys + retiredVideoKeys + previousVideoKeys + pictureQualityKeys + ["carPlayWidthMillimeters"])
+            .map { ($0, defaults.object(forKey: $0)) }
         defer {
             for (key, value) in previous {
                 if let value { defaults.set(value, forKey: key) }
@@ -41,6 +42,42 @@ enum InstrumentSettingsSmoke {
         let displays = CarPlayInfo.build(receiver)["displays"] as! [[String: Any]]
         precondition(displays[0]["widthPixels"] as? Int == 3200 && displays[0]["heightPixels"] as? Int == 1536)
         precondition(displays[0]["maxFPS"] as? Int == 60)
+        defaults.removeObject(forKey: "carPlayWidthMillimeters")
+        defaults.removeObject(forKey: "lastConnectedInstrumentResolution")
+        precondition(InstrumentSettings.preferences().carPlayWidthMillimeters == nil)
+        precondition(InstrumentSettings.preferences().effectiveCarPlayWidthMillimeters == 180)
+        precondition(displays[0]["widthPhysical"] as? Int == 180 && displays[0]["heightPhysical"] as? Int == 86)
+        defaults.set("1280x720", forKey: "lastConnectedInstrumentResolution")
+        precondition(InstrumentSettings.preferences().effectiveCarPlayWidthMillimeters == 288)
+        let auto = InstrumentSettings.preferences()
+        var autoReceiver = receiver
+        autoReceiver.setDisplay(quality: auto.pictureQuality, instrumentSize: auto.resolution)
+        autoReceiver.physicalWidthMillimeters = auto.effectiveCarPlayWidthMillimeters
+        precondition(autoReceiver.width == 5120 && autoReceiver.physicalHeightMillimeters == 162)
+        for width in [100, 200, 250, 273, 300, 350, 400] {
+            let saved = try InstrumentSettings.empty.saveInput(.carPlaySize, text: String(width))
+            precondition(saved.carPlayWidthMillimeters == width)
+            precondition(InstrumentSettings.preferences().carPlayWidthMillimeters == width)
+        }
+        for invalid in ["99", "401", "250.5"] {
+            precondition((try? InstrumentSettings.empty.saveInput(.carPlaySize, text: invalid)) == nil)
+            precondition(InstrumentSettings.preferences().carPlayWidthMillimeters == 400)
+        }
+        receiver.physicalWidthMillimeters = 273
+        let resizedDisplays = CarPlayInfo.build(receiver)["displays"] as! [[String: Any]]
+        precondition(resizedDisplays[0]["widthPhysical"] as? Int == 273 && resizedDisplays[0]["heightPhysical"] as? Int == 131)
+        precondition(resizedDisplays[0]["widthPixels"] as? Int == 3200 && resizedDisplays[0]["heightPixels"] as? Int == 1536)
+        for empty in ["", "  "] {
+            _ = try InstrumentSettings.preferences().saveInput(.carPlaySize, text: "250")
+            let restoredAuto = try InstrumentSettings.preferences().saveInput(.carPlaySize, text: empty)
+            precondition(restoredAuto.carPlayWidthMillimeters == nil && restoredAuto.effectiveCarPlayWidthMillimeters == 288)
+            precondition(defaults.object(forKey: "carPlayWidthMillimeters") == nil)
+        }
+        defaults.set(401, forKey: "carPlayWidthMillimeters")
+        precondition(InstrumentSettings.preferences().effectiveCarPlayWidthMillimeters == 288)
+        defaults.removeObject(forKey: "carPlayWidthMillimeters")
+        defaults.removeObject(forKey: "lastConnectedInstrumentResolution")
+        print("PASS: CarPlay estimates physical size from negotiated pixels and lets custom millimeters override it")
         for key in pictureQualityKeys { defaults.set(-1, forKey: key) }
         precondition(InstrumentSettings.preferences().pictureQuality == defaultQuality)
         for key in pictureQualityKeys { defaults.removeObject(forKey: key) }

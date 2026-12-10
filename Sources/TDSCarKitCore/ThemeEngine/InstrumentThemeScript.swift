@@ -54,8 +54,12 @@ enum InstrumentThemeScript {
         "data.media.title", "data.media.artist", "data.media.playing", "data.vehicle.available", "data.vehicle.rpm",
         "data.vehicle.gear", "data.vehicle.fuel", "data.system.time", "data.system.darkMode", "data.system.battery",
         "data.system.instrumentConnected", "data.system.carPlayConnected", "data.event.key",
-        "data.event.page", "data.event.previousPage", "data.event.sequence"
-    ])
+        "data.event.page", "data.event.previousPage", "data.event.sequence",
+        "data.theme.version", "data.theme.name", "data.theme.identifier", "data.theme.themeVersion",
+        "data.theme.minAppBuild", "data.theme.width", "data.theme.height", "data.theme.background",
+        "data.theme.fps", "data.theme.pageCount", "data.theme.backgroundResource.asset",
+        "data.theme.backgroundResource.fit", "data.theme.backgroundResource.poster"
+    ] + InstrumentThemePackage.Manifest.Source.allCases.map { "data.theme.sources." + $0.rawValue })
     private static let token = try? NSRegularExpression(pattern:
         #"(?:[ \t]+|"(?:[^"\\\x00-\x1f\u2028\u2029]|\\["\\nrt]){0,160}"|[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*|[0-9]{1,8}(?:\.[0-9]{1,8})?|===|!==|<=|>=|&&|\|\||[{}()+,*/%?:!<>-])"#)
     private static let variable = try? NSRegularExpression(pattern: #"^const (v_[A-Za-z0-9_]{1,24}) = (.+);$"#)

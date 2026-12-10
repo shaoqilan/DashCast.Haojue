@@ -139,7 +139,10 @@ final class InstrumentSettingsViewController: UITableViewController {
         // 实机协商尺寸属于只读状态，更新比较基准，避免切换标签时误清空尚未保存的编辑。
         lastLoadedSettings.resolution = InstrumentSettings.lastConnectedResolution ?? .haojueInstrument
         if purpose == .settings {
-            tableView.reloadRows(at: [IndexPath(row: 1, section: Section.instrument.rawValue)], with: .none)
+            tableView.reloadRows(at: [
+                IndexPath(row: 1, section: Section.instrument.rawValue),
+                IndexPath(row: 4, section: Section.carPlay.rawValue)
+            ], with: .none)
         }
     }
     deinit {
@@ -156,7 +159,7 @@ final class InstrumentSettingsViewController: UITableViewController {
         case .network: return 3
         case .instrument: return 2
         case .automatic: return 3
-        case .carPlay: return 5
+        case .carPlay: return 6
         case .pictureQuality: return PictureQualityRow.allCases.count
         case .background: return backgroundRows.count
         case .buttonMapping: return 3
@@ -169,7 +172,7 @@ final class InstrumentSettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard purpose == .settings else { return nil }
         switch Section(rawValue: section) {
-        case .carPlay: return "驾驶位置和画面边角在下次开启 CarPlay 时生效。"
+        case .carPlay: return "驾驶位置、画面边角和物理尺寸在下次开启 CarPlay 时生效。"
         case .pictureQuality: return "画面质量在下次开启 CarPlay 时生效。"
         case .background: return "「锁屏后台运行-定位」需要「始终」定位权限。请在 iPhone 的设置中打开「仪表投屏 → 位置」，选择「始终」。连接仪表或运行 CarPlay 时会使用定位。"
         default: return nil
@@ -344,7 +347,12 @@ final class InstrumentSettingsViewController: UITableViewController {
         switch Section(rawValue: indexPath.section) {
         case .network: return [.ssid, .password, .channel][indexPath.row]
         case .instrument: return indexPath.row == 0 ? .host : nil
-        case .carPlay: return indexPath.row == 4 ? .carPlayPort : nil
+        case .carPlay:
+            switch indexPath.row {
+            case 4: return .carPlaySize
+            case 5: return .carPlayPort
+            default: return nil
+            }
         default: return nil
         }
     }
@@ -484,13 +492,14 @@ private extension InstrumentSettings.Input {
         case .host: return "仪表 IP 地址"
         case .channel: return "Wi-Fi 信道"
         case .carPlayPort: return "控制端口"
+        case .carPlaySize: return "物理尺寸"
         }
     }
 
     var keyboard: UIKeyboardType {
         switch self {
         case .host: return .decimalPad
-        case .channel, .carPlayPort: return .numberPad
+        case .channel, .carPlayPort, .carPlaySize: return .numberPad
         case .ssid, .password: return .default
         }
     }
@@ -502,6 +511,7 @@ private extension InstrumentSettings.Input {
         case .host: return "留空自动发现仪表"
         case .channel: return "36"
         case .carPlayPort: return "7000"
+        case .carPlaySize: return "留空使用自动尺寸"
         }
     }
 
@@ -512,10 +522,15 @@ private extension InstrumentSettings.Input {
         case .host: return settings.host
         case .channel: return String(settings.wifiChannel)
         case .carPlayPort: return String(settings.carPlayPort)
+        case .carPlaySize: return settings.carPlayWidthMillimeters.map { String($0) } ?? ""
         }
     }
 
     func displayValue(in settings: InstrumentSettings) -> String {
+        if self == .carPlaySize {
+            let mode = settings.carPlayWidthMillimeters == nil ? "自动" : "自定义"
+            return "\(mode) · \(settings.effectiveCarPlayWidthMillimeters) 毫米"
+        }
         if self == .password && !settings.passwordIsKnown { return "未设置" }
         let text = value(in: settings)
         if !text.isEmpty { return text }
@@ -531,16 +546,25 @@ private extension InstrumentSettings.Input {
 class SettingsInputEditor: UITableViewController {
     let field = UITextField()
     private let focusesInputOnAppearance: Bool
+    private let footer: String?
+    private let millimeterPresets: [Int]
     private let onSave: (String) throws -> Void
 
     convenience init(input: InstrumentSettings.Input, text: String, onSave: @escaping (String) throws -> Void) {
-        self.init(title: input.title, fieldLabel: input.title, placeholder: input.placeholder,
-                  keyboard: input.keyboard, text: text, onSave: onSave)
+        self.init(title: input == .carPlaySize ? "自定义物理尺寸" : input.title,
+                  fieldLabel: input.title, placeholder: input.placeholder,
+                  keyboard: input.keyboard, text: text,
+                  footer: input == .carPlaySize ? "宽度为 100～400 毫米。清空后保存，恢复自动尺寸。下次开启 CarPlay 时生效。" : nil,
+                  millimeterPresets: input == .carPlaySize ? [200, 250, 300, 350] : [],
+                  onSave: onSave)
     }
 
     init(title: String, fieldLabel: String, placeholder: String, keyboard: UIKeyboardType, text: String,
-         focusesInputOnAppearance: Bool = true, onSave: @escaping (String) throws -> Void) {
+         focusesInputOnAppearance: Bool = true, footer: String? = nil, millimeterPresets: [Int] = [],
+         onSave: @escaping (String) throws -> Void) {
         self.focusesInputOnAppearance = focusesInputOnAppearance
+        self.footer = footer
+        self.millimeterPresets = millimeterPresets
         self.onSave = onSave
         super.init(style: .insetGrouped)
         self.title = title
@@ -574,12 +598,40 @@ class SettingsInputEditor: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return 1
+        return millimeterPresets.isEmpty ? 1 : 2
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        return footer
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell()
         cell.selectionStyle = .none
+        if indexPath.row == 1 {
+            let presets = UIStackView(arrangedSubviews: millimeterPresets.map { value in
+                var configuration = UIButton.Configuration.tinted()
+                configuration.title = String(value)
+                let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+                    self?.field.text = String(value)
+                })
+                button.accessibilityLabel = "\(value) 毫米"
+                return button
+            })
+            presets.distribution = .fillEqually
+            presets.spacing = 8
+            presets.translatesAutoresizingMaskIntoConstraints = false
+            cell.contentView.addSubview(presets)
+            let margins = cell.contentView.layoutMarginsGuide
+            NSLayoutConstraint.activate([
+                presets.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+                presets.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+                presets.topAnchor.constraint(equalTo: margins.topAnchor),
+                presets.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+                presets.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            ])
+            return cell
+        }
         field.translatesAutoresizingMaskIntoConstraints = false
         cell.contentView.addSubview(field)
         let margins = cell.contentView.layoutMarginsGuide

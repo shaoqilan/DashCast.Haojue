@@ -39,8 +39,28 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 | vehicle | available、rpm、gear、fuel |
 | system | time、darkMode、battery、instrumentConnected、carPlayConnected |
 | event | key、page、previousPage、sequence |
+| theme | version、name、identifier、themeVersion、minAppBuild、width、height、background、fps、pageCount、sources、backgroundResource |
 
 距离数字以米表示，剩余时间数字以秒表示。GPS 速度以 km/h 表示，displaySpeed 是逐帧平滑的速度。主题声明 gps 后，App 在主题投屏时启用定位，需要用户授权。缺失的数值与状态返回 null，缺失的显示文字返回空串。目前主题的媒体播放状态来自 CarPlay。车辆模型预留 OBD 字段，目前没有 OBD 实时采集。映射到上一项、下一项、左、右的 BLE 按键可循环切换主题页，现有 CarPlay 按键映射仍正常执行。
+
+### 当前主题信息
+
+从 App Build 132 起，`render` 和 `onStart` 都能通过只读的 `data.theme` 访问当前主题的配置。使用这个接口的主题应将 `minAppBuild` 设为 132 或更高。
+
+- `width` 和 `height` 是主题逻辑画布的尺寸，`version` 是主题包格式版本，`themeVersion` 是主题自身的版本。
+- 省略 `pageCount` 时读取到 `1`，省略 `fps` 时读取到 `0`。当前页仍由 `data.event.page` 提供，从 `0` 开始。省略 `minAppBuild` 时读取到 `null`。
+- 用 `data.theme.sources.carplay` 或 `data.theme.sources.gps` 检查对应数据源是否在清单中声明。其余可读数据源为 `navigation`、`media`、`vehicle`、`system`、`buttons`。
+- `data.theme.backgroundResource` 提供 `asset`、`fit`、`poster`。未配置背景资源时三个字段均为 `null`。已配置背景资源时，`fit` 默认是 `cover`，未设置的 `poster` 为 `null`。
+
+```javascript
+function render(ctx, data, frame) {
+    ctx.text({
+        content: data.theme.name + " · " + (data.event.page + 1) + "/" + data.theme.pageCount,
+        box: { x: 16, y: 16, width: data.theme.width - 32, height: 40 },
+        fontSize: 24, color: "#FFFFFF"
+    });
+}
+```
 
 ## 脚本与动画
 

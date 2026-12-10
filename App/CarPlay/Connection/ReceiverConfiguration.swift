@@ -4,12 +4,18 @@ import Darwin
 struct ReceiverConfiguration {
     var name = "MotoCar"
     static let discoveryType = "_tds-carkit._tcp."
+    static let defaultPhysicalWidthMillimeters = 180
+    static let physicalWidthRange = 100...400
     var address: String
     var ssid: String
     var password: String
     var port: UInt16 = 7000
     var width = InstrumentVideoProfile.width
     var height = InstrumentVideoProfile.height
+    var physicalWidthMillimeters = ReceiverConfiguration.defaultPhysicalWidthMillimeters
+    var physicalHeightMillimeters: Int {
+        max(1, Int((Double(physicalWidthMillimeters) * Double(height) / Double(width)).rounded()))
+    }
     var maximumFPS = InstrumentVideoProfile.maximumFPS
     var wifiChannel: UInt8 = 36
     var squareCarPlay = false
@@ -17,6 +23,13 @@ struct ReceiverConfiguration {
     var audioEnabled = false
     var rightHandDrive = false
     let deviceID: String
+
+    /// 以默认仪表的 800 像素和 180 毫米为基准，从协商分辨率估算物理宽度。
+    static func automaticPhysicalWidth(for size: InstrumentVideoProfile.Size) -> Int {
+        let referenceWidth = InstrumentVideoProfile.width
+        let estimated = (size.width * defaultPhysicalWidthMillimeters + referenceWidth / 2) / referenceWidth
+        return min(physicalWidthRange.upperBound, max(physicalWidthRange.lowerBound, estimated))
+    }
 
     mutating func setDisplay(quality: InstrumentVideoProfile.Quality, instrumentSize: InstrumentVideoProfile.Size) {
         let dimensions = quality.clarity.inputDimensions(for: instrumentSize)
@@ -78,6 +91,9 @@ struct ReceiverConfiguration {
         return value
     }
     func validate(requiresLocalAddress: Bool = true, requiresWiFiCredentials: Bool = true) throws {
+        guard Self.physicalWidthRange.contains(physicalWidthMillimeters) else {
+            throw ConfigurationError("CarPlay 屏幕宽度必须在 100～400 毫米之间。")
+        }
         var parsed = in_addr()
         guard inet_pton(AF_INET, address, &parsed) == 1 else {
             throw ConfigurationError("请选择具有有效 IPv4 地址的接收端。")

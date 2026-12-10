@@ -7,6 +7,7 @@ final class InstrumentThemeRenderer {
     private let context: JSContext
     private let render: JSValue
     private let resources: InstrumentThemeResources
+    private let themeInfo: [String: Any]
     private var lastFrameSeconds: TimeInterval?
     private var displaySpeed: Double?
     private var reportedOverlayFailure = false
@@ -21,6 +22,7 @@ final class InstrumentThemeRenderer {
         self.context = context
         self.render = render
         self.resources = InstrumentThemeResources(package: package)
+        self.themeInfo = package.manifest.scriptValues
         try resources.prepare()
         guard commands(data: .sample, elapsed: 0, pageTime: 0, validating: true) != nil else {
             throw InstrumentThemePackage.Failure.script
@@ -76,8 +78,7 @@ final class InstrumentThemeRenderer {
         } else { displaySpeed = nil }
         let frame = ["time": elapsed * 1000, "deltaTime": delta, "pageTime": pageTime * 1000]
         context.exception = nil
-        guard let output = render.call(withArguments: [data.scriptValues(displaySpeed: displaySpeed), frame,
-                                                        package.manifest.pageCount ?? 1, validating]),
+        guard let output = render.call(withArguments: [data.scriptValues(displaySpeed: displaySpeed), frame, themeInfo, validating]),
               context.exception == nil, output.isString, let json = output.toString(), json.utf8.count <= 48_000,
               let commands = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[Any]] else { return nil }
         return commands
@@ -104,8 +105,15 @@ final class InstrumentThemeRenderer {
         }
         return {page, values: Object.freeze(values)};
     }
-    function drawTheme(data, frame, pageCount, validating) {
-        const startup = validating ? startTheme(data, pageCount) : (themeStart ??= startTheme(data, pageCount));
+    function withThemeInfo(data, theme) {
+        return Object.defineProperty(data, "theme", {value: theme, enumerable: true});
+    }
+    function drawTheme(data, frame, metadata, validating) {
+        const theme = Object.freeze({...metadata, sources: Object.freeze({...metadata.sources}),
+            backgroundResource: Object.freeze({...metadata.backgroundResource})});
+        const pageCount = theme.pageCount;
+        const input = withThemeInfo({...data}, theme);
+        const startup = validating ? startTheme(input, pageCount) : (themeStart ??= startTheme(input, pageCount));
         const event = {
             ...data.event,
             page: (startup.page + data.event.page) % pageCount,
@@ -118,7 +126,7 @@ final class InstrumentThemeRenderer {
                 typeof value === "string" ? value.slice(0, 512) :
                 typeof value === "number" || typeof value === "boolean" ? value : null)]);
         }
-        render(ctx, {...data, event}, {...frame, state: startup.values});
+        render(ctx, withThemeInfo({...data, event}, theme), {...frame, state: startup.values});
         return JSON.stringify(commands);
     }
     """

@@ -4,10 +4,11 @@ import Foundation
 struct InstrumentSettings: Equatable {
     typealias Resolution = InstrumentVideoProfile.Size
     enum Input {
-        case ssid, password, host, channel, carPlayPort
+        case ssid, password, host, channel, carPlayPort, carPlaySize
     }
     static let resolutionChanged = Notification.Name("DashCastInstrumentResolutionChanged")
     private static let resumePlaybackKey = "resumePlaybackAfterButtonListening"
+    private static let carPlaySizeKey = "carPlayWidthMillimeters"
     /// 只有已完成视频通道连接的尺寸写入历史；旧手动预设不冒充实机协商结果。
     static var lastConnectedResolution: Resolution? {
         UserDefaults.standard.string(forKey: "lastConnectedInstrumentResolution").flatMap(Resolution.init(rawValue:))
@@ -36,7 +37,11 @@ struct InstrumentSettings: Equatable {
     static let weatherCacheOptions = [5, 10, 30, 60]
     var weatherCacheMinutes: Int = 30
     var carPlayPort: UInt16 = 7000
+    var carPlayWidthMillimeters: Int? = nil
     var passwordIsKnown: Bool
+    var effectiveCarPlayWidthMillimeters: Int {
+        carPlayWidthMillimeters ?? ReceiverConfiguration.automaticPhysicalWidth(for: resolution)
+    }
 
     static func load() throws -> InstrumentSettings {
         var value = preferences()
@@ -51,6 +56,7 @@ struct InstrumentSettings: Equatable {
         defaults.removeObject(forKey: "instrumentButtonBindings")
         defaults.removeObject(forKey: "carPlayResolution")
         let ssid = defaults.string(forKey: "wifiSSID") ?? ""
+        let carPlayWidth = defaults.integer(forKey: Self.carPlaySizeKey)
         return InstrumentSettings(ssid: ssid, password: "", host: defaults.string(forKey: "easyConnHost") ?? "",
             liveActivityKeepAlive: defaults.bool(forKey: "liveActivityBLEKeepAlive"),
             silentAudioKeepAlive: defaults.object(forKey: "silentAudioKeepAlive") as? Bool ?? true,
@@ -71,6 +77,8 @@ struct InstrumentSettings: Equatable {
                 bitrate: InstrumentVideoProfile.Bitrate(rawValue: defaults.integer(forKey: "pictureQualityBitrate")) ?? .mbps4),
             weatherCacheMinutes: weatherCacheOptions.contains(defaults.integer(forKey: "weatherCacheMinutes")) ? defaults.integer(forKey: "weatherCacheMinutes") : 30,
             carPlayPort: UInt16(exactly: defaults.integer(forKey: "carPlayPort")).flatMap { $0 > 0 ? $0 : nil } ?? 7000,
+            carPlayWidthMillimeters: ReceiverConfiguration.physicalWidthRange.contains(carPlayWidth)
+                ? carPlayWidth : nil,
             passwordIsKnown: false)
     }
     static var empty: InstrumentSettings {
@@ -104,6 +112,9 @@ struct InstrumentSettings: Equatable {
         // 手动填写与扫码使用相同规则：空 IP 自动发现，显式 IP 直接握手。
         value.discoverInstrument = value.host.isEmpty
         guard carPlayPort > 0 else { throw ConfigurationError("控制端口必须在 1～65535 之间。") }
+        if let carPlayWidthMillimeters, !ReceiverConfiguration.physicalWidthRange.contains(carPlayWidthMillimeters) {
+            throw ConfigurationError("CarPlay 屏幕宽度必须在 100～400 毫米之间。")
+        }
         guard Self.weatherCacheOptions.contains(weatherCacheMinutes) else { throw ConfigurationError("天气缓存时间必须是 5、10、30 或 60 分钟。") }
         guard (1...196).contains(wifiChannel) else { throw ConfigurationError("Wi-Fi 信道必须在 1～196 之间。") }
         return value
@@ -126,7 +137,13 @@ struct InstrumentSettings: Equatable {
         defaults.set(value.instrumentName, forKey: "instrumentName")
         defaults.set(value.weatherCacheMinutes, forKey: "weatherCacheMinutes")
         defaults.set(Int(value.carPlayPort), forKey: "carPlayPort")
+        Self.storeCarPlayWidth(value.carPlayWidthMillimeters, in: defaults)
         return value
+    }
+
+    private static func storeCarPlayWidth(_ width: Int?, in defaults: UserDefaults) {
+        if let width { defaults.set(width, forKey: carPlaySizeKey) }
+        else { defaults.removeObject(forKey: carPlaySizeKey) }
     }
 
     /// 即时设置独立于待保存的网络输入，不读取、校验或写入 Wi-Fi 凭据。
@@ -186,6 +203,16 @@ struct InstrumentSettings: Equatable {
             }
             value.carPlayPort = number
             defaults.set(Int(number), forKey: "carPlayPort")
+        case .carPlaySize:
+            if trimmed.isEmpty {
+                value.carPlayWidthMillimeters = nil
+            } else {
+                guard let width = Int(trimmed), ReceiverConfiguration.physicalWidthRange.contains(width) else {
+                    throw ConfigurationError("请输入 100～400 毫米之间的整数，或清空输入使用自动尺寸。")
+                }
+                value.carPlayWidthMillimeters = width
+            }
+            Self.storeCarPlayWidth(value.carPlayWidthMillimeters, in: defaults)
         }
         return value
     }
