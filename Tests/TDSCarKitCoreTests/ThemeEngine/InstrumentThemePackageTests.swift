@@ -35,9 +35,36 @@ final class InstrumentThemePackageTests: XCTestCase {
     AACbAgAAAAA=
     """
 
+    func testLocalSelectionSurvivesFailedReplacementAndCompatibleUpdate() throws {
+        func manifest(_ types: [String], version: String) throws -> InstrumentThemePackage.Manifest {
+            let fields: [String: Any] = ["version": 2, "name": "Test", "identifier": "test",
+                "themeVersion": version, "width": 800, "height": 384, "background": "#0A141F",
+                "backgroundOverride": ["allowedTypes": types]]
+            return try JSONDecoder().decode(InstrumentThemePackage.Manifest.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        let first = try manifest(["image"], version: "1")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let selection = InstrumentThemeBackgroundSelection(directory: directory)
+        let bytes = Data([1, 2, 3])
+        try selection.select(bytes, ext: "png") {}
+        let original = try XCTUnwrap(selection.localBackground(for: first))
+        XCTAssertThrowsError(try selection.select(Data(), ext: "mp4") { throw InstrumentThemePackage.Failure.resource })
+        XCTAssertEqual(selection.localBackground(for: first), original)
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        XCTAssertEqual(try selection.localBackground(for: manifest(["video", "image"], version: "2")), original)
+        XCTAssertNil(try selection.localBackground(for: manifest(["video", "unknown"], version: "2")))
+        try selection.select(Data([4]), ext: "jpg") {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+        try selection.restoreBackground()
+        XCTAssertFalse(selection.hasSelection)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
     func testStoredPackageWithBackgroundAndAnimation() throws {
         let data = try XCTUnwrap(Data(base64Encoded: fixture, options: .ignoreUnknownCharacters))
         let package = try InstrumentThemePackage(data: data)
+        XCTAssertNil(package.manifest.backgroundOverride)
         XCTAssertNil(package.manifest.minAppBuild)
         XCTAssertNoThrow(try InstrumentThemePackage(data: data, appBuild: 124))
         XCTAssertEqual(package.manifest.name, "Fixture")

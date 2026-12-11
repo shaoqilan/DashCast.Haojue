@@ -14,7 +14,7 @@ final class InstrumentThemeRenderer {
     private var reportedOverlayFailure = false
     private(set) var startupAction: InstrumentThemeAction?
 
-    init(package: InstrumentThemePackage) throws {
+    init(package: InstrumentThemePackage, localBackground: URL? = nil) throws {
         guard let context = JSContext() else { throw InstrumentThemePackage.Failure.script }
         context.evaluateScript(Self.animation + "\n" + package.script + "\n" + Self.driver)
         guard context.exception == nil, let render = context.objectForKeyedSubscript("drawTheme"), !render.isUndefined,
@@ -28,6 +28,7 @@ final class InstrumentThemeRenderer {
         self.resources = InstrumentThemeResources(package: package)
         self.themeInfo = package.manifest.scriptValues
         try resources.prepare()
+        if let localBackground { resources.applyLocal(localBackground) }
         guard commands(data: .sample, elapsed: 0, timeSinceAction: 0, validating: true) != nil else {
             throw InstrumentThemePackage.Failure.script
         }

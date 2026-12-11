@@ -32,6 +32,8 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     private var catalogRequest = UUID()
     private var outputState: OutputState?
     private var downloadTask: Task<Void, Never>?
+    private weak var backgroundPicker: UIDocumentPickerViewController?
+    private var backgroundThemeID: String?
     private var pendingAlert: UIAlertController?
 
     private var page: Page { Page(rawValue: segments.selectedSegmentIndex) ?? .themes }
@@ -256,6 +258,28 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
                     else { self?.confirmThemeActions(theme) }
                 })
             }
+            let extensions = ["png", "jpeg", "heic", "webp", "mp4", "mov"].filter {
+                theme.manifest.backgroundOverride?.allows($0) == true
+            }
+            if !extensions.isEmpty {
+                actions.append(UIAction(title: "选择背景文件…") { [weak self] _ in
+                    guard let self else { return }
+                    let types = extensions.compactMap { UTType(filenameExtension: $0) }
+                    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+                    self.backgroundPicker = picker
+                    self.backgroundThemeID = theme.id
+                    picker.delegate = self
+                    self.present(picker, animated: true)
+                })
+            }
+            if theme.backgroundSelection.hasSelection {
+                actions.append(UIAction(title: "恢复默认背景") { [weak self] _ in
+                    self?.performInstallation(failureTitle: "恢复背景失败") {
+                        try theme.backgroundSelection.restoreBackground()
+                        return theme
+                    }
+                })
+            }
             if theme.canRollBack {
                 actions.append(UIAction(title: "恢复上一版本", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
                     self?.performInstallation { try InstrumentThemeStore.rollBack(theme) }
@@ -456,6 +480,17 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
+        if controller === backgroundPicker {
+            guard let id = backgroundThemeID else { return }
+            performInstallation(failureTitle: "背景导入失败") {
+                guard let theme = InstrumentThemeStore.load(id: id) else { throw InstrumentThemePackage.Failure.manifest }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                try theme.selectBackground(url)
+                return theme
+            }
+            return
+        }
         performInstallation {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -503,7 +538,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         }
     }
 
-    private func performInstallation(_ action: @escaping () async throws -> InstrumentThemeStore.Theme) {
+    private func performInstallation(failureTitle: String = "主题安装失败", _ action: @escaping () async throws -> InstrumentThemeStore.Theme) {
         guard downloadTask == nil, projection.pendingThemeID == nil else { return }
         addButton.isEnabled = false
         addButton.configuration?.showsActivityIndicator = true
@@ -518,7 +553,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             case .success(let theme): self.didInstall(theme)
             case .failure(let error):
                 self.pageChanged()
-                self.showFailure("主题安装失败", message: error.localizedDescription)
+                self.showFailure(failureTitle, message: error.localizedDescription)
             }
         }
         if page != .arrangement { reloadList() }

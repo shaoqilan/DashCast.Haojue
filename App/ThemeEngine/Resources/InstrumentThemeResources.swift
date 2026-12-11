@@ -2,6 +2,7 @@ import AVFoundation
 import CoreText
 import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 
 /// 每次绘图会话只缓存自己的资源，视频只解码图像轨道。
 final class InstrumentThemeResources {
@@ -9,6 +10,7 @@ final class InstrumentThemeResources {
     private let images = NSCache<NSString, UIImage>()
     private var fonts: [String: CGFont] = [:]
     private var backgroundVideo: Video?
+    private var localImage: UIImage?
     var hasVideoBackground: Bool { backgroundVideo != nil }
 
     init(package: InstrumentThemePackage) {
@@ -34,8 +36,17 @@ final class InstrumentThemeResources {
 
     func image(_ name: String) -> UIImage? {
         if let cached = images.object(forKey: name as NSString) { return cached }
-        guard let bytes = package.resources[name], let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        guard let bytes = package.resources[name], let value = Self.decodeImage(bytes) else { return nil }
+        if let pixels = value.cgImage { images.setObject(value, forKey: name as NSString, cost: pixels.bytesPerRow * pixels.height) }
+        return value
+    }
+
+    private static func decodeImage(_ bytes: Data, expectedType: UTType? = nil) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+        if let expectedType {
+            guard let type = CGImageSourceGetType(source), UTType(type as String)?.conforms(to: expectedType) == true else { return nil }
+        }
+        guard let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = metadata[kCGImagePropertyPixelWidth] as? NSNumber,
               let height = metadata[kCGImagePropertyPixelHeight] as? NSNumber,
               (1...8192).contains(width.intValue), (1...8192).contains(height.intValue),
@@ -45,9 +56,38 @@ final class InstrumentThemeResources {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 1600
               ] as CFDictionary) else { return nil }
-        let value = UIImage(cgImage: image)
-        images.setObject(value, forKey: name as NSString, cost: image.bytesPerRow * image.height)
-        return value
+        return UIImage(cgImage: image)
+    }
+
+    private enum LocalBackground {
+        case image(UIImage)
+        case video(Video)
+    }
+
+    private static func decodeLocal(_ bytes: Data, ext: String, manifest: InstrumentThemePackage.Manifest) throws -> LocalBackground {
+        guard manifest.backgroundOverride?.allows(ext) == true else { throw InstrumentThemePackage.Failure.resource }
+        if ["mp4", "mov"].contains(ext) {
+            guard bytes.count <= 20 * 1024 * 1024 else { throw InstrumentThemePackage.Failure.resource }
+            return .video(try Video(bytes: bytes, ext: ext, manifest: manifest))
+        }
+        guard bytes.count <= 4 * 1024 * 1024, let type = UTType(filenameExtension: ext),
+              let image = decodeImage(bytes, expectedType: type) else { throw InstrumentThemePackage.Failure.resource }
+        return .image(image)
+    }
+
+    static func validateLocal(_ bytes: Data, ext: String, manifest: InstrumentThemePackage.Manifest) throws {
+        _ = try decodeLocal(bytes, ext: ext, manifest: manifest)
+    }
+
+    func applyLocal(_ file: URL) {
+        guard let bytes = try? InstrumentThemeStore.read(file),
+              let local = try? Self.decodeLocal(bytes, ext: file.pathExtension, manifest: package.manifest) else { return }
+        switch local {
+        case .image(let image):
+            localImage = image
+            backgroundVideo = nil
+        case .video(let video): backgroundVideo = video
+        }
     }
 
     func font(_ name: String) -> CGFont? {
@@ -55,11 +95,12 @@ final class InstrumentThemeResources {
     }
 
     func background(at time: TimeInterval) -> UIImage? {
-        guard let background = package.manifest.backgroundResource else { return nil }
+        if let localImage { return localImage }
+        let background = package.manifest.backgroundResource
         if let backgroundVideo {
-            return backgroundVideo.frame(at: time) ?? background.poster.flatMap { image($0) }
+            return backgroundVideo.frame(at: time) ?? background?.poster.flatMap { image($0) }
         }
-        return image(background.asset)
+        return background.flatMap { image($0.asset) }
     }
 
     private final class Video {

@@ -74,8 +74,11 @@ final class InstrumentThemeScheduler {
     let animated: Bool
     private var timer: DispatchSourceTimer?
 
-    init(manifest: InstrumentThemePackage.Manifest) {
-        let video = manifest.backgroundResource.map { ["mp4", "mov"].contains(InstrumentThemePackage.extensionOf($0.asset)) } ?? false
+    init(theme: InstrumentThemeStore.Theme) {
+        let manifest = theme.manifest
+        let localVideo = theme.localBackground.map { ["mp4", "mov"].contains($0.pathExtension) } ?? false
+        let packagedVideo = manifest.backgroundResource.map { ["mp4", "mov"].contains(InstrumentThemePackage.extensionOf($0.asset)) } ?? false
+        let video = localVideo || packagedVideo
         let fps = manifest.fps ?? 0
         animated = video || fps > 0
         let periodic = !(manifest.sources ?? []).isDisjoint(with: [.gps, .media, .system])

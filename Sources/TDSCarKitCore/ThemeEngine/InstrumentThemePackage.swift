@@ -42,6 +42,16 @@ struct InstrumentThemePackage: Equatable {
             let poster: String?
         }
 
+        struct BackgroundOverride: Decodable, Equatable {
+            let allowedTypes: Set<String>
+
+            func allows(_ ext: String) -> Bool {
+                if ["png", "jpg", "jpeg", "webp", "heic"].contains(ext) { return allowedTypes.contains("image") }
+                return ["mp4", "mov"].contains(ext) && allowedTypes.contains("video")
+            }
+        }
+
+        let backgroundOverride: BackgroundOverride?
         let version: Int
         let name: String
         let identifier: String
@@ -164,4 +174,45 @@ struct InstrumentThemePackage: Equatable {
             }
         }
     }
+}
+
+/// 先保存经校验的副本，再原子切换当前选择。
+struct InstrumentThemeBackgroundSelection {
+    let directory: URL
+
+    private var selection: URL { directory.appendingPathComponent("selection") }
+    var hasSelection: Bool { FileManager.default.fileExists(atPath: selection.path) }
+
+    func localBackground(for manifest: InstrumentThemePackage.Manifest) -> URL? {
+        guard let name = try? String(contentsOf: selection, encoding: .utf8),
+              name == (name as NSString).lastPathComponent,
+              manifest.backgroundOverride?.allows(InstrumentThemePackage.extensionOf(name)) == true else { return nil }
+        let url = directory.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func select(_ bytes: Data, ext: String, validate: () throws -> Void) throws {
+        try validate()
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let previous = try? String(contentsOf: selection, encoding: .utf8)
+        let target = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        try bytes.write(to: target, options: .atomic)
+        do {
+            try target.lastPathComponent.write(to: selection, atomically: true, encoding: .utf8)
+        } catch {
+            try? manager.removeItem(at: target)
+            throw error
+        }
+        if let previous, UUID(uuidString: (previous as NSString).deletingPathExtension) != nil,
+           previous == (previous as NSString).lastPathComponent {
+            try? manager.removeItem(at: directory.appendingPathComponent(previous))
+        }
+    }
+
+    func restoreBackground() throws {
+        let manager = FileManager.default
+        if manager.fileExists(atPath: directory.path) { try manager.removeItem(at: directory) }
+    }
+
 }

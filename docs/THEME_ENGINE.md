@@ -28,7 +28,14 @@
 }
 ```
 
-backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 视频。视频只绘制画面，按 12 FPS 取帧并循环。fit 支持 cover、contain、stretch，默认 cover。省略该字段时使用纯色画布。绘图指令在背景之上执行，ctx.clear 会以指定颜色覆盖画布。动画 fps 可设为 0–60，0 为按数据变化重绘。系统、媒体和 GPS 的低频字段额外定时刷新。
+backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 视频。视频只绘制画面，按 12 FPS 取帧并循环。fit 支持 cover、contain、stretch，默认 cover。未选本地背景且省略该字段时使用纯色画布。绘图指令在背景之上执行，ctx.clear 会以指定颜色覆盖画布。动画 fps 可设为 0–60，0 为按数据变化重绘。系统、媒体和 GPS 的低频字段额外定时刷新。
+
+要允许用户自选背景，可在 v2 manifest 顶层添加 `"backgroundOverride": {"allowedTypes":["image","video"]}`。数组可只选一种。纯色主题同样可声明。省略声明或数组中没有支持的类型时，长按已安装主题不会显示「选择背景文件…」。
+
+图片支持 PNG、JPEG、HEIC、WebP（最大 4 MiB），视频支持 MP4、MOV（最大 20 MiB，视频轨 0.04–600 秒）。App 校验文件后，把副本和选择设置按 identifier 存入 Application Support/ThemeOverrides。取消或导入失败会保留上次选择。同 identifier 的新版本继续声明该素材类型时，选择仍然生效。
+
+仪表与主题预览优先绘制有效的本地背景，其次绘制包内 backgroundResource，最后使用 background 纯色。本地背景沿用包内 fit，缺省为 cover。长按「恢复默认背景」会删除该主题的本地设置和副本。
+
 
 ## 数据接口
 

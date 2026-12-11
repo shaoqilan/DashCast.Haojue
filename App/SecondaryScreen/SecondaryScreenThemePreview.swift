@@ -10,7 +10,7 @@ final class SecondaryScreenThemePreview: UIViewController {
     init(theme: InstrumentThemeStore.Theme) {
         self.theme = theme
         session = InstrumentThemeRenderSession(theme: theme)
-        scheduler = InstrumentThemeScheduler(manifest: theme.manifest)
+        scheduler = InstrumentThemeScheduler(theme: theme)
         super.init(nibName: nil, bundle: nil)
         title = theme.name
     }
@@ -21,7 +21,7 @@ final class SecondaryScreenThemePreview: UIViewController {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
         view.backgroundColor = .systemGroupedBackground
-        image.image = theme.thumbnail
+        image.image = theme.localBackground == nil ? theme.thumbnail : nil
         image.contentMode = .scaleAspectFit
         image.clipsToBounds = true
         image.layer.cornerRadius = 16

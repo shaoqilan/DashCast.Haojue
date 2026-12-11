@@ -29,11 +29,27 @@ enum InstrumentThemeStore {
             defaults.set(approvals, forKey: InstrumentThemeStore.approvalsKey)
         }
 
+        var backgroundSelection: InstrumentThemeBackgroundSelection {
+            let directory = file.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("ThemeOverrides").appendingPathComponent(id)
+            return InstrumentThemeBackgroundSelection(directory: directory)
+        }
+
+        var localBackground: URL? { backgroundSelection.localBackground(for: manifest) }
+
+        func selectBackground(_ source: URL) throws {
+            let ext = source.pathExtension.lowercased()
+            let bytes = try InstrumentThemeStore.read(source)
+            try backgroundSelection.select(bytes, ext: ext) {
+                try InstrumentThemeResources.validateLocal(bytes, ext: ext, manifest: manifest)
+            }
+        }
+
         func makeRenderer() throws -> InstrumentThemeRenderer {
             let data = try InstrumentThemeStore.read(file)
             guard InstrumentThemeStore.digest(data) == digest else { throw InstrumentThemePackage.Failure.archive }
             let package = try InstrumentThemePackage(data: data, appBuild: InstrumentThemeStore.appBuild)
-            return try InstrumentThemeRenderer(package: package)
+            return try InstrumentThemeRenderer(package: package, localBackground: localBackground)
         }
     }
 
@@ -117,6 +133,7 @@ enum InstrumentThemeStore {
     @MainActor
     static func remove(_ theme: Theme) throws {
         let manager = FileManager.default
+        try theme.backgroundSelection.restoreBackground()
         for file in [theme.file, theme.file.appendingPathExtension("previous"), theme.file.appendingPathExtension("png")] {
             if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
         }

@@ -23,7 +23,7 @@ final class RouteGuidanceProjection: NSObject {
             self.theme = theme
             self.completion = completion
             session = InstrumentThemeRenderSession(theme: theme)
-            scheduler = InstrumentThemeScheduler(manifest: theme.manifest)
+            scheduler = InstrumentThemeScheduler(theme: theme)
             carPlay = theme.manifest.sources?.contains(.carplay) == true ? EasyConnSender.SecondaryScreenCarPlay() : nil
         }
     }
