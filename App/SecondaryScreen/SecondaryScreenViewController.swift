@@ -1,9 +1,10 @@
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
 /// 副屏入口负责主题安装、示例预览和仪表投屏操作。
 final class SecondaryScreenViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate,
-                                           UIContextMenuInteractionDelegate {
+                                           UIContextMenuInteractionDelegate, PHPickerViewControllerDelegate {
     private enum Page: Int {
         case themes, arrangement, sources
     }
@@ -34,6 +35,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
     private var downloadTask: Task<Void, Never>?
     private weak var backgroundPicker: UIDocumentPickerViewController?
     private var backgroundThemeID: String?
+    private var photoBackgroundTypes: [UTType] = []
     private var pendingAlert: UIAlertController?
 
     private var page: Page { Page(rawValue: segments.selectedSegmentIndex) ?? .themes }
@@ -262,18 +264,14 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
                 theme.manifest.backgroundOverride?.allows($0) == true
             }
             if !extensions.isEmpty {
-                actions.append(UIAction(title: "选择背景文件…") { [weak self] _ in
-                    guard let self else { return }
-                    let types = extensions.compactMap { UTType(filenameExtension: $0) }
-                    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-                    self.backgroundPicker = picker
-                    self.backgroundThemeID = theme.id
-                    picker.delegate = self
-                    self.present(picker, animated: true)
+                actions.append(UIAction(title: "更换背景",
+                                        image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
+                    self?.chooseBackgroundSource(themeID: theme.id, extensions: extensions)
                 })
             }
             if theme.backgroundSelection.hasSelection {
-                actions.append(UIAction(title: "恢复默认背景") { [weak self] _ in
+                actions.append(UIAction(title: "恢复背景",
+                                        image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
                     self?.performInstallation(failureTitle: "恢复背景失败") {
                         try theme.backgroundSelection.restoreBackground()
                         return theme
@@ -482,12 +480,12 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         guard let url = urls.first else { return }
         if controller === backgroundPicker {
             guard let id = backgroundThemeID else { return }
+            backgroundThemeID = nil
+            backgroundPicker = nil
             performInstallation(failureTitle: "背景导入失败") {
-                guard let theme = InstrumentThemeStore.load(id: id) else { throw InstrumentThemePackage.Failure.manifest }
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                try theme.selectBackground(url)
-                return theme
+                return try Self.importBackground(url, themeID: id)
             }
             return
         }
@@ -496,6 +494,90 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try InstrumentThemeStore.install(InstrumentThemeStore.read(url))
         }
+    }
+
+    private func chooseBackgroundSource(themeID: String, extensions: [String]) {
+        guard downloadTask == nil, projection.pendingThemeID == nil else { return }
+        let types = extensions.compactMap { UTType(filenameExtension: $0) }
+        guard !types.isEmpty else { return }
+
+        let alert = UIAlertController(title: "更换背景", message: nil, preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "从文件", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+            self.backgroundPicker = picker
+            self.backgroundThemeID = themeID
+            picker.delegate = self
+            self.present(picker, animated: true)
+        })
+        alert.addAction(UIAlertAction(title: "从相册", style: .default) { [weak self] _ in
+            guard let self else { return }
+            var configuration = PHPickerConfiguration()
+            let allowsImages = types.contains { $0.conforms(to: .image) }
+            let allowsVideo = types.contains { $0.conforms(to: .movie) }
+            if allowsImages && allowsVideo {
+                configuration.filter = .any(of: [.images, .videos])
+            } else {
+                configuration.filter = allowsVideo ? .videos : .images
+            }
+            configuration.selectionLimit = 1
+            configuration.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: configuration)
+            self.backgroundThemeID = themeID
+            self.photoBackgroundTypes = types
+            picker.delegate = self
+            self.present(picker, animated: true)
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        present(alert, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        let id = backgroundThemeID
+        let types = photoBackgroundTypes
+        backgroundThemeID = nil
+        photoBackgroundTypes = []
+        guard let id, let provider = results.first?.itemProvider else {
+            picker.dismiss(animated: true)
+            return
+        }
+        let identifiers = Set(types.map { $0.identifier })
+        let identifier = provider.registeredTypeIdentifiers.first { identifiers.contains($0) }
+            ?? types.first { provider.hasItemConformingToTypeIdentifier($0.identifier) }?.identifier
+        picker.dismiss(animated: true) { [weak self] in
+            guard let self else { return }
+            guard let identifier else {
+                self.showFailure("背景导入失败", message: "相册所选素材的格式不受支持。")
+                return
+            }
+            self.performInstallation(failureTitle: "背景导入失败") {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstrumentThemeStore.Theme, Error>) in
+                    _ = provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, error in
+                        // 系统会在回调结束后移除临时文件，须在回调内完成读取和保存。
+                        do {
+                            if let error { throw error }
+                            guard let url else { throw CocoaError(.fileReadUnknown) }
+                            continuation.resume(returning: try Self.importBackground(url, themeID: id))
+                        } catch {
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func importBackground(_ url: URL, themeID: String) throws -> InstrumentThemeStore.Theme {
+        guard let theme = InstrumentThemeStore.load(id: themeID) else {
+            throw InstrumentThemePackage.Failure.manifest
+        }
+        try theme.selectBackground(url)
+        return theme
     }
 
     private func chooseFile() {

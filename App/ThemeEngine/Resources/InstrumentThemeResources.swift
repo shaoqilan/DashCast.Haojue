@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 
 /// 每次绘图会话只缓存自己的资源，视频只解码图像轨道。
 final class InstrumentThemeResources {
+    static let localVideoSizeLimit = 100 * 1024 * 1024
+    static let localImageSizeLimit = 10 * 1024 * 1024
+
     private let package: InstrumentThemePackage
     private let images = NSCache<NSString, UIImage>()
     private var fonts: [String: CGFont] = [:]
@@ -67,10 +70,10 @@ final class InstrumentThemeResources {
     private static func decodeLocal(_ bytes: Data, ext: String, manifest: InstrumentThemePackage.Manifest) throws -> LocalBackground {
         guard manifest.backgroundOverride?.allows(ext) == true else { throw InstrumentThemePackage.Failure.resource }
         if ["mp4", "mov"].contains(ext) {
-            guard bytes.count <= 20 * 1024 * 1024 else { throw InstrumentThemePackage.Failure.resource }
+            guard bytes.count <= localVideoSizeLimit else { throw InstrumentThemePackage.Failure.resource }
             return .video(try Video(bytes: bytes, ext: ext, manifest: manifest))
         }
-        guard bytes.count <= 4 * 1024 * 1024, let type = UTType(filenameExtension: ext),
+        guard bytes.count <= localImageSizeLimit, let type = UTType(filenameExtension: ext),
               let image = decodeImage(bytes, expectedType: type) else { throw InstrumentThemePackage.Failure.resource }
         return .image(image)
     }
@@ -80,7 +83,7 @@ final class InstrumentThemeResources {
     }
 
     func applyLocal(_ file: URL) {
-        guard let bytes = try? InstrumentThemeStore.read(file),
+        guard let bytes = try? InstrumentThemeStore.readBackground(file),
               let local = try? Self.decodeLocal(bytes, ext: file.pathExtension, manifest: package.manifest) else { return }
         switch local {
         case .image(let image):

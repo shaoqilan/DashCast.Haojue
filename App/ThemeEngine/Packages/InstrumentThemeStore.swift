@@ -39,7 +39,7 @@ enum InstrumentThemeStore {
 
         func selectBackground(_ source: URL) throws {
             let ext = source.pathExtension.lowercased()
-            let bytes = try InstrumentThemeStore.read(source)
+            let bytes = try InstrumentThemeStore.readBackground(source)
             try backgroundSelection.select(bytes, ext: ext) {
                 try InstrumentThemeResources.validateLocal(bytes, ext: ext, manifest: manifest)
             }
@@ -51,6 +51,27 @@ enum InstrumentThemeStore {
             let package = try InstrumentThemePackage(data: data, appBuild: InstrumentThemeStore.appBuild)
             return try InstrumentThemeRenderer(package: package, localBackground: localBackground)
         }
+    }
+
+    // 本地背景单独限制，不走主题 ZIP 的大小判断。
+    static func readBackground(_ source: URL) throws -> Data {
+        let ext = source.pathExtension.lowercased()
+        let isVideo = ["mp4", "mov"].contains(ext)
+        let limit = isVideo
+            ? InstrumentThemeResources.localVideoSizeLimit
+            : InstrumentThemeResources.localImageSizeLimit
+        let file = try FileHandle(forReadingFrom: source)
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount: limit + 1) ?? Data()
+        guard bytes.count <= limit else {
+            let kind = isVideo ? "视频" : "图片"
+            throw NSError(
+                domain: "DashCast.ThemeBackground",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "背景\(kind)不能超过 \(limit / (1024 * 1024)) MiB。"]
+            )
+        }
+        return bytes
     }
 
     static func read(_ source: URL) throws -> Data {
