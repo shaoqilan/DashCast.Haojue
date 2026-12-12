@@ -18,6 +18,7 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let activeID: String?
         let pendingID: String?
         let connected: Bool
+        let carPlayExpandReconnectThemeID: String?
     }
 
     private let projection: RouteGuidanceProjection
@@ -157,6 +158,10 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         content.text = row.theme.name
         let isDefault = page == .arrangement && arrangement.defaultTheme == row.theme.id
         content.secondaryText = "版本 \(row.theme.version)" + (isDefault ? " · 默认" : "")
+        if projection.carPlayExpandReconnectThemeID == row.theme.id {
+            content.secondaryText = "重新连接 CarPlay 以启用独立地图，可保持仪表 Wi‑Fi 连接。"
+            content.secondaryTextProperties.numberOfLines = 0
+        }
         content.image = row.thumbnail
         content.imageProperties.maximumSize = CGSize(width: 82, height: 44)
         content.imageProperties.cornerRadius = 8
@@ -682,7 +687,8 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
 
     private func refreshOutput() {
         let output = OutputState(activeID: projection.activeThemeID, pendingID: projection.pendingThemeID,
-                                 connected: projection.instrumentConnected)
+                                 connected: projection.instrumentConnected,
+                                 carPlayExpandReconnectThemeID: projection.carPlayExpandReconnectThemeID)
         if output != outputState {
             outputState = output
             if page != .arrangement { reloadList() }

@@ -6,18 +6,13 @@ import CoreGraphics
 
 /// 在发送队列串行调用：解码原始 H.264，等比缩放并重新编码为仪表专用 Baseline 码流。
 final class InstrumentVideoTranscoder {
-    private final class DecodedFrame {
-        var status: OSStatus = noErr
-        var image: CVPixelBuffer?
-    }
     private final class EncodedFrame {
         let signal = DispatchSemaphore(value: 0)
         var status: OSStatus = noErr
         var sample: CMSampleBuffer?
     }
-    private var decoder: VTDecompressionSession?
+    private let decoder = H264FrameDecoder()
     private var encoder: VTCompressionSession?
-    private var inputFormat: CMFormatDescription?
     private var epoch: CMTime?
     private var nextOutputTime: CMTime?
     private var pendingImage: CIImage?
@@ -29,7 +24,7 @@ final class InstrumentVideoTranscoder {
     private(set) var quality = InstrumentVideoProfile.Quality()
     private(set) var outputSize: InstrumentVideoProfile.Size = .haojueInstrument
     private var forceIDR = true
-    private(set) var needsInputKeyframe = true
+    var needsInputKeyframe: Bool { decoder.needsInputKeyframe }
     // 仪表转码在锁屏和后台仍会调用，不能让 Core Image 默认向 GPU 提交工作。
     // VideoToolbox 编解码维持原协议，只有缩放/合成固定使用 CPU。
     private lazy var context = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
@@ -49,7 +44,7 @@ final class InstrumentVideoTranscoder {
 
     deinit { reset() }
     func reset(quality: InstrumentVideoProfile.Quality? = nil) {
-        resetDecoder()
+        decoder.reset()
         if let encoder { VTCompressionSessionInvalidate(encoder) }
         encoder = nil
         epoch = nil; nextOutputTime = nil; pendingImage = nil
@@ -77,7 +72,7 @@ final class InstrumentVideoTranscoder {
     /// 始终先解码以保持参考帧链，仅在重新编码前按上限节流；不直接丢弃压缩 P 帧。
     func process(_ sample: CMSampleBuffer, keyframe: Bool, forceOutput: Bool = false) throws -> (sample: CMSampleBuffer, keyframe: Bool)? {
         guard let format = CMSampleBufferGetFormatDescription(sample) else { throw Failure.unavailable("输入缺少视频格式") }
-        if let previous = inputFormat, !CMFormatDescriptionEqual(previous, otherFormatDescription: format) {
+        if let previous = decoder.inputFormat, !CMFormatDescriptionEqual(previous, otherFormatDescription: format) {
             reset()
         }
         guard let image = try decode(sample, format: format, keyframe: keyframe) else { return nil }
@@ -86,37 +81,7 @@ final class InstrumentVideoTranscoder {
 
     /// 解码主题使用的原始 CarPlay 帧，无需配置仪表编码器。
     func decode(_ sample: CMSampleBuffer, format: CMFormatDescription, keyframe: Bool) throws -> CIImage? {
-        if let previous = inputFormat, !CMFormatDescriptionEqual(previous, otherFormatDescription: format) {
-            resetDecoder()
-        }
-        guard !needsInputKeyframe || keyframe else { return nil }
-        if decoder == nil {
-            let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
-            let status = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format,
-                decoderSpecification: nil, imageBufferAttributes: attributes as CFDictionary,
-                outputCallback: nil, decompressionSessionOut: &decoder)
-            guard status == noErr else { throw Failure.operation("创建解码器", status) }
-            inputFormat = format
-        }
-        guard let decoder else { throw Failure.unavailable("解码器不可用") }
-        let decoded = DecodedFrame()
-        // 不启用异步解码，回调在 DecodeFrame 返回前完成。
-        let decodeStatus = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
-            decoded.status = status; decoded.image = image
-        }
-        guard decodeStatus == noErr else { throw Failure.operation("解码输入", decodeStatus) }
-        guard decoded.status == noErr else { throw Failure.operation("解码输出", decoded.status) }
-        guard let image = decoded.image else { return nil }
-        needsInputKeyframe = false
-        return CIImage(cvPixelBuffer: image)
-    }
-
-    private func resetDecoder() {
-        if let decoder { VTDecompressionSessionInvalidate(decoder) }
-        decoder = nil
-        inputFormat = nil
-        needsInputKeyframe = true
+        return try decoder.decode(sample, format: format, keyframe: keyframe)
     }
 
     /// 接收已解码的画面，统一应用仪表尺寸、画质和输出节奏。

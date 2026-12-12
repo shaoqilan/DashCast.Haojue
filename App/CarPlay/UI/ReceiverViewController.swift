@@ -44,6 +44,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     private var instrumentMenuDeviceName: String?
     private var lastVideoTime = TimeInterval(0)
     private var themeVideoRun: UUID?
+    private var carPlayExpandFrames: CarPlayExpandFrames?
     private(set) var themeCarPlaySessionID: UUID?
     private var videoCount: UInt64 = 0
     private var healthTimer: DispatchSourceTimer?
@@ -146,6 +147,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
 
     var themeCarPlayState: InstrumentThemeData.CarPlay {
         return .init(state: automationCarPlayState, videoReady: running && lastVideoTime > 0, commandReady: carPlayEventsReady)
+    }
+
+    var carPlayExpandRequiresReconnect: Bool { running && carPlayExpandFrames == nil }
+
+    func latestCarPlayExpandFrame() -> CarPlayExpandFrames.Frame? {
+        return carPlayExpandFrames?.latest()
     }
 
     func requestThemeCarPlayCommand(_ command: InstrumentThemeAction.Command) -> Bool {
@@ -400,6 +407,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         config.port = value.carPlayPort
         config.rightHandDrive = value.rightHandDrive
         config.squareCarPlay = value.squareCarPlay
+        config.carPlayExpandEnabled = routeGuidanceProjection.wantsCarPlayExpandAtStartup()
         config.physicalWidthMillimeters = value.effectiveCarPlayWidthMillimeters
         let quality = value.pictureQuality
         config.setDisplay(quality: quality, instrumentSize: value.resolution)
@@ -410,6 +418,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         log("请求 CarPlay 分辨率：\(config.width) × \(config.height)，帧率上限 \(config.maximumFPS) fps；实际尺寸和帧率以收到的码流为准。")
         log("上报 CarPlay 屏幕物理尺寸：\(config.physicalWidthMillimeters) × \(config.physicalHeightMillimeters) 毫米。")
         running = true; carPlayControlConnected = false; musicPlayback = nil
+        carPlayExpandFrames = config.carPlayExpandEnabled ? CarPlayExpandFrames() : nil
+        if config.carPlayExpandEnabled { log("本次 CarPlay 连接申请独立地图 111 视频流。") }
         updateVideoFrameSampling()
         displayedVideo = false; lastVideoTime = 0
         let videoRun = UUID()
@@ -427,7 +437,8 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
             guard let self, self.running else { return }
             var live = config; live.port = port; self.sameDevice.start(configuration: live, identity: identity)
         }
-        receiver.start(configuration: config, identity: identity, instrumentVideoEnded: { [weak self, weak sender = easyConn] stream in
+        receiver.start(configuration: config, identity: identity, expandFrames: carPlayExpandFrames,
+                       instrumentVideoEnded: { [weak self, weak sender = easyConn] stream in
             sender?.endCarPlayThemeInput(run: videoRun, stream: stream)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.themeVideoRun == videoRun else { return }
@@ -447,6 +458,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
         RuntimeDiagnostics.shared.record("CarPlay 停止：\(reason)")
         endBackgroundTask(); pictureInPicture.stop()
         running = false; carPlayControlConnected = false; musicPlayback = nil
+        carPlayExpandFrames = nil
         themeVideoRun = nil
         themeCarPlaySessionID = nil
         routeGuidanceProjection.carPlayStateChanged()

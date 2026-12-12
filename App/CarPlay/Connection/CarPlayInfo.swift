@@ -4,6 +4,8 @@ import Foundation
 
 enum CarPlayInfo {
     static let displayID = "b7e6c5a0-1111-4000-8000-000000000001"
+    static let expandDisplayID = "b7e6c5a0-1111-4000-8000-000000000002"
+    static let expandMapURL = "maps:/car/instrumentcluster/map"
     static func features(audio: Bool) -> UInt64 { audio ? 0x615653aee2 : 0x615653aee2 & ~UInt64(0x10004540a00) }
     static func build(_ config: ReceiverConfiguration, iconDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("CarPlayIcons")) -> [String: Any] {
         let area: [String: Any] = ["widthPixels": config.width, "heightPixels": config.height, "originXPixels": 0, "originYPixels": 0]
@@ -29,6 +31,13 @@ enum CarPlayInfo {
             "bluetoothIDs": [config.deviceID], "name": config.name, "rightHandDrive": config.rightHandDrive,
             "keepAliveLowPower": false, "keepAliveSendStatsAsBody": false, "modes": modes,
             "displays": [display], "hidDevices": [hid] + CarPlayShortcut.hidDevices(displayUUID: displayID)]
+        if config.carPlayExpandEnabled {
+            let displays = expandDisplays(main: display, maxFPS: config.maximumFPS)
+            info["displays"] = displays
+            info["displayPanels"] = displays
+            info["extendedFeatures"] = ["viewAreas", "altScreen"]
+            info["enablesMapAppearance"] = true
+        }
         info["oemIconVisible"] = true
         info["oemIconLabel"] = "仪表投屏"
         let icons: [[String: Any]] = [60, 120, 180].compactMap { size in
@@ -62,6 +71,27 @@ enum CarPlayInfo {
                 + [100, 101, 102].map { ["type": $0, "inputLatencyMicros": 0, "outputLatencyMicros": $0 == 102 ? 200000 : 50000] as [String: Any] }
         }
         return info
+    }
+
+    /// 保留主屏标识，为独立地图声明 560×384 的仪表显示面板和视频流。
+    private static func expandDisplays(main: [String: Any], maxFPS: Int) -> [[String: Any]] {
+        let bounds = ["originXPixels": 0, "originYPixels": 0, "widthPixels": 560, "heightPixels": 384]
+        var mapArea: [String: Any] = bounds
+        mapArea["safeArea"] = bounds
+        let mainStream: [String: Any] = ["uuid": displayID, "originXPixels": 0, "originYPixels": 0, "zIndex": 0]
+        var expandStream = mainStream
+        expandStream["uuid"] = expandDisplayID
+        expandStream["initialURL"] = expandMapURL
+        var mainPanel = main
+        mainPanel["uid"] = displayID
+        mainPanel["initialVideoStreams"] = [mainStream]
+        let expand: [String: Any] = ["uuid": expandDisplayID, "uid": expandDisplayID, "type": 111,
+            "name": "Instrument Cluster", "properties": ["Instrument Cluster", "showsInstruments"],
+            "widthPixels": 560, "heightPixels": 384, "widthPhysical": 126, "heightPhysical": 86,
+            "maxFPS": min(30, maxFPS), "initialURL": expandMapURL, "initialVideoStreams": [expandStream],
+            "viewAreas": [mapArea], "initialViewArea": 0, "adjacentViewAreas": [Int](),
+            "cornerMasks": false, "limitedUI": false, "limitedUIElements": [Int]()]
+        return [mainPanel, expand]
     }
     private static func descriptor(width: Int, height: Int) -> Data {
         let finger: [UInt8] = [0x05,0x0d,0x09,0x22,0xa1,0x02,0x09,0x38,0x75,0x08,0x95,0x01,0x81,0x02,

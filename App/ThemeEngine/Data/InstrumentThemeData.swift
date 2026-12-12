@@ -33,6 +33,7 @@ struct InstrumentThemeData: Equatable {
     struct CarPlay: Equatable {
         var state: DashCastCarPlayState = .stopped
         var videoReady = false
+        var expandVideoReady = false
         var commandReady = false
     }
 
@@ -100,7 +101,8 @@ struct InstrumentThemeData: Equatable {
             ],
             "event": ["key": event.key, "sequence": event.sequence,
                       "source": optional(event.source), "gesture": optional(event.gesture)],
-            "carPlay": ["state": carPlay.state.rawValue, "videoReady": carPlay.videoReady, "commandReady": carPlay.commandReady],
+            "carPlay": ["state": carPlay.state.rawValue, "videoReady": carPlay.videoReady,
+                        "expandVideoReady": carPlay.expandVideoReady, "commandReady": carPlay.commandReady],
             "actionResult": ["status": actionResult.status, "key": actionResult.key]
         ]
     }

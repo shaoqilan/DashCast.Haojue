@@ -3,7 +3,7 @@ import Foundation
 /// 将发布包中的有限 JavaScript 语句规范化，禁止循环、动态属性和宿主对象访问。
 enum InstrumentThemeScript {
     static let drawingMethods = [
-        "clear", "rect", "line", "circle", "arc", "path", "text", "symbol", "lanes", "image", "carplay",
+        "clear", "rect", "line", "circle", "arc", "path", "text", "symbol", "lanes", "image", "carplay", "carplayExpand",
         "linearGradient", "radialGradient", "setAlpha", "translate", "rotate", "scale", "clip", "shadow", "save", "restore"
     ]
     private static let objectFields = [
@@ -18,6 +18,7 @@ enum InstrumentThemeScript {
         "lanes": "x y width height color",
         "image": "asset x y width height fit",
         "carplay": "x y width height fit",
+        "carplayExpand": "x y width height fit",
         "linearGradient": "x y width height startColor endColor angle",
         "radialGradient": "x y width height startColor endColor",
         "setAlpha": "alpha",
@@ -57,7 +58,7 @@ enum InstrumentThemeScript {
         "data.vehicle.gear", "data.vehicle.fuel", "data.system.time", "data.system.darkMode", "data.system.battery",
         "data.system.instrumentConnected", "data.system.carPlayConnected", "data.event.key",
         "data.event.sequence", "data.event.source", "data.event.gesture",
-        "data.carPlay.state", "data.carPlay.videoReady", "data.carPlay.commandReady",
+        "data.carPlay.state", "data.carPlay.videoReady", "data.carPlay.expandVideoReady", "data.carPlay.commandReady",
         "data.actionResult.status", "data.actionResult.key",
         "data.theme.version", "data.theme.name", "data.theme.identifier", "data.theme.themeVersion",
         "data.theme.minAppBuild", "data.theme.width", "data.theme.height", "data.theme.background",
@@ -100,7 +101,7 @@ enum InstrumentThemeScript {
         }
     }
 
-    static func validate(_ source: String, allowsCarPlay: Bool = false) throws -> String {
+    static func validate(_ source: String, allowsCarPlay: Bool = false, allowsCarPlayExpand: Bool = false) throws -> String {
         let failure = InstrumentThemePackage.Failure.script
         guard source.utf8.count <= 24_576 else { throw failure }
         let lines = try statements(source)
@@ -114,7 +115,8 @@ enum InstrumentThemeScript {
             let body = remaining[remaining.index(after: remaining.startIndex)..<end]
             guard entry.isRender ? (1...128).contains(body.count) : body.count <= 32 else { throw failure }
             result.append(entry.header)
-            result.append(contentsOf: try validateBody(body, entry: entry, allowsCarPlay: allowsCarPlay))
+            result.append(contentsOf: try validateBody(body, entry: entry, allowsCarPlay: allowsCarPlay,
+                                                       allowsCarPlayExpand: allowsCarPlayExpand))
             result.append("}")
             remaining = remaining[remaining.index(after: end)...]
         }
@@ -151,7 +153,8 @@ enum InstrumentThemeScript {
         return statements
     }
 
-    private static func validateBody(_ lines: ArraySlice<String>, entry: Entry, allowsCarPlay: Bool) throws -> [String] {
+    private static func validateBody(_ lines: ArraySlice<String>, entry: Entry, allowsCarPlay: Bool,
+                                     allowsCarPlayExpand: Bool) throws -> [String] {
         let failure = InstrumentThemePackage.Failure.script
         var locals: Set<String> = []
         var result: [String] = []
@@ -189,6 +192,7 @@ enum InstrumentThemeScript {
             let schemaKey = receiver == "ctx" ? method : receiver + "." + method
             guard methods[receiver]?.contains(method) == true,
                   schemaKey != "carplay" || allowsCarPlay,
+                  schemaKey != "carplayExpand" || allowsCarPlayExpand,
                   let args = tokenize(arguments),
                   let value = objectArguments(args[...], method: schemaKey, locals: locals, entry: entry) else { throw failure }
             result.append("\(condition)\(receiver).\(method)(\(value));")

@@ -19,6 +19,7 @@ struct ReceiverConfiguration {
     var maximumFPS = InstrumentVideoProfile.maximumFPS
     var wifiChannel: UInt8 = 36
     var squareCarPlay = false
+    var carPlayExpandEnabled = false
     // 本机模式只接收视频，音乐仍由 iPhone 输出；不声明虚拟 CarPlay 音频接收能力。
     var audioEnabled = false
     var rightHandDrive = false

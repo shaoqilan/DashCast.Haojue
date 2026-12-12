@@ -9,7 +9,9 @@ struct InstrumentThemePackage: Equatable {
     }
 
     struct Manifest: Decodable, Equatable {
-        enum Source: String, CaseIterable, Decodable, Hashable { case navigation, gps, media, vehicle, system, buttons, carplay }
+        enum Source: String, CaseIterable, Decodable, Hashable {
+            case navigation, gps, media, vehicle, system, buttons, carplay, carplayExpand
+        }
 
         enum Permission: String, Decodable, Hashable {
             case carPlay = "actions.carPlay"
@@ -116,7 +118,9 @@ struct InstrumentThemePackage: Equatable {
                   $0.title.rangeOfCharacter(from: .controlCharacters) == nil
               }) else { throw Failure.manifest }
 
-        let minimum = max(manifest.minAppBuild ?? 0, manifest.actionPermissionTitles.isEmpty ? 0 : 134)
+        let usesCarPlayExpand = manifest.sources?.contains(.carplayExpand) == true
+        let minimum = max(manifest.minAppBuild ?? 0, manifest.actionPermissionTitles.isEmpty ? 0 : 134,
+                          usesCarPlayExpand ? 136 : 0)
         if let appBuild, appBuild < minimum {
             throw Failure.requiresAppBuild(minimum)
         }
@@ -139,7 +143,8 @@ struct InstrumentThemePackage: Equatable {
             else { throw Failure.resource }
             guard bytes.count <= limit else { throw Failure.resource }
         }
-        script = try InstrumentThemeScript.validate(source, allowsCarPlay: manifest.sources?.contains(.carplay) == true)
+        script = try InstrumentThemeScript.validate(source, allowsCarPlay: manifest.sources?.contains(.carplay) == true,
+                                                    allowsCarPlayExpand: usesCarPlayExpand)
     }
 
     static func validMinimumAppBuild(_ build: Int?) -> Bool {

@@ -9,6 +9,7 @@ struct InstrumentThemeCanvas {
     let resources: InstrumentThemeResources
     let lanes: [InstrumentThemeNavigation.Lane]
     let carPlayImage: UIImage?
+    let carPlayExpandImage: UIImage?
 
     func draw(_ commands: [[Any]]) {
         context.saveGState()
@@ -112,14 +113,14 @@ struct InstrumentThemeCanvas {
                 InstrumentThemePrimitives.drawLanes(lanes, in: rect(), accent: color(4), context: context)
             case "image":
                 if let image = resources.image(string(0)) { drawImage(image, in: rect(1), fit: string(5)) }
-            case "carplay":
+            case "carplay", "carplayExpand":
                 let area = rect()
                 guard !area.isEmpty else { continue }
-                if let carPlayImage {
+                if let image = name == "carplay" ? carPlayImage : carPlayExpandImage {
                     let fit = string(4)
-                    drawImage(carPlayImage, in: area, fit: fit == "cover" || fit == "stretch" ? fit : "contain")
+                    drawImage(image, in: area, fit: fit == "cover" || fit == "stretch" ? fit : "contain")
                 } else {
-                    drawCarPlayPlaceholder(in: area)
+                    drawCarPlayPlaceholder(in: area, text: name == "carplay" ? "等待 CarPlay 画面" : "等待 CarPlay 地图")
                 }
             case "linearGradient", "radialGradient":
                 let colors = [color(4).cgColor, color(5).cgColor] as CFArray
@@ -145,14 +146,14 @@ struct InstrumentThemeCanvas {
         context.restoreGState()
     }
 
-    private func drawCarPlayPlaceholder(in area: CGRect) {
+    private func drawCarPlayPlaceholder(in area: CGRect, text: String) {
         context.saveGState()
         context.clip(to: area)
         context.setFillColor(Self.color("#131C27").cgColor)
         context.fill(area)
         let pointSize = max(1, min(26, area.width / 10, area.height / 4))
         let font = CTFontCreateWithName(UIFont.systemFont(ofSize: pointSize, weight: .medium).fontName as CFString, pointSize, nil)
-        drawText("等待 CarPlay 画面", in: area, font: font, color: Self.color("#B9C8D9"),
+        drawText(text, in: area, font: font, color: Self.color("#B9C8D9"),
                  alignment: "center", verticalAlignment: "center", offset: .zero)
         context.restoreGState()
     }

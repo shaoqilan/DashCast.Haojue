@@ -10,7 +10,9 @@ final class RouteGuidanceProjection: NSObject {
         let session: InstrumentThemeRenderSession
         let scheduler: InstrumentThemeScheduler
         let carPlay: EasyConnSender.SecondaryScreenCarPlay?
+        let usesCarPlayExpand: Bool
         var lastCarPlayRevision: UInt64?
+        var lastExpandRevision: UInt64?
         var lastData: InstrumentThemeData?
         var lastSize: InstrumentVideoProfile.Size?
         var needsRefresh = false
@@ -25,6 +27,7 @@ final class RouteGuidanceProjection: NSObject {
             session = InstrumentThemeRenderSession(theme: theme)
             scheduler = InstrumentThemeScheduler(theme: theme)
             carPlay = theme.manifest.sources?.contains(.carplay) == true ? EasyConnSender.SecondaryScreenCarPlay() : nil
+            usesCarPlayExpand = theme.manifest.sources?.contains(.carplayExpand) == true
         }
     }
 
@@ -53,6 +56,18 @@ final class RouteGuidanceProjection: NSObject {
     var pendingThemeID: String? { pending?.theme.id ?? loadingThemeID }
     var instrumentConnected: Bool { receiver?.instrumentConnected == true }
     var activeThemeManifestID: String? { active?.theme.manifest.identifier }
+    var carPlayExpandReconnectThemeID: String? {
+        guard let active, active.usesCarPlayExpand, receiver?.carPlayExpandRequiresReconnect == true else { return nil }
+        return active.theme.id
+    }
+
+    /// 接收器启动前读取即将投屏的主题。仪表尚未连接时采用编排中的默认主题。
+    func wantsCarPlayExpandAtStartup() -> Bool {
+        if let pending { return pending.usesCarPlayExpand }
+        if let active { return active.usesCarPlayExpand }
+        guard let id = loadingThemeID ?? (instrumentConnected ? nil : arrangement.defaultTheme) else { return false }
+        return InstrumentThemeStore.load(id: id)?.manifest.sources?.contains(.carplayExpand) == true
+    }
 
     /// 编排界面和所有切换入口共用同一份顺序，修改后同步供本次连接使用。
     func updateArrangement(_ edit: (inout SecondaryScreenArrangement) -> Void) {
@@ -84,7 +99,9 @@ final class RouteGuidanceProjection: NSObject {
         snapshot.event = .init()
         snapshot.actionResult = .init()
         let startupSession = receiver.themeCarPlaySessionID
-        selection.session.draw(data: snapshot, size: receiver.instrumentVideoSize) { [weak self, weak receiver, weak selection] result in
+        let expandFrame = selection.usesCarPlayExpand ? receiver.latestCarPlayExpandFrame() : nil
+        selection.session.draw(data: snapshot, size: receiver.instrumentVideoSize,
+                               carPlayExpandFrame: expandFrame) { [weak self, weak receiver, weak selection] result in
             guard let self, let receiver, let selection, self.pending === selection else { return }
             switch result {
             case .success(let output):
@@ -226,12 +243,17 @@ final class RouteGuidanceProjection: NSObject {
         let size = receiver.instrumentVideoSize
         let snapshot = snapshot(for: receiver, theme: active.theme)
         let carPlayFrame = active.carPlay?.latest()
+        let expandFrame = active.usesCarPlayExpand ? receiver.latestCarPlayExpandFrame() : nil
+        if active.lastExpandRevision != nil, expandFrame == nil { clearFrame() }
         guard active.lastData != snapshot || active.lastSize != size || active.lastCarPlayRevision != carPlayFrame?.revision ||
+              active.lastExpandRevision != expandFrame?.revision ||
               (tick && active.scheduler.animated) else { return }
         active.lastData = snapshot
         active.lastSize = size
         active.lastCarPlayRevision = carPlayFrame?.revision
-        active.session.draw(data: snapshot, size: size, carPlayFrame: carPlayFrame) { [weak self, weak active] result in
+        active.lastExpandRevision = expandFrame?.revision
+        active.session.draw(data: snapshot, size: size, carPlayFrame: carPlayFrame,
+                            carPlayExpandFrame: expandFrame) { [weak self, weak active] result in
             guard let self, let active, self.active === active else { return }
             switch result {
             case .success(let output):
@@ -258,6 +280,9 @@ final class RouteGuidanceProjection: NSObject {
                                                       darkMode: UIScreen.main.traitCollection.userInterfaceStyle == .dark)
         var snapshot = data.snapshot(input: input, manifest: theme.manifest)
         snapshot.carPlay = receiver.themeCarPlayState
+        if theme.manifest.sources?.contains(.carplayExpand) == true {
+            snapshot.carPlay.expandVideoReady = receiver.latestCarPlayExpandFrame() != nil
+        }
         snapshot.actionResult = active?.actionResult ?? .init()
         return snapshot
     }
@@ -321,6 +346,7 @@ final class RouteGuidanceProjection: NSObject {
             }
         }
         refresh()
+        onChange?()
     }
 
     private func executeStartup(_ action: InstrumentThemeAction, selection: Selection, carPlaySession: UUID?) {

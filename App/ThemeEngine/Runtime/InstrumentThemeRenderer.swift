@@ -37,7 +37,7 @@ final class InstrumentThemeRenderer {
     }
 
     func image(for data: InstrumentThemeData, size: InstrumentVideoProfile.Size, elapsed: TimeInterval,
-               timeSinceAction: TimeInterval, carPlayImage: UIImage? = nil) -> UIImage? {
+               timeSinceAction: TimeInterval, carPlayImage: UIImage? = nil, carPlayExpandImage: UIImage? = nil) -> UIImage? {
         let commands = commands(data: data, elapsed: elapsed, timeSinceAction: timeSinceAction)
         guard commands != nil || resources.hasVideoBackground else { return nil }
         if commands == nil && !reportedOverlayFailure {
@@ -60,7 +60,8 @@ final class InstrumentThemeRenderer {
             let bounds = CGRect(origin: .zero, size: canvas)
             context.clip(to: bounds)
             let renderer = InstrumentThemeCanvas(context: context, bounds: bounds, resources: resources,
-                                                 lanes: data.navigation.lanes, carPlayImage: carPlayImage)
+                                                 lanes: data.navigation.lanes, carPlayImage: carPlayImage,
+                                                 carPlayExpandImage: carPlayExpandImage)
             if let background {
                 renderer.drawImage(background, in: bounds, fit: package.manifest.backgroundResource?.fit?.rawValue ?? "cover")
             }

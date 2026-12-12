@@ -15,6 +15,8 @@ final class InstrumentThemeRenderSession {
     private lazy var videoContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
     private var videoRevision: UInt64?
     private var videoImage: UIImage?
+    private var expandRevision: UInt64?
+    private var expandImage: UIImage?
     private(set) var busy = false
     private var pendingActions = 0
 
@@ -24,6 +26,7 @@ final class InstrumentThemeRenderSession {
 
     func draw(data: InstrumentThemeData, size: InstrumentVideoProfile.Size,
               carPlayFrame: EasyConnSender.SecondaryScreenCarPlay.Frame? = nil,
+              carPlayExpandFrame: CarPlayExpandFrames.Frame? = nil,
               completion: @escaping @MainActor (Result<Frame, Error>) -> Void) {
         guard !busy else { return }
         busy = true
@@ -39,8 +42,16 @@ final class InstrumentThemeRenderSession {
                         self.videoContext.createCGImage(frame, from: frame.extent).map { UIImage(cgImage: $0) }
                     }
                 }
-                guard let pixels = self.renderer?.image(for: data, size: size, elapsed: elapsed, timeSinceAction: timeSinceAction,
-                                                        carPlayImage: self.videoImage)?.cgImage else {
+                if self.expandRevision != carPlayExpandFrame?.revision {
+                    self.expandRevision = carPlayExpandFrame?.revision
+                    self.expandImage = carPlayExpandFrame.map(\.image).flatMap { frame in
+                        self.videoContext.createCGImage(frame, from: frame.extent).map { UIImage(cgImage: $0) }
+                    }
+                }
+                var renderData = data
+                renderData.carPlay.expandVideoReady = self.expandImage != nil
+                guard let pixels = self.renderer?.image(for: renderData, size: size, elapsed: elapsed, timeSinceAction: timeSinceAction,
+                                                        carPlayImage: self.videoImage, carPlayExpandImage: self.expandImage)?.cgImage else {
                     throw InstrumentThemePackage.Failure.script
                 }
                 return Frame(image: pixels, startupAction: self.renderer?.startupAction)
@@ -82,7 +93,8 @@ final class InstrumentThemeScheduler {
         let fps = manifest.fps ?? 0
         animated = video || fps > 0
         let periodic = !(manifest.sources ?? []).isDisjoint(with: [.gps, .media, .system])
-        let carPlayFPS = manifest.sources?.contains(.carplay) == true && fps == 0 ? 30 : 0
+        let usesCarPlayVideo = !(manifest.sources ?? []).isDisjoint(with: [.carplay, .carplayExpand])
+        let carPlayFPS = usesCarPlayVideo && fps == 0 ? 30 : 0
         frameRate = max(fps, video ? 12 : 0, periodic ? 1 : 0, carPlayFPS)
     }
 

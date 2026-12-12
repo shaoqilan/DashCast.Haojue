@@ -197,6 +197,23 @@ final class InstrumentThemePackageTests: XCTestCase {
         XCTAssertTrue(lines[2].hasPrefix("ctx.text("))
     }
 
+    func testCarPlayExpandDrawingHasItsOwnSourceAndReadinessFlag() throws {
+        let script = """
+        function render(context) {
+            if (context.data.carPlay.expandVideoReady) context.ctx.carplayExpand({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
+            if (!context.data.carPlay.expandVideoReady) context.ctx.text({ content: context.data.navigation.instruction || "等待地图" });
+        }
+        """
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(script, allowsCarPlay: true))
+        let normalized = try InstrumentThemeScript.validate(script, allowsCarPlayExpand: true)
+        let lines = normalized.split(separator: "\n")
+        XCTAssertTrue(lines[1].contains("data.carPlay.expandVideoReady"))
+        XCTAssertTrue(lines[1].contains("ctx.carplayExpand((0), (0), (560), (384), (\"contain\"));"))
+        XCTAssertTrue(lines[2].contains("data.navigation.instruction"))
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(
+            script.replacingOccurrences(of: "ctx.carplayExpand", with: "ctx.carplay"), allowsCarPlayExpand: true))
+    }
+
     func testThemeMetadataAllowedAtStartupAndDuringDrawing() throws {
         let script = """
         function onStart(state, data) {

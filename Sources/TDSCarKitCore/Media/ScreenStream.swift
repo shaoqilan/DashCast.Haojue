@@ -5,13 +5,15 @@ import CryptoKit
 
 public final class ScreenStream {
     private let key: SymmetricKey
+    private let allowsEmptyConfiguration: Bool
     private var buffer = Data()
     private var counter: UInt64 = 0
     private var failed = false
     /// 已接收但尚未凑成完整协议记录的字节数。
     var bufferedByteCount: Int { buffer.count }
-    public init(secret: SymmetricKey, connectionID: UInt64) {
+    public init(secret: SymmetricKey, connectionID: UInt64, allowsEmptyConfiguration: Bool = false) {
         key = PairVerify.derive(secret, salt: "DataStream-Salt\(connectionID)", info: "DataStream-Output-Encryption-Key")
+        self.allowsEmptyConfiguration = allowsEmptyConfiguration
     }
     /// Each returned access unit is Annex-B, including SPS/PPS configuration units.
     public func append(_ bytes: Data) throws -> [Data] {
@@ -33,7 +35,10 @@ public final class ScreenStream {
                     let box = try ChaChaPoly.SealedBox(nonce: .init(data: nonce), ciphertext: body.dropLast(16), tag: body.suffix(16))
                     let plain = try ChaChaPoly.open(box, using: key, authenticating: header)
                     counter += 1; result.append(try Self.annexB(plain))
-                case 1: result.append(try Self.configuration(body))
+                case 1:
+                    if !body.isEmpty || !allowsEmptyConfiguration {
+                        result.append(try Self.configuration(body))
+                    }
                 default: break // Timing/extension records have no picture data.
                 }
             }

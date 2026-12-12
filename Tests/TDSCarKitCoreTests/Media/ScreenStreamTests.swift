@@ -34,6 +34,23 @@ final class ScreenStreamTests: XCTestCase {
         XCTAssertThrowsError(try receiver.append(header(9 * 1024 * 1024, opcode: 0)))
         XCTAssertThrowsError(try ScreenStream.configuration(Data([1,0,0,0,0xff,0xe1,0,10,0x67])))
     }
+
+    func testAltScreenEmptyConfigurationKeepsExistingParametersAndNonce() throws {
+        let secret = SymmetricKey(size: .bits256)
+        let connectionID: UInt64 = 111
+        let alt = ScreenStream(secret: secret, connectionID: connectionID, allowsEmptyConfiguration: true)
+        let main = ScreenStream(secret: secret, connectionID: 110)
+        let empty = header(0, opcode: 1)
+        XCTAssertTrue(try alt.append(empty).isEmpty)
+        XCTAssertThrowsError(try main.append(empty))
+        let config = Data([1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 2, 0x67, 0x01, 1, 0, 2, 0x68, 0x02])
+        XCTAssertEqual(try alt.append(header(config.count, opcode: 1) + config).count, 1)
+        let key = PairVerify.derive(secret, salt: "DataStream-Salt\(connectionID)", info: "DataStream-Output-Encryption-Key")
+        let unit = Data([0, 0, 0, 3, 0x65, 0x88, 0x99])
+        let head = header(unit.count + 16, opcode: 0)
+        let box = try ChaChaPoly.seal(unit, using: key, nonce: .init(data: Data(count: 12)), authenticating: head)
+        XCTAssertEqual(try alt.append(empty + head + box.ciphertext + box.tag), [Data([0, 0, 0, 1, 0x65, 0x88, 0x99])])
+    }
     func testQueueLossWaitsForIDRWithRetainedParameters() {
         let prefix = Data([0, 0, 0, 1])
         let p = prefix + Data([0x41, 0x88])

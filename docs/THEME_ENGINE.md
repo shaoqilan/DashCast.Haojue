@@ -59,7 +59,7 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 
 - `width` 和 `height` 是主题逻辑画布的尺寸，`version` 是主题包格式版本，`themeVersion` 是主题自身的版本。
 - 省略 `pageCount` 时读取到 `1`，省略 `fps` 时读取到 `0`。主题可用自己的状态变量记录当前页。省略 `minAppBuild` 时读取到 `null`。
-- 用 `data.theme.sources.carplay` 或 `data.theme.sources.gps` 检查对应数据源是否在清单中声明。其余可读数据源为 `navigation`、`media`、`vehicle`、`system`、`buttons`。
+- 用 `data.theme.sources.carplay` 或 `data.theme.sources.gps` 检查对应数据源是否在清单中声明。其余可读数据源为 `carplayExpand`、`navigation`、`media`、`vehicle`、`system`、`buttons`。
 - `data.theme.backgroundResource` 提供 `asset`、`fit`、`poster`。未配置背景资源时三个字段均为 `null`。已配置背景资源时，`fit` 默认是 `cover`，未设置的 `poster` 为 `null`。
 
 ```javascript
@@ -115,6 +115,7 @@ frame.time 和 frame.timeSinceAction 以毫秒表示，frame.deltaTime 以秒表
 | `lanes` | `x`、`y`、`width`、`height`、高亮 `color` |
 | `image` | `asset`、`x`、`y`、`width`、`height`、`fit` |
 | `carplay` | `x`、`y`、`width`、`height`、`fit` |
+| `carplayExpand` | `x`、`y`、`width`、`height`、`fit` |
 | `linearGradient` | `x`、`y`、`width`、`height`、`startColor`、`endColor`、`angle` |
 | `radialGradient` | `x`、`y`、`width`、`height`、`startColor`、`endColor` |
 | `clear` | `color` |
@@ -144,6 +145,21 @@ context.ctx.carplay({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
 `contain` 是默认值，等比显示完整画面，留空处透出之前绘制的内容。`cover` 等比铺满矩形并裁切超出的边缘，`stretch` 拉伸到指定尺寸。绘图按脚本顺序执行。将视频矩形设成全画布，再用 `ctx.rect`、`ctx.text` 等指令绘制叠加内容。可通过 `ctx.setAlpha` 设置半透明效果。
 
 Windows 主题编辑器及 App 的示例预览会在指定矩形中显示「等待 CarPlay 画面」。仪表投屏时，有实时视频便显示画面。省略 `fps` 或设为 0 时，主题每秒最多读取 30 次新视频帧，无新帧时按数据变化更新。
+
+### CarPlay 独立导航地图
+
+从 App Build 136 起，在 `manifest.json` 的 `sources` 中声明 `"carplayExpand"`，同时声明 `"navigation"` 可保留路线指引。地图来自独立的 AltScreen 111 视频通道。绘图参数和 `fit` 规则与 `ctx.carplay` 相同，视频解码、缩放和仪表输出由 App 处理。
+
+```js
+function render(context) {
+    if (context.data.carPlay.expandVideoReady) context.ctx.carplayExpand({ x: 0, y: 0, width: 560, height: 384, fit: "contain" });
+    if (!context.data.carPlay.expandVideoReady) context.ctx.text({ content: context.data.navigation.instruction || context.data.navigation.title, box: { x: 24, y: 40, width: 510, height: 90 }, fontSize: 36 });
+}
+```
+
+主题中的 `expandVideoReady` 在收到可绘制的独立视频帧后变为 `true`。等待首帧、视频通道结束或连续 3 秒未解码到新帧时，主题可按示例绘制回退内容。直接调用 `ctx.carplayExpand` 时，无可用画面将显示等待地图的占位。
+
+启动 CarPlay 前，先投屏地图主题，也可以在「副屏 → 切换编排」把它设为默认主题。已连接后再切入地图主题，若副屏提示重新连接 CarPlay，可保持豪爵仪表 Wi‑Fi 连接。上车验证时，先开启文件日志并观察是否出现「CarPlay 独立地图 111 已解码首帧」，再确认仪表显示独立地图、右侧导航卡仍更新，关闭地图或断开 CarPlay 时可回退。地图内容还取决于手机与导航应用提供的仪表地图场景。
 
 ### 导航图标
 

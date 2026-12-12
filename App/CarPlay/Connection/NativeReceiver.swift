@@ -10,6 +10,7 @@ final class NativeReceiver {
     private let videoSlots = DispatchSemaphore(value: 12)
     private var instrumentVideoSink: ((Data, Bool, UUID) -> Bool)?
     private var instrumentVideoEnded: ((UUID) -> Void)?
+    private var expandFrames: CarPlayExpandFrames?
     private var generation = UUID()
     private var lastFeedbackLogTime = TimeInterval(0)
     private var airPlayIdentity: AirPlayCredentials?
@@ -24,6 +25,7 @@ final class NativeReceiver {
     var onShortcutAvailabilityChanged: ((Bool) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true,
+               expandFrames: CarPlayExpandFrames? = nil,
                instrumentVideoEnded: ((UUID) -> Void)? = nil,
                instrumentVideo: ((Data, Bool, UUID) -> Bool)? = nil) {
         queue.async { [weak self] in
@@ -31,6 +33,7 @@ final class NativeReceiver {
             self.stopOnQueue()
             self.instrumentVideoSink = instrumentVideo
             self.instrumentVideoEnded = instrumentVideoEnded
+            self.expandFrames = configuration.carPlayExpandEnabled ? expandFrames : nil
             do { self.airPlayIdentity = advertise ? try AirPlayCredentials() : nil }
             catch { self.fail("AirPlay identity failed: \(error.localizedDescription)"); return }
             if configuration.audioEnabled {
@@ -162,6 +165,7 @@ final class NativeReceiver {
     private func stopOnQueue() {
         instrumentVideoSink = nil
         instrumentVideoEnded = nil
+        expandFrames = nil
         lastFeedbackLogTime = 0
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
         generation = UUID(); listener?.cancel(); listener = nil
@@ -236,7 +240,9 @@ final class NativeReceiver {
                 throw ProtocolError.malformed("SETUP before verified accessory session")
             }
             if state.media == nil {
-                let media = CarPlayMediaSession(queue: queue, secret: secret, peerAddress: state.peerAddress, audioEnabled: configuration.audioEnabled, squareCarPlay: configuration.squareCarPlay)
+                let media = CarPlayMediaSession(queue: queue, secret: secret, peerAddress: state.peerAddress,
+                    audioEnabled: configuration.audioEnabled, squareCarPlay: configuration.squareCarPlay,
+                    expandFrames: expandFrames)
                 media.onLog = { [weak self] in self?.log($0) }
                 media.onShortcutAvailabilityChanged = { [weak self] in self?.publishShortcutAvailability() }
                 media.onVehicleUIRequested = { [weak self] in
@@ -272,6 +278,11 @@ final class NativeReceiver {
             guard state.cipher == nil, let verify = state.verify else { throw ProtocolError.malformed("pair-verify unavailable") }
             return RTSPResponse(body: try verify.handle(request.body), contentType: "application/pairing+tlv8")
         case ("GET", "/info"), ("POST", "/info"):
+            if configuration.carPlayExpandEnabled, !request.body.isEmpty,
+               let values = (try? PropertyListSerialization.propertyList(from: request.body, format: nil)) as? [String: Any],
+               let urls = values["altScreenURLs"] as? [String] {
+                state.media?.setExpandSceneURLs(urls)
+            }
             let info = CarPlayInfo.build(configuration)
             return RTSPResponse(body: try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0),
                                 contentType: "application/x-apple-binary-plist")

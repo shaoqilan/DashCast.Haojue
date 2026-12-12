@@ -17,6 +17,8 @@ xcrun swiftc -O -parse-as-library -swift-version 5 \
   "$project_root/App/CarPlay/Connection/ReceiverConfiguration.swift" "$project_root/App/CarPlay/Connection/NativeReceiver.swift" \
   "$project_root/App/CarPlay/Connection/AirPlayCredentials.swift" \
   "$project_root/App/CarPlay/Connection/CarPlayInfo.swift" "$project_root/App/CarPlay/Media/CarPlayMediaSession.swift" "$project_root/App/CarPlay/Media/MediaSockets.swift" \
+  "$project_root/App/CarPlay/Media/CarPlayExpandVideo.swift" "$project_root/App/CarPlay/Media/H264SampleBufferBuilder.swift" \
+  "$project_root/App/CarPlay/Media/H264FrameDecoder.swift" \
   "$project_root/App/CarPlay/Media/CarPlayAudio.swift" "$project_root/App/Diagnostics/RuntimeDiagnostics.swift" \
   "$project_root/Tools/SmokeTests/CarPlay/ListenerSmoke.swift" "$work_dir/crypto.o" -o "$work_dir/listener-test"
 "$work_dir/listener-test" "$project_root/.local/Identity"

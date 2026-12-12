@@ -15,6 +15,11 @@ final class CarPlayMediaSession {
     private var audio: [Int: CarPlayAudio] = [:]
     private let audioEnabled: Bool
     private let squareCarPlay: Bool
+    private let expandFrames: CarPlayExpandFrames?
+    private var expandVideo: CarPlayExpandVideo?
+    private var expandSceneURL: String?
+    private var expandSceneRequested = false
+    private var lastExpandKeyframeRequest = -Double.infinity
     private var recorded = false
     private var stopped = false
     private var eventReceivedBytes = 0
@@ -47,9 +52,11 @@ final class CarPlayMediaSession {
         return !stopped && recorded && event != nil && eventCipher != nil
     }
     var onVehicleUIRequested: (() -> Void)?
-    init(queue: DispatchQueue, secret: SymmetricKey, peerAddress: String, audioEnabled: Bool, squareCarPlay: Bool = false) {
+    init(queue: DispatchQueue, secret: SymmetricKey, peerAddress: String, audioEnabled: Bool, squareCarPlay: Bool = false,
+         expandFrames: CarPlayExpandFrames? = nil) {
         self.queue = queue; self.secret = secret; self.peerAddress = peerAddress; self.audioEnabled = audioEnabled
         self.squareCarPlay = squareCarPlay
+        self.expandFrames = expandFrames
     }
     func setup(_ data: Data) throws -> Data {
         guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
@@ -89,6 +96,18 @@ final class CarPlayMediaSession {
                     onLog?("Audio stream \(type) ready: \(format.name) \(format.sampleRate) Hz / \(format.channels) channels")
                     onLog?(String(format: "Audio SETUP ports: data=%d control=%d; response preparation %.0f ms", output.dataPort, output.controlPort,
                         (ProcessInfo.processInfo.systemUptime - began) * 1000))
+                    continue
+                }
+                if type.intValue == 111, let expandFrames {
+                    do {
+                        guard eventListener != nil, let connectionID = stream["streamConnectionID"] as? NSNumber else {
+                            throw ProtocolError.malformed("altScreen SETUP fields")
+                        }
+                        let video = try setupExpandVideo(connectionID: connectionID.uint64Value, frames: expandFrames)
+                        replies.append(["type": 111, "dataPort": video.port])
+                    } catch {
+                        onLog?("CarPlay 独立地图 111 SETUP 失败：\(error)")
+                    }
                     continue
                 }
                 guard type.intValue == 110, let connectionID = stream["streamConnectionID"] as? NSNumber else {
@@ -138,11 +157,69 @@ final class CarPlayMediaSession {
             timing = try MediaTiming(queue: queue, peerAddress: peerAddress, peerPort: UInt16(timingPort))
             let listener = try MediaTCPListener(queue: queue, peerAddress: peerAddress); eventListener = listener
             listener.onConnection = { [weak self] connection in self?.acceptEvent(connection) }
-            response = ["eventPort": listener.port, "timingPort": timing!.port,
-                "enabledFeatures": squareCarPlay ? ["viewAreas", "cornerMasks"] : ["viewAreas"]]
+            var enabledFeatures = squareCarPlay ? ["viewAreas", "cornerMasks"] : ["viewAreas"]
+            if expandFrames != nil { enabledFeatures.append("altScreen") }
+            response = ["eventPort": listener.port, "timingPort": timing!.port, "enabledFeatures": enabledFeatures]
             onLog?("Event/timing listeners ready: \(listener.port)/\(timing!.port)")
         }
         return try PropertyListSerialization.data(fromPropertyList: response, format: .binary, options: 0)
+    }
+
+    private func setupExpandVideo(connectionID: UInt64, frames: CarPlayExpandFrames) throws -> CarPlayExpandVideo {
+        if let expandVideo, expandVideo.connectionID == connectionID { return expandVideo }
+        let video = try CarPlayExpandVideo(queue: queue, secret: secret, peerAddress: peerAddress,
+                                          connectionID: connectionID, frames: frames)
+        stopExpandVideo()
+        expandVideo = video
+        video.onLog = { [weak self] in self?.onLog?($0) }
+        video.onNeedsKeyframe = { [weak self] in self?.requestExpandKeyframe() }
+        onLog?("CarPlay 独立地图 111 监听端口已就绪：\(video.port)。")
+        requestExpandScene()
+        return video
+    }
+
+    /// 选择手机报告的地图场景，可在 111 通道就绪后指定仪表显示目标。
+    func setExpandSceneURLs(_ urls: [String]) {
+        let url = urls.first { $0 == CarPlayInfo.expandMapURL } ?? urls.first {
+            $0.utf8.count <= 256 && $0.hasSuffix("/instrumentcluster/map")
+        }
+        guard expandSceneURL != url else { return }
+        expandSceneURL = url
+        expandSceneRequested = false
+        requestExpandScene()
+    }
+
+    private func requestExpandScene() {
+        guard shortcutsAvailable, expandVideo != nil, let expandSceneURL, !expandSceneRequested else { return }
+        expandSceneRequested = sendExpandCommand("showUI", params: ["url": expandSceneURL])
+    }
+
+    private func requestExpandKeyframe() {
+        guard shortcutsAvailable, expandVideo != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastExpandKeyframeRequest >= 2 else { return }
+        lastExpandKeyframeRequest = now
+        _ = sendExpandCommand("forceKeyFrame")
+    }
+
+    private func sendExpandCommand(_ type: String, params: [String: Any] = [:]) -> Bool {
+        var target = params
+        target["uuid"] = CarPlayInfo.expandDisplayID
+        do {
+            try sendEventCommand(["type": type, "params": target])
+            return true
+        } catch {
+            onLog?("CarPlay 独立地图 \(type) 命令失败：\(error)")
+            event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?()
+            return false
+        }
+    }
+
+    private func stopExpandVideo() {
+        expandVideo?.stop()
+        expandVideo = nil
+        expandSceneRequested = false
+        lastExpandKeyframeRequest = -Double.infinity
     }
     private func acceptEvent(_ connection: MediaTCPConnection) {
         guard event == nil else { connection.stop(); return }
@@ -194,12 +271,14 @@ final class CarPlayMediaSession {
         }
         connection.start()
         onShortcutAvailabilityChanged?()
+        requestExpandScene()
     }
     /// RECORD 应答排入发送队列后，记录媒体会话就绪状态。
     func recordAccepted() {
         guard !stopped, !recorded else { return }
         recorded = true
         onShortcutAvailabilityChanged?()
+        requestExpandScene()
         onLog?("CarPlay 媒体会话已就绪，等待真实视频和手机音频请求。")
     }
 
@@ -375,6 +454,7 @@ final class CarPlayMediaSession {
         if !stopped { logEventDiagnostics(reason: "停止会话", force: true) }
         stopped = true
         endVideoDelivery()
+        stopExpandVideo()
         onShortcutAvailabilityChanged?()
         recorded = false
         audio.values.forEach { $0.stop() }; audio.removeAll()
@@ -389,7 +469,7 @@ final class CarPlayMediaSession {
     /// A stream-specific teardown must not terminate the other live streams.
     func teardown(_ body: Data) throws -> Bool {
         guard !body.isEmpty, let values = try PropertyListSerialization.propertyList(from: body, format: nil) as? [String: Any],
-              let streams = values["streams"] as? [[String: Any]] else {
+              let streams = values["streams"] as? [[String: Any]], !streams.isEmpty else {
             onLog?("完整 TEARDOWN：音频流=\(audio.keys.sorted())")
             stop(); return true
         }
@@ -400,6 +480,7 @@ final class CarPlayMediaSession {
                 endVideoDelivery()
                 video?.stop(); video = nil; videoListener?.stop(); videoListener = nil; screen = nil
             }
+            if type.intValue == 111 { stopExpandVideo() }
             audio.removeValue(forKey: type.intValue)?.stop()
         }
         return false
