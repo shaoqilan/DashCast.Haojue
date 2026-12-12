@@ -42,10 +42,11 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 | 对象 | 可用字段 |
 | --- | --- |
 | navigation | active、phase、title、direction、distance、distanceText、instruction、currentRoad、nextRoad、remainingDistance、remainingDistanceText、remainingTime、remainingTimeText、arrivalTime |
-| gps | available、speed、displaySpeed、heading、altitude、latitude、longitude |
+| gps | available、speed、displaySpeed、heading、altitude、latitude、longitude、horizontalAccuracy、verticalAccuracy、speedAccuracy、courseAccuracy、timestamp、acceleration、longitudinalG、turnRate、lateralAcceleration、lateralG、estimatedLean |
+| motion | available、calibrated、lean、maxLeftLean、maxRightLean、roll、pitch、yaw、gravityX、gravityY、gravityZ、accelerationX、accelerationY、accelerationZ、totalG、rotationX、rotationY、rotationZ |
 | media | title、artist、playing |
 | vehicle | available、rpm、gear、fuel |
-| system | time、darkMode、battery、instrumentConnected、carPlayConnected |
+| system | time、date、weekday、darkMode、battery、instrumentConnected、carPlayConnected |
 | event | key、source、gesture、sequence |
 | carPlay | state、videoReady、commandReady |
 | actionResult | status、key |
@@ -59,7 +60,7 @@ backgroundResource 可用 PNG、JPEG、HEIC、WebP 图像，或本地 MP4、MOV 
 
 - `width` 和 `height` 是主题逻辑画布的尺寸，`version` 是主题包格式版本，`themeVersion` 是主题自身的版本。
 - 省略 `pageCount` 时读取到 `1`，省略 `fps` 时读取到 `0`。主题可用自己的状态变量记录当前页。省略 `minAppBuild` 时读取到 `null`。
-- 用 `data.theme.sources.carplay` 或 `data.theme.sources.gps` 检查对应数据源是否在清单中声明。其余可读数据源为 `carplayExpand`、`navigation`、`media`、`vehicle`、`system`、`buttons`。
+- 用 `data.theme.sources.carplay` 或 `data.theme.sources.gps` 检查对应数据源是否在清单中声明。其余可读数据源为 `carplayExpand`、`navigation`、`motion`、`media`、`vehicle`、`system`、`buttons`。
 - `data.theme.backgroundResource` 提供 `asset`、`fit`、`poster`。未配置背景资源时三个字段均为 `null`。已配置背景资源时，`fit` 默认是 `cover`，未设置的 `poster` 为 `null`。
 
 ```javascript
@@ -90,6 +91,34 @@ function render(context) {
     });
 }
 ```
+
+### 骑行数据与校准（Build 138）
+
+使用新增字段请设置 `"minAppBuild": 138`。例如声明 `"sources": ["system", "gps", "motion", "navigation"]`，动态仪表建议设置 `"fps": 24`。只有声明 motion 并开始投屏才会启动手机运动采样，停止投屏后关闭。系统日期 `system.date` 为本地公历 yyyy.MM.dd，`system.weekday` 为周一至周日。
+
+**压弯零点**：在平地停车，扶正车身并摆正车把，将手机牢固固定，屏幕朝向骑手，横竖屏均可，不可平放。在副屏的主题列表长按正在投屏且声明了 motion 的主题，点「校准压弯零点」，保持静止后确认。校准只在本次投屏有效，重新校准会清零左右峰值。支架位置改变需重新校准。手机未固定、车把转动或传感器漂移都会影响结果，不能当成车辆实测倾角。
+
+| 字段（前缀为 data.） | 含义与单位 |
+| --- | --- |
+| gps.heading、timestamp | 地面行进方向（北为 0°，顺时针），不是手机朝向；定位时间为 Unix 秒 |
+| gps.horizontalAccuracy、verticalAccuracy、speedAccuracy、courseAccuracy | 水平、垂直精度（米），速度精度（m/s），航向精度（度） |
+| gps.acceleration、longitudinalG | 相邻原始地速之差除以采样间隔（m/s²），再除以 9.80665 得纵向 G，减速为负 |
+| gps.turnRate、lateralAcceleration、lateralG、estimatedLean | 航向变化率（°/s），平均地速乘角速度（弧度/秒）得横向加速度（m/s²），换算为横向 G；理论倾角为 atan(横向 G) 的角度值，左负右正 |
+| motion.available、calibrated | 有新鲜运动样本、已完成零点校准。校准状态不保证当前读数有效 |
+| motion.lean、maxLeftLean、maxRightLean | 相对于零点的手机重力投影倾角（°，左负右正）；左右峰值均为正值或零，按主题读取频率统计 |
+| motion.roll、pitch、yaw | 手机横滚、俯仰、偏航（°），偏航不是地理航向 |
+| motion.gravityX/Y/Z、accelerationX/Y/Z、totalG | 手机坐标系各轴重力、去重力加速度、去重力合加速度大小（均为 G）；例如 motion.accelerationX |
+| motion.rotationX/Y/Z | 手机各轴角速度（°/s） |
+
+GPS 数据满 8 秒失效；导数要求相邻有效速度间隔 0.2–3 秒，最新样本不足 3 秒。转向计算还要求两次速度均至少 2 m/s 且航向有效。运动样本满 1 秒失效。无法获取的数值为 `null`，不要当零显示。未校准时 `motion.lean` 为空，可另行显示并标注 GPS 理论值，不能将其称为实测值。下例在转为数值变量前先检查空值：
+
+```js
+function render(context) {
+    if (context.data.motion.lean !== null) context.ctx.text({ content: Animation.fixed({ value: context.data.motion.lean, digits: 1 }) + "°", box: { x: 20, y: 20, width: 240, height: 60 }, fontSize: 40, color: "#45FFDC" });
+}
+```
+
+### 脚本语法与时间
 
 frame.time 和 frame.timeSinceAction 以毫秒表示，frame.deltaTime 以秒表示。脚本可使用每条语句一个绘图调用、内联 if 条件、const v_ 开头的数值变量、有限的 Math 和 Animation 函数。对象可以跨行书写。脚本只读取表中字段，没有网络、系统 API、文件访问或循环。
 

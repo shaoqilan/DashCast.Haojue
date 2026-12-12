@@ -48,7 +48,16 @@ enum InstrumentThemeScript {
         "Animation.blink", "Animation.pulse", "Animation.lerp", "Animation.smooth", "Animation.easeInOut",
         "Animation.easeOutBounce", "Animation.colorLerp", "Animation.fixed"
     ])
+    static let gpsMetrics = [
+        "horizontalAccuracy", "verticalAccuracy", "speedAccuracy", "courseAccuracy", "timestamp",
+        "acceleration", "longitudinalG", "turnRate", "lateralAcceleration", "lateralG", "estimatedLean"
+    ]
+    static let motionMetrics = [
+        "lean", "maxLeftLean", "maxRightLean", "roll", "pitch", "yaw", "gravityX", "gravityY", "gravityZ",
+        "accelerationX", "accelerationY", "accelerationZ", "totalG", "rotationX", "rotationY", "rotationZ"
+    ]
     private static let fields = Set([
+        "data.motion.available", "data.motion.calibrated", "data.system.date", "data.system.weekday",
         "true", "false", "null", "Math.PI", "frame.time", "frame.deltaTime", "frame.timeSinceAction",
         "data.navigation.active", "data.navigation.phase", "data.navigation.title", "data.navigation.direction",
         "data.navigation.distance", "data.navigation.distanceText", "data.navigation.instruction", "data.navigation.currentRoad",
@@ -65,7 +74,8 @@ enum InstrumentThemeScript {
         "data.theme.minAppBuild", "data.theme.width", "data.theme.height", "data.theme.background",
         "data.theme.fps", "data.theme.pageCount", "data.theme.backgroundResource.asset",
         "data.theme.backgroundResource.fit", "data.theme.backgroundResource.poster"
-    ] + InstrumentThemePackage.Manifest.Source.allCases.map { "data.theme.sources." + $0.rawValue })
+    ] + InstrumentThemePackage.Manifest.Source.allCases.map { "data.theme.sources." + $0.rawValue }
+      + gpsMetrics.map { "data.gps." + $0 } + motionMetrics.map { "data.motion." + $0 })
     private static let token = try? NSRegularExpression(pattern:
         #"(?:[ \t]+|"(?:[^"\\\x00-\x1f\u2028\u2029]|\\["\\nrt]){0,160}"|[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*|[0-9]{1,8}(?:\.[0-9]{1,8})?|===|!==|<=|>=|&&|\|\||[{}()+,*/%?:!<>-])"#)
     private static let variable = try? NSRegularExpression(pattern: #"^const (v_[A-Za-z0-9_]{1,24}) = (.+);$"#)

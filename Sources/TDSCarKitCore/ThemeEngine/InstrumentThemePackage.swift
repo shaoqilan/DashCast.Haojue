@@ -10,7 +10,7 @@ struct InstrumentThemePackage: Equatable {
 
     struct Manifest: Decodable, Equatable {
         enum Source: String, CaseIterable, Decodable, Hashable {
-            case navigation, gps, media, vehicle, system, buttons, carplay, carplayExpand
+            case navigation, gps, motion, media, vehicle, system, buttons, carplay, carplayExpand
         }
 
         enum Permission: String, Decodable, Hashable {
@@ -124,7 +124,8 @@ struct InstrumentThemePackage: Equatable {
         let controlsCarPlayExpand = manifest.permissions?.contains(.carPlayExpand) == true
         guard !controlsCarPlayExpand || usesCarPlayExpand else { throw Failure.manifest }
         let minimum = max(manifest.minAppBuild ?? 0, manifest.actionPermissionTitles.isEmpty ? 0 : 134,
-                          usesCarPlayExpand ? 136 : 0, controlsCarPlayExpand ? 137 : 0)
+                          usesCarPlayExpand ? 136 : 0, controlsCarPlayExpand ? 137 : 0,
+                          manifest.sources?.contains(.motion) == true ? 138 : 0)
         if let appBuild, appBuild < minimum {
             throw Failure.requiresAppBuild(minimum)
         }

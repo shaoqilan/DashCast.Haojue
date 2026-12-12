@@ -14,6 +14,15 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
 
     private let location = CLLocationManager()
     private var reading: CLLocation?
+    private var changes: [String: Double] = [:]
+    private let motion = InstrumentMotionProvider()
+    private let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy.MM.dd"
+        return formatter
+    }()
     private var sources: Set<InstrumentThemePackage.Manifest.Source> = []
     private var batteryWasEnabled: Bool?
     private var events: InstrumentThemeEvents?
@@ -30,6 +39,7 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
     func start(_ manifest: InstrumentThemePackage.Manifest) {
         stop()
         sources = manifest.sources ?? []
+        if sources.contains(.motion) { motion.start() }
         if manifest.actions?.isEmpty == false {
             events = InstrumentThemeEvents()
         }
@@ -43,7 +53,15 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
         }
     }
 
+    func calibrateLean() -> Bool {
+        guard sources.contains(.motion) else { return false }
+        if let reading, abs(reading.timestamp.timeIntervalSinceNow) < 3, reading.speed > 1 { return false }
+        return motion.calibrate()
+    }
+
     func stop() {
+        motion.stop()
+        changes = [:]
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
         reading = nil
@@ -69,14 +87,27 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
             data.remainingTime = nav.remainingTime
         }
         if enabled.contains(.gps), let reading, abs(reading.timestamp.timeIntervalSinceNow) < 8 {
+            var metrics = abs(reading.timestamp.timeIntervalSinceNow) < 3 ? changes : [:]
+            metrics["timestamp"] = reading.timestamp.timeIntervalSince1970
+            metrics["horizontalAccuracy"] = reading.horizontalAccuracy
+            if reading.verticalAccuracy >= 0 { metrics["verticalAccuracy"] = reading.verticalAccuracy }
+            if reading.speedAccuracy >= 0 { metrics["speedAccuracy"] = reading.speedAccuracy }
+            if reading.courseAccuracy >= 0 { metrics["courseAccuracy"] = reading.courseAccuracy }
             data.gps = .init(speed: reading.speed >= 0 ? reading.speed * 3.6 : nil,
                              heading: reading.course >= 0 ? reading.course : nil,
                              altitude: reading.verticalAccuracy >= 0 ? reading.altitude : nil,
-                             latitude: reading.coordinate.latitude, longitude: reading.coordinate.longitude)
+                             latitude: reading.coordinate.latitude, longitude: reading.coordinate.longitude, metrics: metrics)
+        }
+        if enabled.contains(.motion) {
+            data.motion = motion.snapshot()
+            data.calibrated = motion.calibrated
         }
         if enabled.contains(.media) { data.media = input.media }
         if enabled.contains(.system) {
-            data.time = Date.now.formatted(date: .omitted, time: .shortened)
+            let now = Date.now
+            data.time = now.formatted(date: .omitted, time: .shortened)
+            data.date = dateFormatter.string(from: now)
+            data.weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][Calendar.current.component(.weekday, from: now) - 1]
             data.darkMode = input.darkMode
             let level = UIDevice.current.batteryLevel
             if level >= 0 { data.battery = Double(level) * 100 }
@@ -93,9 +124,15 @@ final class InstrumentThemeDataProvider: NSObject, @preconcurrency CLLocationMan
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard sources.contains(.gps), let location = locations.last, location.horizontalAccuracy >= 0,
-              CLLocationCoordinate2DIsValid(location.coordinate) else { return }
-        reading = location
+        guard sources.contains(.gps) else { return }
+        func sample(_ position: CLLocation) -> InstrumentRideSample {
+            InstrumentRideSample(speed: position.speed, course: position.course, timestamp: position.timestamp.timeIntervalSince1970)
+        }
+        for position in locations where position.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid(position.coordinate) {
+            if let reading, position.timestamp <= reading.timestamp { continue }
+            changes = reading.map { sample(position).changes(since: sample($0)) } ?? [:]
+            reading = position
+        }
         onChange?()
     }
 

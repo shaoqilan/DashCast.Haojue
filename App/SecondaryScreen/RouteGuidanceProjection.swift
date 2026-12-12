@@ -54,6 +54,11 @@ final class RouteGuidanceProjection: NSObject {
     }
 
     var activeThemeID: String? { active?.theme.id }
+
+    func calibrateLean(themeID: String) -> Bool {
+        guard activeThemeID == themeID else { return false }
+        return data.calibrateLean()
+    }
     var pendingThemeID: String? { pending?.theme.id ?? loadingThemeID }
     var instrumentConnected: Bool { receiver?.instrumentConnected == true }
     var activeThemeManifestID: String? { active?.theme.manifest.identifier }

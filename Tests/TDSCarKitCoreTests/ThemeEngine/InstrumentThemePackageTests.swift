@@ -158,6 +158,30 @@ final class InstrumentThemePackageTests: XCTestCase {
             of: "context.actions.carPlay({ command: \"maps\", whenReady: true })", with: "context.actions.startCarPlay({})")))
     }
 
+    func testRideTelemetry() throws {
+        let first = InstrumentRideSample(speed: 10, course: 359, timestamp: 1)
+        let second = InstrumentRideSample(speed: 12, course: 1, timestamp: 2)
+        let values = second.changes(since: first)
+        XCTAssertEqual(values["turnRate"], 2)
+        XCTAssertEqual(values["acceleration"], 2)
+        XCTAssertEqual(try XCTUnwrap(values["lateralAcceleration"]), 11 * Double.pi / 90, accuracy: 0.0001)
+        XCTAssertTrue(first.changes(since: second).isEmpty)
+        XCTAssertTrue(InstrumentRideSample(speed: 12, course: 1, timestamp: 6).changes(since: first).isEmpty)
+        XCTAssertNil(InstrumentRideSample(speed: 0, course: 1, timestamp: 2).changes(since: first)["estimatedLean"])
+        XCTAssertNil(InstrumentLeanReference(gravity: SIMD3(0, 0, -1)))
+        let portrait = try XCTUnwrap(InstrumentLeanReference(gravity: SIMD3(0, -1, 0)))
+        XCTAssertEqual(try XCTUnwrap(portrait.angle(gravity: SIMD3(0.5, -sqrt(0.75), 0))), 30, accuracy: 0.001)
+        let landscape = try XCTUnwrap(InstrumentLeanReference(gravity: SIMD3(1, 0, 0)))
+        XCTAssertEqual(try XCTUnwrap(landscape.angle(gravity: SIMD3(sqrt(0.75), -0.5, 0))), -30, accuracy: 0.001)
+        let source = """
+        function render(context) {
+        if (context.data.theme.sources.motion && context.data.motion.calibrated) context.ctx.rotate({ angle: context.data.motion.lean });
+        context.ctx.text({ content: context.data.system.date + context.data.gps.longitudinalG });
+        }
+        """
+        XCTAssertNoThrow(try InstrumentThemeScript.validate(source))
+    }
+
     func testDrawingScriptsRestrictDynamicAccessAndControlFlow() throws {
         func script(_ command: String) -> String {
             return "function render(ctx, data, frame) {\n\(command)\n}"

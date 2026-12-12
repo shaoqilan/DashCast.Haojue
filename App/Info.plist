@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.5</string>
 	<key>CFBundleVersion</key>
-	<string>137</string>
+	<string>138</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
@@ -90,6 +90,8 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
+	<key>NSMotionUsageDescription</key>
+	<string>为启用运动数据的副屏主题提供手机姿态、加速度和压弯估算。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于读取当前 Wi-Fi 名称、查询仪表天气，以及为需要 GPS 的副屏主题提供实时速度和位置。查询天气时会将约一公里精度的位置发送至 Open-Meteo；主题位置不会上传。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

@@ -92,7 +92,7 @@ final class InstrumentThemeScheduler {
         let video = localVideo || packagedVideo
         let fps = manifest.fps ?? 0
         animated = video || fps > 0
-        let periodic = !(manifest.sources ?? []).isDisjoint(with: [.gps, .media, .system])
+        let periodic = !(manifest.sources ?? []).isDisjoint(with: [.gps, .motion, .media, .system])
         let usesCarPlayVideo = !(manifest.sources ?? []).isDisjoint(with: [.carplay, .carplayExpand])
         let carPlayFPS = usesCarPlayVideo && fps == 0 ? 30 : 0
         frameRate = max(fps, video ? 12 : 0, periodic ? 1 : 0, carPlayFPS)

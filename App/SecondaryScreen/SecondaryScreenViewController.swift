@@ -257,6 +257,11 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         let theme = rows[indexPath.row].theme
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions: [UIAction] = []
+            if theme.manifest.sources?.contains(.motion) == true, self?.projection.activeThemeID == theme.id {
+                actions.append(UIAction(title: "校准压弯零点", image: UIImage(systemName: "level")) { [weak self] _ in
+                    self?.confirmLeanCalibration(theme.id)
+                })
+            }
             if !theme.manifest.actionPermissionTitles.isEmpty {
                 let approved = theme.actionsApproved
                 actions.append(UIAction(title: approved ? "撤销操作授权" : "主题操作授权",
@@ -653,6 +658,20 @@ final class SecondaryScreenViewController: UIViewController, UITableViewDataSour
         saveOrder()
         pageChanged()
         projection.replaceIfActive(theme)
+    }
+
+    private func confirmLeanCalibration(_ themeID: String) {
+        let alert = UIAlertController(title: "校准压弯零点",
+            message: "请在平地停车，扶正车身、摆正车把。将手机固定，屏幕朝向骑手，不要平放。保持静止后校准，本次投屏有效，左右峰值将清零。", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "校准", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let success = self.projection.calibrateLean(themeID: themeID)
+            self.showFailure(success ? "零点已校准" : "未能校准",
+                message: success ? "支架位置改变后请重新校准。倾角仅供参考。" : "请检查投屏及运动传感器，确保停车、手机未平放且保持静止后重试。")
+        })
+        pendingAlert = alert
+        DispatchQueue.main.async { [weak self] in self?.presentPendingAlert() }
     }
 
     private func showFailure(_ title: String, message: String) {
