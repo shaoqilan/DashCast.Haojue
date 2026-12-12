@@ -43,7 +43,7 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
     /// 菜单仅随设备信息变化重建，避免播放状态刷新打断已展开的菜单。
     private var instrumentMenuDeviceName: String?
     private var lastVideoTime = TimeInterval(0)
-    private var themeVideoRun: UUID?
+    private(set) var themeVideoRun: UUID?
     private var carPlayExpandFrames: CarPlayExpandFrames?
     private(set) var themeCarPlaySessionID: UUID?
     private var videoCount: UInt64 = 0
@@ -153,6 +153,12 @@ final class ReceiverViewController: UIViewController, DashCastAutomationTarget {
 
     func latestCarPlayExpandFrame() -> CarPlayExpandFrames.Frame? {
         return carPlayExpandFrames?.latest()
+    }
+
+    func requestThemeExpandCommand(_ command: CarPlayExpandCommand, run: UUID,
+                                   report: @escaping (CarPlayMediaSession.ExpandCommandStatus) -> Void) {
+        guard themeVideoRun == run, carPlayExpandFrames != nil else { report(.notReady); return }
+        receiver.performExpandCommand(command, report: report)
     }
 
     func requestThemeCarPlayCommand(_ command: InstrumentThemeAction.Command) -> Bool {

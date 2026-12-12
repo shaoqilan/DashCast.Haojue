@@ -78,6 +78,8 @@ enum CarPlayInfo {
         let bounds = ["originXPixels": 0, "originYPixels": 0, "widthPixels": 560, "heightPixels": 384]
         var mapArea: [String: Any] = bounds
         mapArea["safeArea"] = bounds
+        var insetArea = mapArea
+        insetArea["safeArea"] = ["originXPixels": 24, "originYPixels": 24, "widthPixels": 384, "heightPixels": 336]
         let mainStream: [String: Any] = ["uuid": displayID, "originXPixels": 0, "originYPixels": 0, "zIndex": 0]
         var expandStream = mainStream
         expandStream["uuid"] = expandDisplayID
@@ -89,8 +91,9 @@ enum CarPlayInfo {
             "name": "Instrument Cluster", "properties": ["Instrument Cluster", "showsInstruments"],
             "widthPixels": 560, "heightPixels": 384, "widthPhysical": 126, "heightPhysical": 86,
             "maxFPS": min(30, maxFPS), "initialURL": expandMapURL, "initialVideoStreams": [expandStream],
-            "viewAreas": [mapArea], "initialViewArea": 0, "adjacentViewAreas": [Int](),
-            "cornerMasks": false, "limitedUI": false, "limitedUIElements": [Int]()]
+            "viewAreas": [mapArea, insetArea], "initialViewArea": CarPlayExpandCommand.ViewArea.full.rawValue,
+            "adjacentViewAreas": CarPlayExpandCommand.ViewArea.full.adjacent,
+            "nightMode": false, "cornerMasks": false, "limitedUI": false, "limitedUIElements": [Int]()]
         return [mainPanel, expand]
     }
     private static func descriptor(width: Int, height: Int) -> Data {

@@ -117,6 +117,10 @@ final class InstrumentThemeRenderer {
                     if (typeof command === "string" && command.length <= 32)
                         store({kind:"carPlay", command, whenReady:whenReady === true});
                 },
+                carplayExpand: (command, whenReady) => {
+                    if (typeof command === "string" && command.length <= 16)
+                        store({kind:"carPlayExpand", expandCommand:command, whenReady:whenReady === true});
+                },
                 startCarPlay: () => store({kind:"startCarPlay"}),
                 stopCarPlay: () => store({kind:"stopCarPlay"})
             }),

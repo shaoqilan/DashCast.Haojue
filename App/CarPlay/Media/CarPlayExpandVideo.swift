@@ -62,6 +62,7 @@ final class CarPlayExpandVideo {
 
     let connectionID: UInt64
     var port: UInt16 { listener.port }
+    var connected: Bool { input != nil }
     var onLog: ((String) -> Void)?
     var onNeedsKeyframe: (() -> Void)?
     private let listener: MediaTCPListener

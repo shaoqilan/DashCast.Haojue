@@ -3,11 +3,12 @@ import Foundation
 /// 脚本只能提交已知操作，执行仍由当前投屏会话负责。
 struct InstrumentThemeAction: Decodable {
     enum Kind: String, Decodable {
-        case carPlay, startCarPlay, stopCarPlay
+        case carPlay, carPlayExpand, startCarPlay, stopCarPlay
 
         var permission: InstrumentThemePackage.Manifest.Permission {
             switch self {
             case .carPlay: return .carPlay
+            case .carPlayExpand: return .carPlayExpand
             case .startCarPlay: return .startCarPlay
             case .stopCarPlay: return .stopCarPlay
             }
@@ -46,5 +47,6 @@ struct InstrumentThemeAction: Decodable {
 
     let kind: Kind
     let command: Command?
+    let expandCommand: CarPlayExpandCommand?
     let whenReady: Bool?
 }

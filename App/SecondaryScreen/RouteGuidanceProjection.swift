@@ -18,6 +18,7 @@ final class RouteGuidanceProjection: NSObject {
         var needsRefresh = false
         var failureReported = false
         var actionResult = InstrumentThemeData.ActionResult()
+        var expandActionID: UUID?
         var pendingStartupAction: (command: InstrumentThemeAction.Command, carPlaySession: UUID)?
         let completion: ((Result<String, Error>) -> Void)?
 
@@ -99,6 +100,7 @@ final class RouteGuidanceProjection: NSObject {
         snapshot.event = .init()
         snapshot.actionResult = .init()
         let startupSession = receiver.themeCarPlaySessionID
+        let startupRun = receiver.themeVideoRun
         let expandFrame = selection.usesCarPlayExpand ? receiver.latestCarPlayExpandFrame() : nil
         selection.session.draw(data: snapshot, size: receiver.instrumentVideoSize,
                                carPlayExpandFrame: expandFrame) { [weak self, weak receiver, weak selection] result in
@@ -111,7 +113,7 @@ final class RouteGuidanceProjection: NSObject {
                     case .success:
                         self.activate(selection)
                         if let action = output.startupAction {
-                            self.executeStartup(action, selection: selection, carPlaySession: startupSession)
+                            self.executeStartup(action, selection: selection, carPlaySession: startupSession, run: startupRun)
                         }
                         self.finish(selection, result: .success(selection.theme.name))
                     case .failure(let error):
@@ -314,6 +316,7 @@ final class RouteGuidanceProjection: NSObject {
         guard let active, let receiver, receiver.instrumentConnected, active.theme.manifest.identifier == themeID,
               active.theme.manifest.actions?.contains(where: { $0.id == key }) == true else { return false }
         let submitted = active.session.submitAction(capture: {
+            active.expandActionID = nil
             data.receive(key, source: source, gesture: gesture)
             return snapshot(for: receiver, theme: active.theme)
         }) { [weak self, weak active] result in
@@ -349,7 +352,11 @@ final class RouteGuidanceProjection: NSObject {
         onChange?()
     }
 
-    private func executeStartup(_ action: InstrumentThemeAction, selection: Selection, carPlaySession: UUID?) {
+    private func executeStartup(_ action: InstrumentThemeAction, selection: Selection, carPlaySession: UUID?, run: UUID?) {
+        if action.kind == .carPlayExpand {
+            executeThemeExpand(action, key: "onStart", selection: selection, run: run, allowWaiting: true)
+            return
+        }
         guard selection.theme.actionsApproved, selection.theme.manifest.permissions?.contains(.carPlay) == true,
               action.kind == .carPlay, let command = action.command, command == .maps || command == .nowPlaying else {
             recordAction("denied", key: "onStart", selection: selection)
@@ -390,6 +397,8 @@ final class RouteGuidanceProjection: NSObject {
                     return
                 }
                 recordAction(receiver.requestThemeCarPlayCommand(command) ? "accepted" : "notReady", key: key, selection: selection)
+            case .carPlayExpand:
+                executeThemeExpand(action, key: key, selection: selection, run: receiver.themeVideoRun)
             case .startCarPlay:
                 try receiver.automationStartCarPlay()
                 recordAction("accepted", key: key, selection: selection)
@@ -400,6 +409,50 @@ final class RouteGuidanceProjection: NSObject {
         } catch {
             recordAction("failed", key: key, selection: selection)
             RuntimeDiagnostics.shared.record("[主题操作] CarPlay 启动失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func executeThemeExpand(_ action: InstrumentThemeAction, key: String, selection: Selection,
+                                    run: UUID?, allowWaiting: Bool = false) {
+        guard selection.usesCarPlayExpand, selection.theme.actionsApproved,
+              selection.theme.manifest.permissions?.contains(.carPlayExpand) == true else {
+            recordAction("denied", key: key, selection: selection)
+            return
+        }
+        guard let command = action.expandCommand, let run else {
+            recordAction(action.expandCommand == nil ? "failed" : "notReady", key: key, selection: selection)
+            return
+        }
+        let id = UUID()
+        selection.expandActionID = id
+        let deadline: DispatchTime? = allowWaiting && action.whenReady == true ? .now() + 5 : nil
+        sendThemeExpand(command, key: key, selection: selection, run: run, id: id, deadline: deadline)
+    }
+
+    private func sendThemeExpand(_ command: CarPlayExpandCommand, key: String, selection: Selection,
+                                 run: UUID, id: UUID, deadline: DispatchTime?) {
+        guard active === selection, selection.expandActionID == id, let receiver else { return }
+        guard selection.theme.actionsApproved else {
+            recordAction("denied", key: key, selection: selection)
+            return
+        }
+        guard receiver.themeVideoRun == run else {
+            recordAction("disconnected", key: key, selection: selection)
+            return
+        }
+        receiver.requestThemeExpandCommand(command, run: run) { [weak self, weak selection] status in
+            guard let self, let selection, self.active === selection, selection.expandActionID == id else { return }
+            if status == .notReady, let deadline, DispatchTime.now() < deadline {
+                if selection.actionResult.status != "waiting" {
+                    self.recordAction("waiting", key: key, selection: selection)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self, weak selection] in
+                    guard let self, let selection else { return }
+                    self.sendThemeExpand(command, key: key, selection: selection, run: run, id: id, deadline: deadline)
+                }
+            } else {
+                self.recordAction(status.rawValue, key: key, selection: selection)
+            }
         }
     }
 

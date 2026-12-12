@@ -266,6 +266,7 @@ Build 134 起，引擎忽略旧清单中的 `pageStep`，脚本校验也会拒�
 | 权限 | 调用 |
 | --- | --- |
 | `actions.carPlay` | 在 `onAction` 中发送 CarPlay 指令，或在 `onStart` 中打开地图或正在播放 |
+| `actions.carplayExpand` | 从 Build 137 起，在 `onStart` 或 `onAction` 中控制独立地图 |
 | `actions.startCarPlay` | 在 `onAction` 中调用 `context.actions.startCarPlay({})` 启动 CarPlay |
 | `actions.stopCarPlay` | 在 `onAction` 中调用 `context.actions.stopCarPlay({})` 停止 CarPlay |
 
@@ -282,6 +283,21 @@ function onStart(context) {
 ```
 
 `data.actionResult.status` 提供最近一次操作结果，可为 `accepted`、`waiting`、`notReady`、`denied`、`failed`、`busy`。编辑器预览可模拟 CarPlay 状态、主题按键和操作结果。
+
+### 独立地图按键
+
+将 `"carplayExpand"` 加入 `sources`，在 `permissions` 声明 `"actions.carplayExpand"`，并将 `minAppBuild` 设为 137 或更高。授权后可在 `onAction` 调用 `context.actions.carplayExpand({ command: "zoomIn" })`。
+
+| `command` | 发给独立显示器的操作 |
+| --- | --- |
+| `zoomIn`、`zoomOut` | `changeMapZoomLevel`，原生地图分别放大或缩小一步 |
+| `day`、`night` | `setNightMode`，请求日间或夜间外观 |
+| `fullArea`、`insetArea` | `updateViewArea`，选用握手时声明的完整或内缩安全区，视频和主题绘制矩形尺寸保持原值 |
+| `showMap` | `showUI`，请求手机已报告的独立地图场景 |
+
+`onStart` 在主题激活时可提交一次同样的动作。省略 `whenReady` 时立即检查是否可发送。填 `whenReady: true` 可等待当次已启动的 CarPlay 连接最多 5 秒。若激活主题时 CarPlay 尚未启动，使用主题按键触发操作。绘制函数仅提供 `ctx.carplayExpand`。
+
+主题可显示 `queued`（本机排队）、`sent`（本机写入完成）、`response`（收到对应的 RTSP 应答）、`noResponse`（5 秒内未见匹配应答）或 `disconnected`。文件日志按 `CSeq` 记录命令和应答的 RTSP 状态及已知数值字段。请在仪表上确认地图实际变化。应用可能收到动作但不呈现相应变化。
 
 ## 主题源
 

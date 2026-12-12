@@ -214,6 +214,27 @@ final class InstrumentThemePackageTests: XCTestCase {
             script.replacingOccurrences(of: "ctx.carplayExpand", with: "ctx.carplay"), allowsCarPlayExpand: true))
     }
 
+    func testCarPlayExpandActionsAreRestrictedToAuthorizedActionEntrypoints() throws {
+        let script = """
+        function onStart(context) {
+            context.actions.carplayExpand({ command: "day", whenReady: true });
+        }
+        function render(context) {
+            context.ctx.clear({ color: "#000000" });
+        }
+        function onAction(context) {
+            if (context.data.event.key === "zoom") context.actions.carplayExpand({ command: "zoomIn" });
+        }
+        """
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(script, allowsCarPlayExpand: true))
+        let validated = try InstrumentThemeScript.validate(script, allowsCarPlayExpand: true, allowsCarPlayExpandActions: true)
+        XCTAssertTrue(validated.contains("actions.carplayExpand((\"day\"), (true))"))
+        XCTAssertTrue(validated.contains("actions.carplayExpand((\"zoomIn\"), undefined)"))
+        let drawAction = script.replacingOccurrences(of: "context.ctx.clear({ color: \"#000000\" });",
+                                                       with: "context.actions.carplayExpand({ command: \"zoomIn\" });")
+        XCTAssertThrowsError(try InstrumentThemeScript.validate(drawAction, allowsCarPlayExpandActions: true))
+    }
+
     func testThemeMetadataAllowedAtStartupAndDuringDrawing() throws {
         let script = """
         function onStart(state, data) {

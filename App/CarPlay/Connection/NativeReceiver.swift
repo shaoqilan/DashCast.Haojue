@@ -149,6 +149,21 @@ final class NativeReceiver {
         }
     }
 
+    /// 命令只能发给唯一已接通 111 视频和事件通道的会话。
+    func performExpandCommand(_ command: CarPlayExpandCommand,
+                              report: @escaping (CarPlayMediaSession.ExpandCommandStatus) -> Void) {
+        queue.async { [weak self] in
+            let candidates = self?.sessions.values.compactMap(\.media).filter(\.canControlExpand) ?? []
+            guard candidates.count == 1, let media = candidates.first else {
+                DispatchQueue.main.async { report(.notReady) }
+                return
+            }
+            media.performExpandCommand(command) { status in
+                DispatchQueue.main.async { report(status) }
+            }
+        }
+    }
+
     /// 聚合仍存活的媒体会话，主线程收到状态后刷新快捷按钮。
     private func publishShortcutAvailability() {
         let available = sessions.values.contains { $0.media?.shortcutsAvailable == true }

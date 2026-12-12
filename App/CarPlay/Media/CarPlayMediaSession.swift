@@ -4,6 +4,16 @@ import Foundation
 import CryptoKit
 
 final class CarPlayMediaSession {
+    enum ExpandCommandStatus: String {
+        case notReady, busy, queued, sent, response, noResponse, disconnected, failed
+    }
+
+    private struct PendingExpandCommand {
+        let command: CarPlayExpandCommand
+        let report: (ExpandCommandStatus) -> Void
+        var sent = false
+    }
+
     private let queue: DispatchQueue
     private let secret: SymmetricKey
     private let peerAddress: String
@@ -20,6 +30,7 @@ final class CarPlayMediaSession {
     private var expandSceneURL: String?
     private var expandSceneRequested = false
     private var lastExpandKeyframeRequest = -Double.infinity
+    private var pendingExpandCommands: [Int: PendingExpandCommand] = [:]
     private var recorded = false
     private var stopped = false
     private var eventReceivedBytes = 0
@@ -46,6 +57,7 @@ final class CarPlayMediaSession {
 
     /// 视频通道存在时，即使画面静止也仍可复用该会话。
     var hasVideoConnection: Bool { return !stopped && video != nil }
+    var canControlExpand: Bool { shortcutsAvailable && expandVideo?.connected == true }
 
     /// 会话已 RECORD 且加密事件通道可写时才允许发送快捷操作。
     var shortcutsAvailable: Bool {
@@ -210,17 +222,73 @@ final class CarPlayMediaSession {
             return true
         } catch {
             onLog?("CarPlay 独立地图 \(type) 命令失败：\(error)")
-            event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?()
+            closeEventChannel()
             return false
         }
     }
 
     private func stopExpandVideo() {
+        finishPendingExpandCommands()
         expandVideo?.stop()
         expandVideo = nil
         expandSceneRequested = false
         lastExpandKeyframeRequest = -Double.infinity
     }
+
+    /// 在独立视频和事件通道均可用时，向该会话的 111 显示器发送白名单操作。
+    func performExpandCommand(_ command: CarPlayExpandCommand, report: @escaping (ExpandCommandStatus) -> Void) {
+        guard canControlExpand, let values = command.event(displayID: CarPlayInfo.expandDisplayID, mapURL: expandSceneURL) else {
+            report(.notReady)
+            return
+        }
+        guard pendingExpandCommands.count < 8 else { report(.busy); return }
+        do {
+            let sequence = try sendEventCommand(values) { [weak self] sequence, error in
+                guard let self else { return }
+                if error == 0 { self.markExpandCommandSent(sequence) }
+                else { self.finishExpandCommand(sequence, status: .failed, details: "errno=\(error)") }
+            }
+            pendingExpandCommands[sequence] = PendingExpandCommand(command: command, report: report)
+            onLog?("AltScreen \(command.rawValue) CSeq=\(sequence) 已排队。")
+            report(.queued)
+            queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                self?.finishExpandCommand(sequence, status: .noResponse)
+            }
+        } catch {
+            onLog?("AltScreen \(command.rawValue) 未发出：\(error)")
+            report(.failed)
+            closeEventChannel()
+        }
+    }
+
+    private func markExpandCommandSent(_ sequence: Int) {
+        guard let request = pendingExpandCommands[sequence], !request.sent else { return }
+        pendingExpandCommands[sequence]?.sent = true
+        onLog?("AltScreen \(request.command.rawValue) CSeq=\(sequence) 已发出；等待手机应答。")
+        request.report(.sent)
+    }
+
+    private func finishExpandCommand(_ sequence: Int, status: ExpandCommandStatus, details: String = "") {
+        guard let request = pendingExpandCommands.removeValue(forKey: sequence) else { return }
+        onLog?("AltScreen \(request.command.rawValue) CSeq=\(sequence) \(status.rawValue) \(details)")
+        request.report(status)
+    }
+
+    private func finishPendingExpandCommands() {
+        for sequence in Array(pendingExpandCommands.keys) {
+            finishExpandCommand(sequence, status: .disconnected)
+        }
+    }
+
+    private func closeEventChannel() {
+        event?.stop()
+        event = nil
+        eventCipher = nil
+        eventParser = RTSPParser(allowResponses: true)
+        finishPendingExpandCommands()
+        onShortcutAvailabilityChanged?()
+    }
+
     private func acceptEvent(_ connection: MediaTCPConnection) {
         guard event == nil else { connection.stop(); return }
         event = connection
@@ -266,8 +334,7 @@ final class CarPlayMediaSession {
         connection.onClose = { [weak self, weak connection] in
             guard let self, let connection, self.event === connection else { return }
             self.logEventDiagnostics(reason: "Event channel closed", force: true)
-            self.event = nil; self.eventCipher = nil
-            self.onShortcutAvailabilityChanged?()
+            self.closeEventChannel()
         }
         connection.start()
         onShortcutAvailabilityChanged?()
@@ -319,7 +386,7 @@ final class CarPlayMediaSession {
 
     /// 所有事件请求共享同一个发送计数器和序号；不因超时重置加密状态。
     @discardableResult
-    private func sendEventCommand(_ command: [String: Any]) throws -> Int {
+    private func sendEventCommand(_ command: [String: Any], written: ((Int, Int32) -> Void)? = nil) throws -> Int {
         guard let event, let eventCipher else { throw ProtocolError.malformed("event channel unavailable") }
         let sequence = cseq + 1
         let plaintext = try CarPlayEventChannel.command(command, sequence: sequence)
@@ -332,6 +399,7 @@ final class CarPlayMediaSession {
         }
         try event.send(wire) { [weak self, weak event] error in
             guard let self, let event, self.event === event else { return }
+            written?(sequence, error)
             if verbose || error != 0 {
                 self.onLog?("事件 TCP 写入完成 CSeq=\(sequence) errno=\(error) 耗时=\(String(format: "%.0f", (ProcessInfo.processInfo.systemUptime - began) * 1000))ms；本机写入完成不代表手机已处理。")
                 self.logEventDiagnostics(reason: "写入回调", force: true)
@@ -343,6 +411,13 @@ final class CarPlayMediaSession {
     private func observeEventResponse(_ response: RTSPRequest) {
         eventResponses += 1
         let code = Int(response.target) ?? 0
+        if (200...599).contains(code), let sequence = response.headers["cseq"].flatMap(CarPlayEventChannel.decimalSequence),
+           pendingExpandCommands[sequence] != nil {
+            markExpandCommandSent(sequence)
+            finishExpandCommand(sequence, status: .response,
+                                details: CarPlayEventChannel.responseDetails(response) + "；画面变化以实测为准。")
+            return
+        }
         if eventResponses <= 5 || !response.body.isEmpty || !(200...299).contains(code) {
             onLog?("事件命令应答：\(CarPlayEventChannel.responseDetails(response))")
         }
@@ -358,8 +433,7 @@ final class CarPlayMediaSession {
             onLog?("CarPlay 快捷操作已排队：\(title)；实际执行结果以手机界面为准。")
         } catch {
             onLog?("CarPlay 快捷操作发送失败：\(title)，\(error)")
-            event?.stop(); event = nil; eventCipher = nil
-            onShortcutAvailabilityChanged?()
+            closeEventChannel()
         }
     }
 
@@ -369,7 +443,7 @@ final class CarPlayMediaSession {
             let report = Data([0, down ? 1 : 0, UInt8(truncatingIfNeeded: x), UInt8(truncatingIfNeeded: x >> 8),
                 UInt8(truncatingIfNeeded: y), UInt8(truncatingIfNeeded: y >> 8), 1, 0, 0, 0, 0, 0])
             try sendEventCommand(["type": "hidSendReport", "uuid": "2a2a2a2a", "hidReport": report])
-        } catch { onLog?("Touch write failed: \(error)"); event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?() }
+        } catch { onLog?("Touch write failed: \(error)"); closeEventChannel() }
     }
     private func deliverVideo(_ unit: Data) {
         VideoFrameDiagnostics.shared.record(\.received)
@@ -448,7 +522,7 @@ final class CarPlayMediaSession {
             try sendEventCommand(["type": "forceKeyFrame"])
             lastKeyframeRequest = now
             onLog?("视频关键帧请求已加入事件通道写入队列。")
-        } catch { onLog?("视频关键帧请求失败：\(error)"); event?.stop(); event = nil; eventCipher = nil; onShortcutAvailabilityChanged?() }
+        } catch { onLog?("视频关键帧请求失败：\(error)"); closeEventChannel() }
     }
     func stop() {
         if !stopped { logEventDiagnostics(reason: "停止会话", force: true) }

@@ -15,6 +15,7 @@ struct InstrumentThemePackage: Equatable {
 
         enum Permission: String, Decodable, Hashable {
             case carPlay = "actions.carPlay"
+            case carPlayExpand = "actions.carplayExpand"
             case startCarPlay = "actions.startCarPlay"
             case stopCarPlay = "actions.stopCarPlay"
             // Build 133 的主题仍可绘制。旧声明不授予操作权限。
@@ -25,6 +26,7 @@ struct InstrumentThemePackage: Equatable {
             var title: String? {
                 switch self {
                 case .carPlay: return "发送 CarPlay 指令"
+                case .carPlayExpand: return "控制 CarPlay 独立地图"
                 case .startCarPlay: return "启动 CarPlay"
                 case .stopCarPlay: return "停止 CarPlay"
                 case .legacySession, .legacyCommands, .legacyStartup: return nil
@@ -119,8 +121,10 @@ struct InstrumentThemePackage: Equatable {
               }) else { throw Failure.manifest }
 
         let usesCarPlayExpand = manifest.sources?.contains(.carplayExpand) == true
+        let controlsCarPlayExpand = manifest.permissions?.contains(.carPlayExpand) == true
+        guard !controlsCarPlayExpand || usesCarPlayExpand else { throw Failure.manifest }
         let minimum = max(manifest.minAppBuild ?? 0, manifest.actionPermissionTitles.isEmpty ? 0 : 134,
-                          usesCarPlayExpand ? 136 : 0)
+                          usesCarPlayExpand ? 136 : 0, controlsCarPlayExpand ? 137 : 0)
         if let appBuild, appBuild < minimum {
             throw Failure.requiresAppBuild(minimum)
         }
@@ -144,7 +148,8 @@ struct InstrumentThemePackage: Equatable {
             guard bytes.count <= limit else { throw Failure.resource }
         }
         script = try InstrumentThemeScript.validate(source, allowsCarPlay: manifest.sources?.contains(.carplay) == true,
-                                                    allowsCarPlayExpand: usesCarPlayExpand)
+                                                    allowsCarPlayExpand: usesCarPlayExpand,
+                                                    allowsCarPlayExpandActions: controlsCarPlayExpand)
     }
 
     static func validMinimumAppBuild(_ build: Int?) -> Bool {

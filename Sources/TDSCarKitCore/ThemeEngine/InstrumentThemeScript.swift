@@ -31,6 +31,7 @@ enum InstrumentThemeScript {
         "restore": "",
         "state.set": "key value",
         "actions.carPlay": "command whenReady",
+        "actions.carplayExpand": "command whenReady",
         "actions.startCarPlay": "",
         "actions.stopCarPlay": "",
         "Animation.blink": "time period",
@@ -95,13 +96,14 @@ enum InstrumentThemeScript {
             switch self {
             case .render, .contextRender: return ["ctx": InstrumentThemeScript.drawingMethods]
             case .start: return ["state": ["set"]]
-            case .contextStart: return ["state": ["set"], "actions": ["carPlay"]]
-            case .contextAction: return ["state": ["set"], "actions": ["carPlay", "startCarPlay", "stopCarPlay"]]
+            case .contextStart: return ["state": ["set"], "actions": ["carPlay", "carplayExpand"]]
+            case .contextAction: return ["state": ["set"], "actions": ["carPlay", "carplayExpand", "startCarPlay", "stopCarPlay"]]
             }
         }
     }
 
-    static func validate(_ source: String, allowsCarPlay: Bool = false, allowsCarPlayExpand: Bool = false) throws -> String {
+    static func validate(_ source: String, allowsCarPlay: Bool = false, allowsCarPlayExpand: Bool = false,
+                         allowsCarPlayExpandActions: Bool = false) throws -> String {
         let failure = InstrumentThemePackage.Failure.script
         guard source.utf8.count <= 24_576 else { throw failure }
         let lines = try statements(source)
@@ -116,7 +118,8 @@ enum InstrumentThemeScript {
             guard entry.isRender ? (1...128).contains(body.count) : body.count <= 32 else { throw failure }
             result.append(entry.header)
             result.append(contentsOf: try validateBody(body, entry: entry, allowsCarPlay: allowsCarPlay,
-                                                       allowsCarPlayExpand: allowsCarPlayExpand))
+                                                       allowsCarPlayExpand: allowsCarPlayExpand,
+                                                       allowsCarPlayExpandActions: allowsCarPlayExpandActions))
             result.append("}")
             remaining = remaining[remaining.index(after: end)...]
         }
@@ -154,7 +157,7 @@ enum InstrumentThemeScript {
     }
 
     private static func validateBody(_ lines: ArraySlice<String>, entry: Entry, allowsCarPlay: Bool,
-                                     allowsCarPlayExpand: Bool) throws -> [String] {
+                                     allowsCarPlayExpand: Bool, allowsCarPlayExpandActions: Bool) throws -> [String] {
         let failure = InstrumentThemePackage.Failure.script
         var locals: Set<String> = []
         var result: [String] = []
@@ -193,6 +196,7 @@ enum InstrumentThemeScript {
             guard methods[receiver]?.contains(method) == true,
                   schemaKey != "carplay" || allowsCarPlay,
                   schemaKey != "carplayExpand" || allowsCarPlayExpand,
+                  schemaKey != "actions.carplayExpand" || allowsCarPlayExpandActions,
                   let args = tokenize(arguments),
                   let value = objectArguments(args[...], method: schemaKey, locals: locals, entry: entry) else { throw failure }
             result.append("\(condition)\(receiver).\(method)(\(value));")

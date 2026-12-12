@@ -68,4 +68,33 @@ final class CarPlayEventChannelTests: XCTestCase {
         XCTAssertFalse(CarPlayEventChannel.responseDetails(malformed).contains(secret))
     }
 
+    func testExpandCommandsAddressOnlyTheSpecifiedDisplay() throws {
+        let id = "alt-display"
+        let url = "maps:/car/instrumentcluster/map"
+        let cases: [(CarPlayExpandCommand, String, [String: Any])] = [
+            (.zoomIn, "changeMapZoomLevel", ["zoomDirection": 0]),
+            (.zoomOut, "changeMapZoomLevel", ["zoomDirection": 1]),
+            (.day, "setNightMode", ["nightMode": false]),
+            (.night, "setNightMode", ["nightMode": true]),
+            (.fullArea, "updateViewArea", ["viewAreaIndex": 0, "adjacentViewAreas": [Int](), "animationDurationMillis": 250]),
+            (.insetArea, "updateViewArea", ["viewAreaIndex": 1, "adjacentViewAreas": [0], "animationDurationMillis": 250]),
+            (.showMap, "showUI", ["url": url])
+        ]
+        for (action, type, arguments) in cases {
+            let event = try XCTUnwrap(action.event(displayID: id, mapURL: url))
+            let wire = try CarPlayEventChannel.command(event, sequence: 42)
+            var parser = RTSPParser()
+            let request = try XCTUnwrap(parser.append(wire).first)
+            XCTAssertEqual(request.headers["cseq"], "42")
+            let decoded = try XCTUnwrap(PropertyListSerialization.propertyList(from: request.body, format: nil) as? [String: Any])
+            var expected = arguments
+            expected["uuid"] = id
+            XCTAssertEqual(decoded["type"] as? String, type)
+            XCTAssertEqual(try XCTUnwrap(decoded["params"] as? NSDictionary), expected as NSDictionary)
+        }
+        XCTAssertNil(CarPlayExpandCommand.showMap.event(displayID: id, mapURL: nil))
+        XCTAssertNil(CarPlayExpandCommand(rawValue: "forceKeyFrame"))
+        XCTAssertNil(CarPlayExpandCommand(rawValue: "recenter"))
+    }
+
 }
