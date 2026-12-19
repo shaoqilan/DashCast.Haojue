@@ -17,6 +17,7 @@ final class ExperimentViewController: UIViewController {
         }
     }
 
+    private let vehiclePanel = VehicleProbePanel(frame: .zero)
     private let clear = UIButton(type: .system)
     private let output = UITextView()
     private let volumeCountsLabel = UILabel()
@@ -55,7 +56,7 @@ final class ExperimentViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         let volumePanel = makeVolumePanel()
-        let content = UIStackView(arrangedSubviews: [header, volumePanel, eventsHeading, output])
+        let content = UIStackView(arrangedSubviews: [header, makeSectionTitle("BLE 车况诊断"), vehiclePanel, volumePanel, eventsHeading, output])
         content.axis = .vertical
         content.spacing = 8
         content.setCustomSpacing(DashCastPageHeader.contentSpacing, after: header)
@@ -87,6 +88,11 @@ final class ExperimentViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         startVolumeListening()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        vehiclePanel.endSession()
     }
 
     deinit {
